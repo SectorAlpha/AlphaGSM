@@ -90,9 +90,16 @@ def _server_cfg_path(server):
 def sync_server_config(server):
     """Keep the managed Blackwake server config aligned with AlphaGSM data."""
 
+    install_dir = server.data.get("dir")
+    if not install_dir or not os.path.isdir(install_dir):
+        return
     config_path = _server_cfg_path(server)
     if not os.path.isfile(config_path):
-        return
+        # Steam ships the executable without Server.cfg. Seed the managed
+        # settings before Unity can launch with vendor defaults and exit.
+        executable = os.path.join(install_dir, server.data.get("exe_name") or "BlackwakeServer.exe")
+        if os.path.lexists(config_path) or not os.path.isfile(executable):
+            return
     rewrite_equals_config(
         config_path,
         {

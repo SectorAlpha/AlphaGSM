@@ -147,6 +147,8 @@ def test_sync_server_config_updates_server_cfg(tmp_path):
     })
     cfg_path = tmp_path / "Server.cfg"
     cfg_path.write_text(
+        "# operator comment\n"
+        "friendlyFire=0\n"
         "serverName=my server\n"
         "port=25001\n"
         "sport=27015\n"
@@ -158,6 +160,8 @@ def test_sync_server_config_updates_server_cfg(tmp_path):
     mod.sync_server_config(server)
 
     assert cfg_path.read_text(encoding="utf-8").splitlines() == [
+        "# operator comment",
+        "friendlyFire=0",
         "serverName=AlphaGSM Blackwake",
         "port=34238",
         "sport=27016",
@@ -165,6 +169,36 @@ def test_sync_server_config_updates_server_cfg(tmp_path):
         "useBots=0",
         "gamemode=7",
     ]
+
+
+def test_prestart_seeds_fresh_installed_server_cfg(tmp_path):
+    server = DummyServer(name="blackwake-first")
+    mod.configure(server, ask=False, port=23112, dir=str(tmp_path))
+    (tmp_path / server.data["exe_name"]).touch()
+
+    mod.prestart(server)
+
+    values = dict(line.split("=", 1) for line in
+                  (tmp_path / "Server.cfg").read_text(encoding="utf-8").splitlines())
+    assert values == {
+        "serverName": "blackwake-first", "port": "23112", "sport": "27015",
+        "password": mod.DEFAULT_SERVER_PASSWORD, "gamemode": mod.DEFAULT_GAMEMODE,
+        "useBots": "0",
+    }
+
+
+@pytest.mark.parametrize("missing", ["directory", "executable", "unset"])
+def test_config_sync_waits_for_install_on_fresh_servers(tmp_path, missing):
+    server = DummyServer()
+    install = tmp_path / "server"
+    if missing == "executable":
+        install.mkdir()
+    if missing != "unset":
+        server.data.update(dir=str(install), exe_name="BlackwakeServer.exe")
+    else:
+        server.data.pop("dir", None)
+    mod.sync_server_config(server)
+    assert not (install / "Server.cfg").exists()
 
 
 def test_checkvalue_serverpassword_requires_min_length():

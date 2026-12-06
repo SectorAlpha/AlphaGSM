@@ -13,6 +13,7 @@ import time
 import pytest
 
 from conftest import (
+    _docker_bridge_gateway,
     _redact_logged_text,
     _run_readiness_diagnostic,
     alphagsm_env,
@@ -88,26 +89,35 @@ def dump_blackwake_config_state(install_dir, stage):
         print(f"[diagnostic] Blackwake config {stage}: {name}: " + json.dumps(details, sort_keys=True))
 
 
-def dump_blackwake_a2s(env, server_name):
-    """Observe one parsed A2S reply at the effective managed queryport only."""
+def _blackwake_a2s(runtime, timeout=1):
+    """Query only the port that doctor reports for this server's launch."""
     from utils import query
 
+    command = runtime.get("command", [])
+    ports = [value for flag, value in zip(command, command[1:]) if flag == "-queryport"]
+    if len(ports) != 1 or not str(ports[0]).isascii() or not str(ports[0]).isdigit():
+        return {"state": "unavailable"}
+    port = int(ports[0])
+    if not 1 <= port <= 65535:
+        return {"state": "unavailable"}
+    host = (_docker_bridge_gateway() if runtime.get("resolved_runtime") == "docker" else None) or "127.0.0.1"
+    try:
+        raw = query.a2s_info(host, port, timeout=timeout, phase2_timeout=timeout)
+        parsed = query.parse_a2s_info(raw)
+    except query.QueryError as exc:
+        return {"state": "unavailable", "port": port, "reason": type(exc).__name__}
+    return {"state": "parsed" if parsed else "malformed", "port": port, "info": parsed}
+
+
+def dump_blackwake_a2s(env, server_name):
+    """Observe one parsed A2S reply at the effective managed queryport only."""
     details = {"state": "unavailable"}
     try:
         result = run_alphagsm(env, server_name, "doctor", "--json", timeout=5, capture_diagnostics=False)
         payload = json.loads(result.stdout)
         runtime = payload.get("runtime", {}) if isinstance(payload, dict) else {}
-        command = runtime.get("command", []) if isinstance(runtime, dict) else []
-        # Doctor's Docker command is the effective AlphaGSM launch spec; do not
-        # infer a query port from an old guide or probe a range of alternatives.
-        ports = [command[index + 1] for index, item in enumerate(command[:-1]) if item == "-queryport"]
-        if result.returncode == 0 and len(ports) == 1 and str(ports[0]).isascii() and str(ports[0]).isdigit():
-            port = int(ports[0])
-            if 1 <= port <= 65535:
-                raw = query.a2s_info("127.0.0.1", port, timeout=1, phase2_timeout=1)
-                parsed = query.parse_a2s_info(raw)
-                details = {"state": "parsed" if parsed else "malformed", "port": port,
-                           "info": parsed}
+        if result.returncode == 0 and isinstance(runtime, dict):
+            details = _blackwake_a2s(runtime)
     except (OSError, subprocess.SubprocessError, ValueError, TypeError) as exc:
         details = {"state": "unavailable", "reason": type(exc).__name__}
     print("[diagnostic] Blackwake A2S observation only: " + _redact_logged_text(json.dumps(details))[:4096])
@@ -149,8 +159,9 @@ def dump_blackwake_native_logs(install_dir):
 
 
 def _wait_for_blackwake_running(env, server_name, backend, deadline):
-    """Require five continuous seconds of trustworthy native runtime liveness."""
+    """On Docker require managed service past the native bootstrap exit window."""
     stable_since = None
+    serving_since = None
     while True:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
@@ -182,9 +193,26 @@ def _wait_for_blackwake_running(env, server_name, backend, deadline):
             fail_readiness_timeout(env, server_name, "Blackwake stability exceeded the 600s startup budget")
         if stable_since is None:
             stable_since = now
-        if now - stable_since >= 5:
+        if backend == "docker" and now < deadline:
+            reply = _blackwake_a2s(runtime, timeout=min(1, (deadline - now) / 2))
+            now = time.monotonic()
+            name = (reply.get("info") or {}).get("name", "")
+            if name == server_name or name.endswith(" " + server_name):
+                if serving_since is None:
+                    serving_since = now
+                    print("[diagnostic] Managed Blackwake A2S reply: "
+                          + _redact_logged_text(json.dumps(reply))[:2048])
+                # The unconfigured first run can answer A2S and then quit at
+                # about 65s. Require continuous managed replies past that age.
+                if now <= deadline and now - stable_since >= 75 and now - serving_since >= 30:
+                    print(f"[diagnostic] Managed Blackwake A2S remained available for "
+                          f"{now - serving_since:.1f}s at native age {now - stable_since:.1f}s")
+                    return
+            else:
+                serving_since = None
+        elif backend != "docker" and now - stable_since >= 5:
             return
-        time.sleep(min(0.5, deadline - now))
+        time.sleep(min(0.5 if backend != "docker" else 2, max(0, deadline - now)))
 
 def test_blackwakeserver_lifecycle(tmp_path):
     require_integration_opt_in()
