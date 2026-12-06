@@ -7,6 +7,12 @@ server support, CI, packaging, or workflow defaults.
 Historical detail lives in git history. Keep this file focused on release-facing notes and
  high-level milestones.
 
+2026-12-06
+- CI: add native Windows ARM64 standalone binary acceptance with ARM64 Python
+  and Java; verify executable CPU headers for every existing native target.
+- Binary validation: record structured checksum and lifecycle evidence, and
+  verify non-ASCII console input before and after restarting the same server.
+
 2026-11-05
 - ET: Legacy: setup finds the Linux x86_64 tar.gz on the current etlegacy.com
   download page. Release numbers are read from the version label.

@@ -63,6 +63,7 @@ The binary workflow builds and tests these explicit targets using
 | linux-X64 | Ubuntu 22.04, x86-64 |
 | linux-ARM64 | Ubuntu 24.04, ARM64 |
 | windows-X64 | Windows Server 2022, x86-64 |
+| windows-ARM64 | Windows 11, ARM64 |
 | macos-ARM64 | macOS 15, Apple Silicon |
 | macos-X64 | macOS 15, Intel |
 
@@ -70,7 +71,16 @@ These are validation targets, not a claim that all games work on every target.
 Only successful CI for the release commit establishes that release's binary
 coverage. The full game-server matrix retains Ubuntu 24.04 as its baseline.
 Linux artifacts require compatible glibc; Alpine/musl and older baselines are
-not covered. Windows ARM64 is not currently a build target.
+not covered. Windows ARM64 uses a native ARM64 Python build and Microsoft Java
+21 in CI; successful execution of an x64 binary under emulation does not satisfy
+that target's executable-header check.
+
+Each binary evidence artifact contains `acceptance.json` with the executable's
+actual OS/processor, SHA-256 and completed checks. Minecraft acceptance includes
+live non-ASCII console input, restart of the same installation, and verified
+shutdown. A resources-only run is identified separately and does not claim a
+game lifecycle passed. CI artifacts are unsigned review builds; signed releases
+are published only by the validated tag workflow.
 
 Docker-capable modules can use the Docker runtime when the host has a working
 Docker daemon and compatible container architecture. The executable includes

@@ -1087,10 +1087,16 @@ Repo-local automation guidance now lives in:
 
 [`binary.yml`](.github/workflows/binary.yml) is reused by PR validation and the
 release workflow. It builds Linux x86-64/ARM64, macOS Intel/Apple Silicon, and
-Windows x86-64 executables with pinned runtime/build requirements. Each CI job
+Windows x86-64/ARM64 executables with pinned runtime/build requirements. Windows
+ARM64 uses native Python 3.12 and Microsoft Java 21. Every verifier invocation
+checks the actual PE/ELF/Mach-O architecture against its matrix target, so an
+emulated x64 executable cannot pass as ARM64. Each CI job
 copies the executable into an isolated home outside the checkout, exercises
 bundled manifests/templates, and drives a Minecraft lifecycle through separate
-AlphaGSM commands, including console input and verified shutdown. Linux x86-64
+AlphaGSM commands, including non-ASCII console input, restart of the existing
+installation, and verified shutdown. `evidence/acceptance.json` records the
+verified executable identity/checksum and lifecycle outcomes; resources-only
+runs never claim a game lifecycle. Linux x86-64
 also exercises the artifact with the branch-local Java Docker image. Integration
 and real game acceptance for this PR run in CI; local validation uses unit tests,
 lint, workflow checks, and builds.
