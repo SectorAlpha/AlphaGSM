@@ -139,7 +139,8 @@ def has_console_marker(output, marker):
 def verify_console(runner, name, phase):
     """Require fresh Unicode output from each independently invoked live console."""
     marker = f"binary-tf2-{phase}-{uuid.uuid4().hex[:16]}-café"
-    runner.run(name, "send", f"echo {marker}")
+    # Keep the marker's UTF-8 bytes in one Source command argument.
+    runner.run(name, "send", f'echo "{marker}"')
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
         result = runner.run(name, "logs", "-n", "100", check=False, timeout=30)

@@ -85,6 +85,7 @@ def test_screen_socket_length_accounts_for_worst_case_gha_pid_and_unicode_bytes(
 
 def test_console_marker_excludes_tty_input_echo_and_requires_standalone_output():
     assert not verify_tf2_binary.has_console_marker("echo unique-café\r\n", "unique-café")
+    assert not verify_tf2_binary.has_console_marker('echo "unique-café"\r\n', "unique-café")
     assert not verify_tf2_binary.has_console_marker("old-unique-café-tail\n", "unique-café")
     assert verify_tf2_binary.has_console_marker("echo unique-café\r\n\x1b[0munique-café\r\n", "unique-café")
 
@@ -115,6 +116,28 @@ def test_console_control_fails_when_only_the_input_line_is_echoed(monkeypatch):
     with pytest.raises(RuntimeError, match="standalone console response"):
         verify_tf2_binary.verify_console(SimpleNamespace(run=run), "owned", "start")
     assert len(sent) == 1
+
+
+def test_console_control_quotes_unicode_as_one_source_argument(monkeypatch):
+    clock = [0]
+    sent = []
+    monkeypatch.setattr(verify_tf2_binary.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(verify_tf2_binary.time, "sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds))
+
+    def run(*args, **kwargs):
+        if args[1] == "send":
+            sent.append(args[2])
+            return subprocess.CompletedProcess(args, 0, "", "")
+        command = sent[-1]
+        quoted = command.startswith('echo "') and command.endswith('"')
+        # Source's tokenizer preserves a quoted string; bare UTF-8 bytes split
+        # into separate arguments, matching the observed real engine failure.
+        marker = command[len('echo "'):-1] if quoted else command.removeprefix("echo ").replace("é", "\ufffd \ufffd")
+        return subprocess.CompletedProcess(args, 0, command + "\r\n" + marker + "\r\n", "")
+
+    verify_tf2_binary.verify_console(SimpleNamespace(run=run), "owned", "start")
+    assert len(sent) == 1
+    assert sent[0].startswith('echo "binary-tf2-start-') and sent[0].endswith('-café"')
 
 
 def test_shutdown_needs_a2s_absence_and_all_six_ports_released(monkeypatch):
@@ -160,7 +183,7 @@ def test_lifecycle_uses_binary_setup_protocol_console_restart_and_stop(tmp_path,
             (install / "tf/cfg/server.cfg").write_text("// owned fixture\n")
             (install / "srcds_run_64").touch()
         if args[1] == "send":
-            markers.append(args[2].removeprefix("echo "))
+            markers.append(args[2].removeprefix("echo ").strip('"'))
         stdout = {"status": "Server is running", "query": "Server is responding",
                   "info": "Server info (A2S on port 15000)", "logs": "\n".join(markers),
                   "restart": "Killing Server", "stop": "stopped"}.get(args[1], "")

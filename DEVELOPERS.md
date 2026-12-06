@@ -1112,6 +1112,13 @@ graceful shutdown. No source CLI fallback is permitted. Newly generated GNU
 screen configurations quote and escape the literal log directory, including
 spaces and Unicode; existing custom screenrc files remain under user control.
 
+The TF2 echo probe quotes its non-ASCII argument using
+[Source's string-token syntax](https://github.com/ValveSoftware/source-sdk-2013/blob/master/src/tier1/utlbuffer.cpp#L1189).
+The verifier still requires the exact standalone engine response, excluding the
+terminal's echoed input command. Reactive Drop Workshop smoke failures retain
+bounded native mapping, parsed ownership, current game info and a redacted native
+console tail before cleanup; a diagnostic failure cannot turn the test green.
+
 TF2 acceptance uses a disposable hosted Ubuntu 22.04 x86-64 runner with screen
 and SteamCMD's 32-bit runtime libraries. Preparation removes only fixed unused
 runner toolchains and requires at least 40 GiB free before downloading. Uploads

@@ -8,6 +8,10 @@ Historical detail lives in git history. Keep this file focused on release-facing
  high-level milestones.
 
 2026-12-06
+- Binary validation: quote TF2's Unicode echo probe as one Source command
+  argument while retaining exact engine-output checks.
+- CI: retain bounded native Workshop diagnostics when Reactive Drop's map
+  validation fails, without relaxing its readiness checks.
 - Screen: preserve literal log directories containing spaces, Unicode, quotes
   and screen metacharacters in newly generated screenrc files.
 - Terraria: recognize the 1.4.6 server greeting before checking the native
