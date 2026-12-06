@@ -9,7 +9,8 @@ selected runtime.
 
 ## Requirements
 
-- Docker for the validated Linux runtime path
+- Docker for the validated Linux runtime path. The Wine runtime image starts
+  Xvfb so Unity can create its batch-mode window on a headless machine.
 - SteamCMD runtime libraries (`lib32gcc-s1`, `lib32stdc++6`)
 - Python packages from `requirements.txt`
 - For local non-Docker launches on Linux: Wine plus `xvfb-run`
