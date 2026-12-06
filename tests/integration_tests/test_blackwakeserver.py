@@ -1,6 +1,7 @@
 """Integration test for blackwakeserver."""
 
 import hashlib
+from itertools import islice
 import json
 import os
 from pathlib import Path
@@ -158,6 +159,65 @@ def dump_blackwake_native_logs(install_dir):
             print(f"[diagnostic] Blackwake native log unavailable: {relative} ({type(exc).__name__})")
 
 
+def dump_blackwake_cpu():
+    """Record only CPU family/model and selected instruction capabilities."""
+    path = Path("/proc/cpuinfo")
+    if not path.is_file():
+        return
+    with path.open(encoding="ascii", errors="replace") as handle:
+        cpu = dict(line.split(":", 1) for line in handle.read(8192).split("\n\n", 1)[0].splitlines()
+                   if ":" in line)
+    cpu = {key.strip(): value.strip() for key, value in cpu.items()}
+    facts = {key: cpu.get(key, "")[:160] for key in ("vendor_id", "model name", "cpu family", "model", "stepping")}
+    flags = cpu.get("flags", "").split()
+    facts["features"] = [flag for flag in ("sha_ni", "ssse3", "aes", "avx", "avx2") if flag in flags]
+    print("[diagnostic] Blackwake CPU: " + json.dumps(facts, sort_keys=True))
+
+
+def dump_blackwake_crash_evidence(install_dir):
+    """Report whitelisted Unity crash header fields and shipped OpenSSL version markers."""
+    root = Path(install_dir)
+    if root.is_symlink() or not root.is_dir():
+        return
+    headers = []
+    for entry in islice(root.iterdir(), 256):
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}[_-][\d_-]{6,24}", entry.name) or entry.is_symlink():
+            continue
+        crash = entry / "error.log"
+        if crash.is_symlink() or not crash.is_file():
+            continue
+        with crash.open("rb") as handle:
+            # Unity crash logs may contain register/memory dumps. Retain only
+            # the exception code and module basename from the fixed header.
+            header = handle.read(2048).decode("utf-8", errors="replace")
+        fault = re.search(r"caused [^\r\n]{1,80}\((0x[\da-fA-F]{8})\)", header)
+        module = re.search(r"in module ([\w.-]{1,100}\.(?:dll|exe))\b", header, re.IGNORECASE)
+        headers.append({"exception": fault.group(1) if fault else None,
+                        "module": module.group(1) if module else None})
+        if len(headers) == 4:
+            break
+    print("[diagnostic] Blackwake crash headers: " + json.dumps(headers))
+    versions = {}
+    for folder in (root, root / "BlackwakeServer_Data" / "Plugins", root / "BlackwakeServer_Data" / "Plugins" / "x86_64"):
+        if any(part.is_symlink() for part in (folder, *folder.parents) if part == root or root in part.parents):
+            continue
+        if not folder.is_dir():
+            continue
+        for entry in islice(folder.iterdir(), 256):
+            if not re.fullmatch(r"(?:BlackwakeServer\.exe|(?:steam[\w-]*|libcrypto[\w-]*|libssl[\w-]*|libeay32|ssleay32)\.dll)",
+                                entry.name, re.IGNORECASE) or entry.is_symlink() or not entry.is_file():
+                continue
+            with entry.open("rb") as handle:
+                raw = handle.read(32 * 1024 * 1024)
+            found = re.findall(rb"OpenSSL [0-9]+\.[0-9]+\.[0-9]+[a-z]{0,2}\b", raw)
+            versions[str(entry.relative_to(root))] = sorted({match.decode("ascii") for match in found})
+            if len(versions) >= 12:
+                break
+        if len(versions) >= 12:
+            break
+    print("[diagnostic] Blackwake shipped library version markers: " + json.dumps(versions))
+
+
 def _wait_for_blackwake_running(env, server_name, backend, deadline):
     """On Docker require managed service past the native bootstrap exit window."""
     stable_since = None
@@ -266,6 +326,7 @@ def test_blackwakeserver_lifecycle(tmp_path):
     # start
     deadline = time.monotonic() + START_TIMEOUT
     try:
+        _run_readiness_diagnostic("Blackwake CPU", dump_blackwake_cpu)
         _run_readiness_diagnostic("Blackwake config state",
                                   lambda: dump_blackwake_config_state(install_dir, "before start"))
         run_and_assert_ok(env, server_name, "start")
@@ -306,6 +367,7 @@ def test_blackwakeserver_lifecycle(tmp_path):
     finally:
         failure = sys.exc_info()[1]
         if failure is not None:
+            _run_readiness_diagnostic("Blackwake crash evidence", lambda: dump_blackwake_crash_evidence(install_dir))
             _run_readiness_diagnostic("Blackwake config state",
                                       lambda: dump_blackwake_config_state(install_dir, "after failure"))
             _run_readiness_diagnostic("Blackwake Unity logs", lambda: dump_blackwake_native_logs(install_dir))

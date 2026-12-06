@@ -349,3 +349,19 @@ def test_stability_window_starts_at_first_trustworthy_running_observation(lifecy
     monkeypatch.setattr(module, "run_alphagsm", run)
     module.test_blackwakeserver_lifecycle(tmp_path)
     assert clock[0] >= 10
+
+
+def test_native_crash_evidence_logs_only_exception_module_and_version(lifecycle, tmp_path, capsys):
+    module, _calls, _state, _clock = lifecycle
+    install = tmp_path / "server"
+    crash = install / "2026-12-06_164012"
+    crash.mkdir(parents=True)
+    (crash / "error.log").write_text(
+        "BlackwakeServer.exe caused an Access Violation (0xc0000005)\n"
+        "  in module steam_api64.dll at 0033:12340000.\n"
+        "Registers: secret-dump-contents\n")
+    (install / "BlackwakeServer.exe").write_bytes(b"stub\0OpenSSL 1.0.2k 26 Jan 2017\0private")
+    module.dump_blackwake_crash_evidence(install)
+    out = capsys.readouterr().out
+    assert "0xc0000005" in out and "steam_api64.dll" in out and "OpenSSL 1.0.2k" in out
+    assert all(word not in out for word in ("secret-dump", "12340000", "private"))
