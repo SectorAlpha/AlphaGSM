@@ -8,6 +8,8 @@ Historical detail lives in git history. Keep this file focused on release-facing
  high-level milestones.
 
 2026-12-06
+- CI: generate path-safe Avorion fixture identities and wait for Day of
+  Dragons' native A2S query port, including verifying its release on stop.
 - CI: recognize a single native prompt redraw inside Wreckfest's Tracks
   header while retaining fresh console capture and exact Workshop event proof.
 - CI: recognize Conan's current native successful-mount record for the exact
