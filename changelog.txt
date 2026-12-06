@@ -8,6 +8,8 @@ Historical detail lives in git history. Keep this file focused on release-facing
  high-level milestones.
 
 2026-12-06
+- CI: retain bounded native Conan mod startup records when the Workshop
+  mount assertion fails; keep mount and activation checks mandatory.
 - Binary validation: quote TF2's Unicode echo probe as one Source command
   argument while retaining exact engine-output checks.
 - CI: retain bounded native Workshop diagnostics when Reactive Drop's map

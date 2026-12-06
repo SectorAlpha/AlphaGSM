@@ -131,8 +131,26 @@ import re
 import sys
 logs = Path(sys.argv[1]) / "ConanSandbox/Saved/Logs"
 pattern = r"LogModManager:.*Mounting mod pak file:.*3733835102[/\\]StorageReachExpanded\.pak"
-assert any(re.search(pattern, text) and "[StorageReachExpanded] Active!" in text
-           for text in (path.read_text(errors="replace") for path in logs.glob("*.log"))), \
+texts = [path.read_text(errors="replace") for path in logs.glob("*.log")]
+mounted = any(re.search(pattern, text) and "[StorageReachExpanded] Active!" in text for text in texts)
+if not mounted:
+    records = []
+    remaining = 16000
+    for text in texts:
+        for line in text.splitlines():
+            if not re.search(r"LogModManager|StorageReachExpanded|3733835102", line, re.I):
+                continue
+            if re.search(r"password|authorization|secret|token|credential|sv_setsteamaccount", line, re.I):
+                line = "[redacted sensitive line]"
+            record = line[:remaining]
+            records.append(record)
+            remaining -= len(record) + 1
+            if remaining <= 0:
+                break
+        if remaining <= 0:
+            break
+    print("[diagnostic] Native Conan mod records:\n" + "\n".join(records), flush=True)
+assert mounted, \
     "The fresh native engine log did not prove Workshop PAK mounting"
 PY
 run_alphagsm "$SERVER_NAME" status
