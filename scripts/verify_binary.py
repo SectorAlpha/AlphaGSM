@@ -346,7 +346,7 @@ def verify_lifecycle(runner, jar, java, timeout, runtime, image):
     else:
         raise RuntimeError("Minecraft port remains open after stop")
     assert "isn't running" in runner.run(name, "status").stdout
-    return {"protocol": "slp", "unicodeConsole": True, "restartExistingWorld": True, "shutdownVerified": True}
+    return {"protocol": "slp", "unicodeConsole": True, "restartVerified": True, "shutdownVerified": True}
 
 
 def main():

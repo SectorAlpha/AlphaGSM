@@ -220,7 +220,7 @@ def test_console_proof_reads_public_logs_without_scanning_root_owned_world(tmp_p
     assert ("binarymc", "logs", "-n", "100") in calls
 
 
-def test_lifecycle_restarts_existing_install_and_proves_unicode_input_after_each_start(tmp_path, monkeypatch):
+def test_lifecycle_verifies_ordinary_restart_and_unicode_input_after_each_start(tmp_path, monkeypatch):
     binary = tmp_path / "alphagsm"
     binary.touch()
     jar = tmp_path / "server.jar"
@@ -264,7 +264,7 @@ def test_lifecycle_restarts_existing_install_and_proves_unicode_input_after_each
     assert len(ready) == 2
     assert len(sent) == 2 and sent[0] != sent[1]
     assert all("café" in text for text in sent)
-    assert result == {"protocol": "slp", "unicodeConsole": True, "restartExistingWorld": True,
+    assert result == {"protocol": "slp", "unicodeConsole": True, "restartVerified": True,
                       "shutdownVerified": True}
 
 

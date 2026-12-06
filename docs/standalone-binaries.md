@@ -77,7 +77,7 @@ that target's executable-header check.
 
 Each binary evidence artifact contains `acceptance.json` with the executable's
 actual OS/processor, SHA-256 and completed checks. Minecraft acceptance includes
-live non-ASCII console input, restart of the same installation, and verified
+live non-ASCII console input, ordinary restart, and verified
 shutdown. A resources-only run is identified separately and does not claim a
 game lifecycle passed. CI artifacts are unsigned review builds; signed releases
 are published only by the validated tag workflow.

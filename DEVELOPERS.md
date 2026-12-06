@@ -1093,8 +1093,8 @@ checks the actual PE/ELF/Mach-O architecture against its matrix target, so an
 emulated x64 executable cannot pass as ARM64. Each CI job
 copies the executable into an isolated home outside the checkout, exercises
 bundled manifests/templates, and drives a Minecraft lifecycle through separate
-AlphaGSM commands, including non-ASCII console input, restart of the existing
-installation, and verified shutdown. `evidence/acceptance.json` records the
+AlphaGSM commands, including non-ASCII console input, ordinary restart,
+and verified shutdown. `evidence/acceptance.json` records the
 verified executable identity/checksum and lifecycle outcomes; resources-only
 runs never claim a game lifecycle. Linux x86-64
 also exercises the artifact with the branch-local Java Docker image. Integration
