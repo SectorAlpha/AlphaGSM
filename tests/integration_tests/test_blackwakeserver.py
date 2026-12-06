@@ -13,6 +13,7 @@ import time
 import pytest
 
 from conftest import (
+    _docker_bridge_gateway,
     _redact_logged_text,
     _run_readiness_diagnostic,
     alphagsm_env,
@@ -186,7 +187,71 @@ def _wait_for_blackwake_running(env, server_name, backend, deadline):
             return
         time.sleep(min(0.5, deadline - now))
 
+
+def _observe_native_launch(env, server_name, install_dir, launch, deadline):
+    """Sample the published UDP endpoint and the real container within one shared budget."""
+    from utils import query
+
+    began = time.monotonic()
+    host = _docker_bridge_gateway() or "127.0.0.1"
+    cfg = Path(install_dir) / "Server.cfg"
+    cfg_seen = False
+    first_reply = None
+    next_report = began
+    while time.monotonic() < deadline:
+        doctor = run_alphagsm(env, server_name, "doctor", "--json", timeout=8, capture_diagnostics=False)
+        assert doctor.returncode == 0
+        data = json.loads(doctor.stdout)
+        assert data["server"] == server_name and data["module"] == module_name
+        runtime = data["runtime"]
+        command = runtime["command"]
+        assert command.count("-queryport") == 1
+        port = int(command[command.index("-queryport") + 1])
+        assert 0 < port <= 65535
+        age = round(time.monotonic() - began, 1)
+        if not cfg_seen and cfg.is_file() and not cfg.is_symlink():
+            cfg_seen = True
+            print(f"[first-launch] {launch} observed generated Server.cfg at {age}s")
+            dump_blackwake_config_state(install_dir, launch)
+        if runtime.get("container_state") != "running" or runtime.get("running") is not True:
+            name = runtime["container_name"]
+            state = subprocess.run(["docker", "inspect", "--format", "{{json .State}}", name],
+                                   capture_output=True, text=True, check=True, timeout=8)
+            state = json.loads(state.stdout)
+            print(f"[first-launch] {launch} native end at {age}s; "
+                  f"state={state['Status']}, exit={state['ExitCode']}, OOM={state['OOMKilled']}, "
+                  f"started={state['StartedAt']}, finished={state['FinishedAt']}")
+            assert state["Status"] in {"exited", "dead"}
+            return "exited"
+        try:
+            parsed = query.parse_a2s_info(query.a2s_info(host, port, timeout=1, phase2_timeout=1))
+        except query.QueryError:
+            parsed = None
+        if parsed and first_reply is None:
+            first_reply = time.monotonic()
+            info = {key: parsed[key] for key in ("name", "map", "game", "appid", "players", "max_players")}
+            print(f"[first-launch] {launch} first parsed A2S on {host}:{port} after {age}s: "
+                  + _redact_logged_text(json.dumps(info))[:1024])
+        if parsed and first_reply is not None and time.monotonic() - first_reply >= 30:
+            print(f"[first-launch] {launch} confirmed A2S after another 30s at age {age}s")
+            return "serving"
+        if time.monotonic() >= next_report:
+            print(f"[first-launch] {launch} running at {age}s; generated_cfg={cfg_seen}, "
+                  f"parsed_A2S={bool(parsed)}, endpoint={host}:{port}")
+            next_report = time.monotonic() + 30
+        time.sleep(min(3, max(0, deadline - time.monotonic())))
+    return "timed out"
+
+
 def test_blackwakeserver_lifecycle(tmp_path):
+    _run_blackwake_lifecycle(tmp_path, observe_first_launch=False)
+
+
+def test_blackwakeserver_first_launch_observation(tmp_path):
+    _run_blackwake_lifecycle(tmp_path, observe_first_launch=True)
+
+
+def _run_blackwake_lifecycle(tmp_path, *, observe_first_launch):
     require_integration_opt_in()
     require_steamcmd_opt_in()
     selected_runtime_backend = effective_runtime_backend(
@@ -240,7 +305,24 @@ def test_blackwakeserver_lifecycle(tmp_path):
     try:
         _run_readiness_diagnostic("Blackwake config state",
                                   lambda: dump_blackwake_config_state(install_dir, "before start"))
+        cfg = Path(install_dir) / "Server.cfg"
+        pristine = not cfg.is_symlink() and not cfg.exists()
         run_and_assert_ok(env, server_name, "start")
+        if observe_first_launch:
+            first = _observe_native_launch(env, server_name, install_dir, "first", deadline)
+            dump_blackwake_config_state(install_dir, "after first launch observation")
+            dump_blackwake_native_logs(install_dir)
+            if first != "serving":
+                if (first == "exited" and pristine and cfg.is_file() and not cfg.is_symlink()
+                        and time.monotonic() < deadline):
+                    print("[first-launch] first launch exited after generating config; "
+                          "trying a separate ordinary start on the same install")
+                    run_and_assert_ok(env, server_name, "start")
+                    second = _observe_native_launch(env, server_name, install_dir, "second", deadline)
+                    print(f"[first-launch] same-install second launch outcome: {second}")
+                    dump_blackwake_config_state(install_dir, "after second launch observation")
+                    dump_blackwake_native_logs(install_dir)
+                pytest.fail(f"First ordinary Blackwake start {first} before sustained A2S service")
         # A Docker TCP proxy can accept before the native Unity process exits.
         # Keep the generic TCP contract, then require native runtime continuity.
         wait_for_info_protocol(env, server_name, "tcp", max(0, deadline - time.monotonic()),
