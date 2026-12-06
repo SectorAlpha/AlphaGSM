@@ -77,8 +77,9 @@ def lifecycle(request, monkeypatch, tmp_path):
             if command == "start":
                 text = "LogModManager: Starting mod runtime module.\n"
                 if calls.count("start") == 1:
-                    text += ("LogModManager: Mounting mod pak file: "
-                             "3733835102/StorageReachExpanded.pak\n"
+                    text += ("LogModManager: Mod 'Storage Reach Expanded' (StorageReachExpanded) "
+                             "mounted successfully from /srv/server/ConanSandbox/Mods/"
+                             "3733835102/StorageReachExpanded.pak.\n"
                              "[StorageReachExpanded] Active!\n")
                 (logs / "fixture.log").write_text(text)
         if command == "info":

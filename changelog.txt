@@ -8,6 +8,9 @@ Historical detail lives in git history. Keep this file focused on release-facing
  high-level milestones.
 
 2026-12-06
+- CI: recognize Conan's current native successful-mount record for the exact
+  Workshop PAK, retain activation and unload checks, and wait within the
+  original readiness budget for the mod's startup log.
 - CI: retain bounded native Conan mod startup records when the Workshop
   mount assertion fails; keep mount and activation checks mandatory.
 - Binary validation: quote TF2's Unicode echo probe as one Source command

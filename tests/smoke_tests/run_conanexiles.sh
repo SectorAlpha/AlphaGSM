@@ -124,13 +124,22 @@ if [[ -d "$INSTALL_DIR/ConanSandbox/Saved/Logs" ]]; then
 fi
 run_alphagsm "$SERVER_NAME" start
 SERVER_STARTED=1
+CONAN_MOD_READINESS_DEADLINE=$((SECONDS + START_TIMEOUT_SECONDS))
 wait_for_info_protocol "$SERVER_NAME" "a2s" "$START_TIMEOUT_SECONDS"
+CONAN_MOD_WAIT_SECONDS=$((CONAN_MOD_READINESS_DEADLINE - SECONDS))
+if (( CONAN_MOD_WAIT_SECONDS < 0 )); then
+  CONAN_MOD_WAIT_SECONDS=0
+fi
+# Query readiness can precede the mod's native log flush. Share the existing
+# readiness budget; the strict PAK-path and activation assertion still follows.
+wait_for_glob_ready "$INSTALL_DIR/ConanSandbox/Saved/Logs/*.log" "$CONAN_MOD_WAIT_SECONDS" '\[StorageReachExpanded\] Active!'
 "$PYTHON_BIN" - "$INSTALL_DIR" <<'PY'
 from pathlib import Path
 import re
 import sys
 logs = Path(sys.argv[1]) / "ConanSandbox/Saved/Logs"
-pattern = r"LogModManager:.*Mounting mod pak file:.*3733835102[/\\]StorageReachExpanded\.pak"
+pattern = (r"LogModManager:.*(?:Mounting mod pak file:|mounted successfully from )"
+           r".*[/\\]3733835102[/\\]StorageReachExpanded\.pak(?:[.'\"])?(?:\s|$)")
 texts = [path.read_text(errors="replace") for path in logs.glob("*.log")]
 mounted = any(re.search(pattern, text) and "[StorageReachExpanded] Active!" in text for text in texts)
 if not mounted:
