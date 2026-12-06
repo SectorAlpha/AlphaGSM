@@ -8,6 +8,8 @@ Historical detail lives in git history. Keep this file focused on release-facing
  high-level milestones.
 
 2026-12-06
+- CI: require sustained native Blackwake runtime liveness and retain bounded,
+  redacted startup/configuration evidence before cleaning up failed launches.
 - CI: generate path-safe Avorion fixture identities and wait for Day of
   Dragons' native A2S query port, including verifying its release on stop.
 - CI: recognize a single native prompt redraw inside Wreckfest's Tracks

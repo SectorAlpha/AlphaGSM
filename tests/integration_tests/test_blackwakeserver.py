@@ -1,11 +1,24 @@
 """Integration test for blackwakeserver."""
 
+import hashlib
+import json
 import os
+from pathlib import Path
+import stat
+import re
+import subprocess
+import sys
+import time
 
 import pytest
 
 from conftest import (
+    _redact_logged_text,
+    _run_readiness_diagnostic,
     alphagsm_env,
+    capture_alphagsm_stop,
+    assert_alphagsm_result_ok,
+    fail_readiness_timeout,
     default_runtime_backend,
     effective_runtime_backend,
     pick_free_tcp_port,
@@ -33,6 +46,145 @@ runtime_backend = os.environ.get(
 )
 module_name = "blackwakeserver"
 
+
+
+def dump_blackwake_config_state(install_dir, stage):
+    """Report bounded owned metadata and selected nonsecret settings only."""
+    root = Path(install_dir)
+    for name in ("Server.cfg", "Blackwake.cfg", "SERVER GUIDE.txt"):
+        candidate = root / name
+        details = {"state": "omitted (symlink)"}
+        try:
+            if not root.is_symlink() and not candidate.is_symlink():
+                metadata = candidate.stat()
+                details = {"state": "exists", "size": metadata.st_size}
+                if not stat.S_ISREG(metadata.st_mode):
+                    details["state"] = "omitted (not regular)"
+                elif metadata.st_size > 65536:
+                    details["state"] = "omitted (exceeds 64 KiB)"
+                else:
+                    with candidate.open("rb") as handle:
+                        raw = handle.read(65537)
+                    if len(raw) > 65536:
+                        details["state"] = "omitted (exceeds 64 KiB)"
+                    else:
+                        details["sha256"] = hashlib.sha256(raw).hexdigest()
+                        text = raw.decode("utf-8", errors="replace")
+                        if name == "SERVER GUIDE.txt":
+                            details["config_filenames"] = sorted(set(re.findall(
+                                r"\b(?:Server|Blackwake)\.cfg\b", text, re.IGNORECASE)))
+                        else:
+                            details["settings"] = {}
+                            for key, value in re.findall(
+                                r"^\s*(port|sport|gamemode|useBots|maxplayers|serverName)\s*=\s*([^\r\n]*)",
+                                text, re.MULTILINE):
+                                if key != "serverName" and not value.strip().isascii():
+                                    continue
+                                if key != "serverName" and not value.strip().isdigit():
+                                    continue
+                                details["settings"][key] = _redact_logged_text(value.strip())[:128]
+        except OSError as exc:
+            details = {"state": "unavailable", "reason": type(exc).__name__}
+        print(f"[diagnostic] Blackwake config {stage}: {name}: " + json.dumps(details, sort_keys=True))
+
+
+def dump_blackwake_a2s(env, server_name):
+    """Observe one parsed A2S reply at the effective managed queryport only."""
+    from utils import query
+
+    details = {"state": "unavailable"}
+    try:
+        result = run_alphagsm(env, server_name, "doctor", "--json", timeout=5, capture_diagnostics=False)
+        payload = json.loads(result.stdout)
+        runtime = payload.get("runtime", {}) if isinstance(payload, dict) else {}
+        command = runtime.get("command", []) if isinstance(runtime, dict) else []
+        # Doctor's Docker command is the effective AlphaGSM launch spec; do not
+        # infer a query port from an old guide or probe a range of alternatives.
+        ports = [command[index + 1] for index, item in enumerate(command[:-1]) if item == "-queryport"]
+        if result.returncode == 0 and len(ports) == 1 and str(ports[0]).isascii() and str(ports[0]).isdigit():
+            port = int(ports[0])
+            if 1 <= port <= 65535:
+                raw = query.a2s_info("127.0.0.1", port, timeout=1, phase2_timeout=1)
+                parsed = query.parse_a2s_info(raw)
+                details = {"state": "parsed" if parsed else "malformed", "port": port,
+                           "info": parsed}
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError) as exc:
+        details = {"state": "unavailable", "reason": type(exc).__name__}
+    print("[diagnostic] Blackwake A2S observation only: " + _redact_logged_text(json.dumps(details))[:4096])
+
+
+def dump_blackwake_native_logs(install_dir):
+    """Read only bounded Unity log tails within this test's owned install."""
+    root = Path(install_dir)
+    if root.is_symlink():
+        print("[diagnostic] Blackwake install is a symlink; native logs omitted")
+        return
+    root = root.resolve()
+    # Unity 5 writes beside the executable even when stdout only shows Mono
+    # bootstrap paths. Do not recurse into game content or Wine's host links.
+    for relative in ("BlackwakeServer_Data/output_log.txt",):
+        candidate = root / relative
+        try:
+            if any(part.is_symlink() for part in (candidate, candidate.parent)):
+                print(f"[diagnostic] Blackwake native log omitted (symlink): {relative}")
+                continue
+            if not candidate.resolve().is_relative_to(root):
+                continue
+            metadata = candidate.stat()
+            if not stat.S_ISREG(metadata.st_mode):
+                print(f"[diagnostic] Blackwake native log omitted (not regular): {relative}")
+                continue
+            with candidate.open("rb") as handle:
+                handle.seek(max(0, metadata.st_size - 8192))
+                raw = handle.read(8192)
+            # Discard a partial first line rather than expose a secret whose
+            # key fell outside the bounded read. Redact before retaining lines.
+            if metadata.st_size > 8192:
+                raw = raw.partition(b"\n")[2]
+            text = _redact_logged_text(raw.decode("utf-8", errors="replace"))
+            print(f"[diagnostic] Blackwake Unity log tail (<=8192 bytes, <=50 lines): {relative}")
+            print("\n".join(text.splitlines()[-50:]))
+        except OSError as exc:
+            print(f"[diagnostic] Blackwake native log unavailable: {relative} ({type(exc).__name__})")
+
+
+def _wait_for_blackwake_running(env, server_name, backend, deadline):
+    """Require five continuous seconds of trustworthy native runtime liveness."""
+    stable_since = None
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            fail_readiness_timeout(env, server_name, "Blackwake stability exceeded the 600s startup budget")
+        valid = False
+        try:
+            result = run_alphagsm(env, server_name, "doctor", "--json",
+                                  timeout=min(10, remaining), capture_diagnostics=False)
+            payload = json.loads(result.stdout)
+            runtime = payload.get("runtime", {}) if isinstance(payload, dict) else {}
+            valid = (result.returncode == 0 and isinstance(payload, dict)
+                     and payload.get("schema_version") == 1
+                     and payload.get("server") == server_name
+                     and payload.get("module") == module_name
+                     and isinstance(runtime, dict) and runtime.get("running") is True
+                     and runtime.get("resolved_runtime") == backend
+                     and not any(key.endswith("_error") and value for key, value in runtime.items()))
+            if valid and backend == "docker":
+                valid = (runtime.get("container_state") == "running"
+                         and any(Path(str(arg)).name == "BlackwakeServer.exe"
+                                 for arg in runtime.get("command", [])))
+        except (OSError, subprocess.SubprocessError, ValueError, TypeError):
+            pass
+        if not valid:
+            fail_readiness_timeout(env, server_name,
+                                   "Blackwake native runtime did not remain running during startup stability check")
+        now = time.monotonic()
+        if now > deadline:
+            fail_readiness_timeout(env, server_name, "Blackwake stability exceeded the 600s startup budget")
+        if stable_since is None:
+            stable_since = now
+        if now - stable_since >= 5:
+            return
+        time.sleep(min(0.5, deadline - now))
 
 def test_blackwakeserver_lifecycle(tmp_path):
     require_integration_opt_in()
@@ -84,13 +236,16 @@ def test_blackwakeserver_lifecycle(tmp_path):
     )
 
     # start
-    run_and_assert_ok(env, server_name, "start")
-
+    deadline = time.monotonic() + START_TIMEOUT
     try:
-        # The Docker runtime currently exposes a stable generic TCP surface on
-        # the managed game port, even though fresh-install A2S on queryport does
-        # not come up under this lane.
-        wait_for_info_protocol(env, server_name, "tcp", START_TIMEOUT)
+        _run_readiness_diagnostic("Blackwake config state",
+                                  lambda: dump_blackwake_config_state(install_dir, "before start"))
+        run_and_assert_ok(env, server_name, "start")
+        # A Docker TCP proxy can accept before the native Unity process exits.
+        # Keep the generic TCP contract, then require native runtime continuity.
+        wait_for_info_protocol(env, server_name, "tcp", max(0, deadline - time.monotonic()),
+                               expected_port=port)
+        _wait_for_blackwake_running(env, server_name, selected_runtime_backend, deadline)
 
         # status
         run_and_assert_ok(env, server_name, "status")
@@ -118,8 +273,15 @@ def test_blackwakeserver_lifecycle(tmp_path):
             f"Expected managed port in info JSON: {_info_data!r}"
         )
     finally:
-        # stop
-        log_command_result("alphagsm stop", run_alphagsm(env, server_name, "stop"))
+        failure = sys.exc_info()[1]
+        if failure is not None:
+            _run_readiness_diagnostic("Blackwake config state",
+                                      lambda: dump_blackwake_config_state(install_dir, "after failure"))
+            _run_readiness_diagnostic("Blackwake Unity logs", lambda: dump_blackwake_native_logs(install_dir))
+            _run_readiness_diagnostic("Blackwake A2S observation", lambda: dump_blackwake_a2s(env, server_name))
+        # Capture native logs before cleanup and preserve the original failure.
+        stop = capture_alphagsm_stop(env, server_name, failure, timeout=STOP_TIMEOUT)
+    assert_alphagsm_result_ok(stop)
 
     # verify stopped
     wait_for_tcp_closed("127.0.0.1", port, STOP_TIMEOUT)
