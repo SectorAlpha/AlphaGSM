@@ -85,7 +85,7 @@ def test_native_windows_lane_is_called_and_required_by_summary(jobs):
 ])
 def test_linux_unit_lanes_deselect_cases_assigned_to_native_windows(jobs, job_name, step_name):
     job = jobs[job_name]
-    assert job["runs-on"] == "ubuntu-latest"
+    assert job["runs-on"] == "ubuntu-24.04"
     command = step(job, step_name)["run"]
     assert 'pytest tests/unit_tests -' in command
     assert '-m "not native_windows"' in command

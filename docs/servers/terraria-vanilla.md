@@ -77,6 +77,8 @@ alphagsm myvanilla backup
 - Default port: 27015
 - `query` and `info` use a framed Terraria connection handshake. This avoids
   the empty TCP connections that can crash current vanilla servers.
+- Terraria 1.4.6's initial server greeting is supported. A successful check
+  still requires the game handshake rather than just an open TCP port.
 
 ## Developer Notes
 

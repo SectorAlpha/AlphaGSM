@@ -82,6 +82,12 @@ shutdown. A resources-only run is identified separately and does not claim a
 game lifecycle passed. CI artifacts are unsigned review builds; signed releases
 are published only by the validated tag workflow.
 
+A required Linux x86-64 job also downloads the just-built executable and uses it
+to install and run Team Fortress 2 through SteamCMD and GNU screen. It checks
+real A2S responses, console input before and after restart, and shutdown. This
+does not establish TF2 hosting support on Windows, macOS, or ARM64. The job keeps
+only command logs and acceptance evidence; Valve's server files are not uploaded.
+
 Docker-capable modules can use the Docker runtime when the host has a working
 Docker daemon and compatible container architecture. The executable includes
 the repository's runtime image build files so the default image fallback does

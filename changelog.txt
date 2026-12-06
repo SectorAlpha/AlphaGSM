@@ -8,6 +8,14 @@ Historical detail lives in git history. Keep this file focused on release-facing
  high-level milestones.
 
 2026-12-06
+- Screen: preserve literal log directories containing spaces, Unicode, quotes
+  and screen metacharacters in newly generated screenrc files.
+- Terraria: recognize the 1.4.6 server greeting before checking the native
+  handshake; require protocol readiness in the vanilla smoke test.
+- CI: pin Linux validation runners to Ubuntu 24.04 and install SS14's .NET 10
+  through setup-dotnet without interactive package-repository prompts.
+- Binary validation: require a real Linux x86-64 TF2 install, A2S queries,
+  console control, restart and shutdown using the built standalone executable.
 - CI: add native Windows ARM64 standalone binary acceptance with ARM64 Python
   and Java; verify executable CPU headers for every existing native target.
 - Binary validation: record structured checksum and lifecycle evidence, and

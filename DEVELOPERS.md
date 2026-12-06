@@ -1101,6 +1101,37 @@ also exercises the artifact with the branch-local Java Docker image. Integration
 and real game acceptance for this PR run in CI; local validation uses unit tests,
 lint, workflow checks, and builds.
 
+The required `tf2-binary` job retrieves the Linux x86-64 artifact from that same
+workflow run and exercises `scripts/verify_tf2_binary.py`. All AlphaGSM commands
+use the relocated executable, an isolated home, and the existing process/screen
+backend. A fresh anonymous SteamCMD installation provisions TF2; real A2S
+responses identify app 440 and the configured map. Distinct console markers,
+restart, stopped status, and released ports establish the lifecycle. The report
+identifies any forced stop separately; shutdown evidence alone is not a claim of
+graceful shutdown. No source CLI fallback is permitted. Newly generated GNU
+screen configurations quote and escape the literal log directory, including
+spaces and Unicode; existing custom screenrc files remain under user control.
+
+TF2 acceptance uses a disposable hosted Ubuntu 22.04 x86-64 runner with screen
+and SteamCMD's 32-bit runtime libraries. Preparation removes only fixed unused
+runner toolchains and requires at least 40 GiB free before downloading. Uploads
+are restricted to verifier-owned evidence and the storage report, never the
+downloaded game or isolated home. This job blocks PR/release acceptance and is
+separate from the broader source-based game matrix.
+
+Linux PR validation defaults are pinned to Ubuntu 24.04, including heavy-runner
+fallbacks; configured heavy-runner overrides still apply. This avoids silently
+changing the Docker/security-profile baseline when `ubuntu-latest` advances.
+SS14's conditional .NET 10 prerequisite uses `setup-dotnet` in the runner's
+temporary directory, then checks the installed runtime before running its smoke
+test. It does not replace the host's Microsoft package repository.
+
+Terraria vanilla readiness requires its native handshake. Version 1.4.6 can send
+a ServerInfo packet before the terminal handshake response; the parser drains
+one complete greeting within the original deadline and still requires a
+disconnect, slot assignment, or password challenge. A greeting alone, repeated
+greetings, TCP fallback, and unrelated packets do not establish readiness.
+
 The build collects package resources and dynamic imports together. Factorio's
 placeholder implementation raises `NotImplementedError` at import and remains
 excluded; a build must not imply unsupported code is enabled. Frozen processes

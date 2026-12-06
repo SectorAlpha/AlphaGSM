@@ -29,7 +29,7 @@ env:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout AlphaGSM code
         uses: actions/checkout@v4
@@ -43,7 +43,7 @@ jobs:
           pip install -r requirements.txt
 
   lint:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: build
     env:
       PYTHONPATH: .:src
@@ -64,7 +64,7 @@ jobs:
           bash ./lint.sh
 
   unit-test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: build
     env:
       PYTHONPATH: .:src
@@ -92,7 +92,7 @@ jobs:
         run: pytest tests/unit_tests -n auto -m "not native_windows"
 
   coverage:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: build
     env:
       PYTHONPATH: .:src
@@ -132,7 +132,7 @@ jobs:
     uses: ./.github/workflows/windows-native-unit.yaml
 
   classify-changes:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     outputs:
       game_test_mode: ${{ steps.classify.outputs.game_test_mode }}
       has_smoke_standard_tests: ${{ steps.classify.outputs.has_smoke_standard_tests }}
@@ -163,7 +163,7 @@ jobs:
             --head-sha "${{ github.event.pull_request.head.sha }}"
 
   discover-smoke-tests:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: [unit-test, lint, coverage, classify-changes]
     outputs:
       standard_matrix: ${{ steps.forward.outputs.standard_matrix }}
@@ -183,7 +183,7 @@ jobs:
           echo 'has_heavy_tests=${{ needs.classify-changes.outputs.has_smoke_heavy_tests }}' >> "$GITHUB_OUTPUT"
 
   smoke-test-standard:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     if: needs.discover-smoke-tests.outputs.has_standard_tests == 'true'
     needs: [discover-smoke-tests, build-quake-linux-runtime, build-simple-tcp-runtime, build-steamcmd-linux-runtime, build-wine-proton-runtime]
     strategy:
@@ -238,13 +238,15 @@ jobs:
           rm -f /tmp/alphagsm-libssl1.1.deb
       - name: Install .NET 10 runtime for SS14 smoke coverage
         if: contains(matrix.scripts, 'tests/smoke_tests/run_ss14server.sh')
-        run: |
-          wget -q https://packages.microsoft.com/config/ubuntu/24.04/packages-microsoft-prod.deb \
-            -O /tmp/packages-microsoft-prod.deb
-          sudo dpkg -i /tmp/packages-microsoft-prod.deb
-          rm -f /tmp/packages-microsoft-prod.deb
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends dotnet-runtime-10.0
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+          dotnet-quality: ga
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/alphagsm-dotnet10
+      - name: Verify .NET 10 runtime for SS14
+        if: contains(matrix.scripts, 'tests/smoke_tests/run_ss14server.sh')
+        run: dotnet --list-runtimes | grep -E '^Microsoft\.NETCore\.App 10\.0\.'
       - name: Install Proton-GE for Sons Of The Forest smoke coverage
         if: contains(matrix.scripts, 'tests/smoke_tests/run_sonsoftheforestserver.sh')
         run: |
@@ -303,7 +305,7 @@ jobs:
           if-no-files-found: error
 
   smoke-test-heavy:
-    runs-on: ${{ fromJson(vars.ALPHAGSM_HEAVY_RUNNER_LABELS_JSON || '["ubuntu-latest"]') }}
+    runs-on: ${{ fromJson(vars.ALPHAGSM_HEAVY_RUNNER_LABELS_JSON || '["ubuntu-24.04"]') }}
     if: needs.discover-smoke-tests.outputs.has_heavy_tests == 'true'
     needs: [discover-smoke-tests, build-quake-linux-runtime, build-simple-tcp-runtime, build-steamcmd-linux-runtime, build-wine-proton-runtime]
     strategy:
@@ -355,13 +357,15 @@ jobs:
           rm -f /tmp/alphagsm-libssl1.1.deb
       - name: Install .NET 10 runtime for SS14 smoke coverage
         if: contains(matrix.scripts, 'tests/smoke_tests/run_ss14server.sh')
-        run: |
-          wget -q https://packages.microsoft.com/config/ubuntu/24.04/packages-microsoft-prod.deb \
-            -O /tmp/packages-microsoft-prod.deb
-          sudo dpkg -i /tmp/packages-microsoft-prod.deb
-          rm -f /tmp/packages-microsoft-prod.deb
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends dotnet-runtime-10.0
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+          dotnet-quality: ga
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/alphagsm-dotnet10
+      - name: Verify .NET 10 runtime for SS14
+        if: contains(matrix.scripts, 'tests/smoke_tests/run_ss14server.sh')
+        run: dotnet --list-runtimes | grep -E '^Microsoft\.NETCore\.App 10\.0\.'
       - name: Install Proton-GE for Sons Of The Forest smoke coverage
         if: contains(matrix.scripts, 'tests/smoke_tests/run_sonsoftheforestserver.sh')
         run: |
@@ -420,7 +424,7 @@ jobs:
           if-no-files-found: error
 
   discover-integration-tests:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: [unit-test, lint, coverage, classify-changes]
     outputs:
       standard_matrix: ${{ steps.forward.outputs.standard_matrix }}
@@ -440,7 +444,7 @@ jobs:
           echo 'has_heavy_tests=${{ needs.classify-changes.outputs.has_integration_heavy_tests }}' >> "$GITHUB_OUTPUT"
 
   build-integration-image:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: [unit-test, lint, coverage, build-wine-proton-runtime]
     permissions:
       contents: read
@@ -492,7 +496,7 @@ jobs:
             ${{ steps.meta.outputs.latest }}
 
   build-steamcmd-linux-runtime:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: [unit-test, lint, coverage]
     permissions:
       contents: read
@@ -536,7 +540,7 @@ jobs:
             ${{ steps.meta.outputs.latest }}
 
   build-simple-tcp-runtime:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: [unit-test, lint, coverage]
     permissions:
       contents: read
@@ -580,7 +584,7 @@ jobs:
             ${{ steps.meta.outputs.latest }}
 
   build-quake-linux-runtime:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: [unit-test, lint, coverage]
     permissions:
       contents: read
@@ -624,7 +628,7 @@ jobs:
             ${{ steps.meta.outputs.latest }}
 
   build-java-runtime:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: [unit-test, lint, coverage]
     permissions:
       contents: read
@@ -673,7 +677,7 @@ jobs:
             ${{ steps.meta.outputs.latest }}
 
   build-wine-proton-runtime:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: [unit-test, lint, coverage]
     permissions:
       contents: read
@@ -727,7 +731,7 @@ jobs:
             gh_token=${{ secrets.GITHUB_TOKEN }}
 
   integration-test-standard:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     if: needs.discover-integration-tests.outputs.has_standard_tests == 'true'
     needs: [discover-integration-tests, build-integration-image, build-java-runtime, build-quake-linux-runtime, build-simple-tcp-runtime, build-steamcmd-linux-runtime, build-wine-proton-runtime]
     strategy:
@@ -827,7 +831,7 @@ jobs:
           if-no-files-found: ignore
 
   integration-test-heavy:
-    runs-on: ${{ fromJson(vars.ALPHAGSM_HEAVY_RUNNER_LABELS_JSON || '["ubuntu-latest"]') }}
+    runs-on: ${{ fromJson(vars.ALPHAGSM_HEAVY_RUNNER_LABELS_JSON || '["ubuntu-24.04"]') }}
     if: needs.discover-integration-tests.outputs.has_heavy_tests == 'true'
     needs: [discover-integration-tests, build-integration-image, build-java-runtime, build-quake-linux-runtime, build-simple-tcp-runtime, build-steamcmd-linux-runtime, build-wine-proton-runtime]
     strategy:
@@ -922,7 +926,7 @@ jobs:
           if-no-files-found: ignore
 
   backend-smoke-test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: [unit-test, lint, coverage, build-java-runtime]
     env:
       PYTHONPATH: .:src
@@ -978,7 +982,7 @@ jobs:
           fi
 
   backend-integration-test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: [unit-test, lint, coverage, build-integration-image, build-java-runtime, build-quake-linux-runtime, build-simple-tcp-runtime, build-steamcmd-linux-runtime, build-wine-proton-runtime]
     env:
       ALPHAGSM_DIAGNOSTICS_DIR: ${{ github.workspace }}/diagnostics
@@ -1124,7 +1128,7 @@ jobs:
         run: pytest tests/backend_integration_tests/test_minecraft_macos.py -v
 
   collect-integration-rechecks:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: [classify-changes, smoke-test-standard, smoke-test-heavy, integration-test-standard, integration-test-heavy, backend-integration-test]
     if: ${{ !cancelled() }}
     outputs:
@@ -1146,7 +1150,7 @@ jobs:
         run: python3 scripts/collect_integration_rechecks.py artifacts --github-output "$GITHUB_OUTPUT"
 
   integration-flake-recheck:
-    runs-on: ${{ fromJson(matrix.runner_class == 'heavy' && (vars.ALPHAGSM_HEAVY_RUNNER_LABELS_JSON || '["ubuntu-latest"]') || '["ubuntu-latest"]') }}
+    runs-on: ${{ fromJson(matrix.runner_class == 'heavy' && (vars.ALPHAGSM_HEAVY_RUNNER_LABELS_JSON || '["ubuntu-24.04"]') || '["ubuntu-24.04"]') }}
     needs: [collect-integration-rechecks, build-integration-image, build-java-runtime, build-quake-linux-runtime, build-simple-tcp-runtime, build-steamcmd-linux-runtime, build-wine-proton-runtime]
     if: ${{ !cancelled() && needs.collect-integration-rechecks.outputs.has_rechecks == 'true' }}
     strategy:
@@ -1234,7 +1238,7 @@ jobs:
           if-no-files-found: ignore
 
   summarize-tests:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: [build, lint, unit-test, windows-native-unit, coverage, binary-build-smoke, classify-changes, discover-smoke-tests, discover-integration-tests, build-integration-image, build-java-runtime, build-quake-linux-runtime, build-simple-tcp-runtime, build-steamcmd-linux-runtime, build-wine-proton-runtime, smoke-test-standard, smoke-test-heavy, integration-test-standard, integration-test-heavy, backend-smoke-test, backend-integration-test, windows-minecraft-integration, macos-minecraft-integration, collect-integration-rechecks, integration-flake-recheck]
     if: always()
     steps:

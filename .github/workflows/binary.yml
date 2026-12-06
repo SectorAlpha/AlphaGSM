@@ -164,3 +164,50 @@ jobs:
       - name: Remove temporary signing material
         if: always() && inputs.release && runner.os != 'Linux'
         run: python scripts/sign_release.py cleanup
+
+  tf2-binary:
+    name: Built Linux x64 executable with real TF2
+    needs: binary
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      RELEASE_VERSION: ${{ inputs.version }}
+      ARTIFACT_NAME: alphagsm-${{ inputs.version }}-linux-X64
+      ALPHAGSM_BINARY_TF2_CI: "1"
+      ALPHAGSM_TF2_STORAGE_REPORT: ${{ github.workspace }}/binary-tf2-storage.json
+    steps:
+      - name: Check out the matching binary verifier
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          architecture: x64
+      - name: Prepare the isolated hosted TF2 runner
+        timeout-minutes: 10
+        run: bash scripts/prepare_tf2_binary_ci.sh prepare
+      - name: Download the already-validated Linux x64 executable
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.release && 'release' || 'binary' }}-linux-X64
+          path: binary-tf2-artifacts
+      - name: Verify real TF2 through the built executable
+        shell: bash
+        run: |
+          chmod +x "binary-tf2-artifacts/$ARTIFACT_NAME"
+          bash scripts/prepare_tf2_binary_ci.sh check
+          python scripts/verify_tf2_binary.py "binary-tf2-artifacts/$ARTIFACT_NAME" \
+            --expected-version "$RELEASE_VERSION" --setup-timeout 1800 --timeout 240 \
+            --work-dir "$RUNNER_TEMP/alphagsm-binary-tf2"
+      - name: Retain TF2 binary acceptance diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: binary-tf2-evidence-${{ inputs.release && 'release' || 'ci' }}-linux-X64
+          path: |
+            ${{ runner.temp }}/alphagsm-binary-tf2/evidence/
+            binary-tf2-storage.json
+          if-no-files-found: warn
