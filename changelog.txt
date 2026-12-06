@@ -8,6 +8,8 @@ Historical detail lives in git history. Keep this file focused on release-facing
  high-level milestones.
 
 2026-12-06
+- CI: recognize a single native prompt redraw inside Wreckfest's Tracks
+  header while retaining fresh console capture and exact Workshop event proof.
 - CI: recognize Conan's current native successful-mount record for the exact
   Workshop PAK, retain activation and unload checks, and wait within the
   original readiness budget for the mod's startup log.

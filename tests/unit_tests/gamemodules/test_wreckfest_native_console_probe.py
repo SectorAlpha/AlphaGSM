@@ -1,6 +1,9 @@
 """Native Wreckfest registry capture must use a fresh selected-prefix probe."""
 
 from types import SimpleNamespace
+from pathlib import Path
+import json
+import shutil
 import subprocess
 
 import pytest
@@ -59,3 +62,48 @@ def test_probe_command_failure_cannot_reuse_old_registry(tmp_path):
 def test_probe_requires_a_single_installed_executable(tmp_path):
     with pytest.raises(AssertionError, match='executable'):
         module.capture_native_registry(tmp_path, container='owned')
+
+
+def test_compiled_native_header_detector_accepts_only_one_prompt_in_an_exact_row(tmp_path):
+    compiler = shutil.which('cc')
+    if not compiler:
+        pytest.skip('A C compiler is required to execute the native header detector')
+    source = (Path(__file__).resolve().parents[3] /
+              'src/gamemodules/wreckfestserver/console_probe.c').read_text()
+    detector = source.split('static int has_tracks_header(', 1)[1].split(
+        'static DWORD selected_process(', 1)[0]
+    detector = 'static int has_tracks_header(' + detector
+    headers = [('Tracks:', True), ('  > Tracks: ', True)]
+    headers += [('Tracks:'[:index] + '>' + 'Tracks:'[index:], True) for index in range(7)]
+    headers += [(header, False) for header in (
+        'Trac>>ks:', '>Trac>ks:', 'trac>ks:', 'Trac>k:', 'prefix Trac>ks:',
+        'Trac>ks: suffix', 'Tracks:>', 'Trac>\nks:', 'Tracks::')]
+    cases = ',\n'.join('{L' + json.dumps(header) + ', ' + str(int(expected)) + '}'
+                       for header, expected in headers)
+    harness = tmp_path / 'header.c'
+    harness.write_text('''#include <wchar.h>
+#include <stdlib.h>
+#include <stdio.h>
+#define WIDTH 256
+#define HEIGHT 4
+typedef wchar_t WCHAR;
+''' + detector + '''
+int main(void) {
+    struct {const WCHAR *header; int expected;} cases[] = {''' + cases + '''};
+    unsigned int index, cell;
+    for (index = 0; index < sizeof(cases) / sizeof(cases[0]); index++) {
+        WCHAR buffer[WIDTH * HEIGHT];
+        for (cell = 0; cell < WIDTH * HEIGHT; cell++) buffer[cell] = L' ';
+        wmemcpy(buffer + WIDTH + 3, cases[index].header, wcslen(cases[index].header));
+        if (has_tracks_header(buffer) != cases[index].expected) {
+            fprintf(stderr, "Unexpected native header result at case %u\\n", index);
+            return 1;
+        }
+    }
+    return 0;
+}
+''')
+    executable = tmp_path / 'header'
+    subprocess.run([compiler, '-std=c99', '-Wall', '-Wextra', '-Werror', str(harness),
+                    '-o', str(executable)], check=True, capture_output=True, text=True, timeout=30)
+    subprocess.run([str(executable)], check=True, capture_output=True, text=True, timeout=5)
