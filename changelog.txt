@@ -8,6 +8,8 @@ Historical detail lives in git history. Keep this file focused on release-facing
  high-level milestones.
 
 2026-12-06
+- CI: verify The Front responds with ProjectWar metadata on its query port and
+  report the Steam build and native executable identity on smoke failures.
 - Blackwake: start Xvfb and enable Wine’s X11 driver in the Docker runtime so
   Unity can create its batch-mode window.
 - CI: require sustained native Blackwake runtime liveness and retain bounded,
