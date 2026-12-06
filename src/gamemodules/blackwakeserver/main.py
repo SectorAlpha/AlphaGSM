@@ -18,6 +18,14 @@ steam_app_id = 423410
 steam_anonymous_login_possible = True
 DEFAULT_SERVER_PASSWORD = "alphagsm123"
 DEFAULT_GAMEMODE = "7"
+# Docker unwraps the host launcher, so retain Blackwake's X11 requirements in
+# the image entrypoint environment. An empty override keeps Wine's X11 driver.
+_CONTAINER_ENV = {
+    "ALPHAGSM_XVFB": "1",
+    "SDL_VIDEODRIVER": "x11",
+    "SDL_AUDIODRIVER": "dummy",
+    "WINEDLLOVERRIDES": "",
+}
 
 commands = ("update", "restart")
 command_args = gamemodule_common.build_setup_update_restart_command_args(
@@ -248,9 +256,11 @@ def checkvalue(server, key, *value):
 get_runtime_requirements = gamemodule_common.make_proton_runtime_requirements_builder(
         port_definitions=({'key': 'queryport', 'protocol': 'udp'}, {'key': 'queryport', 'protocol': 'tcp'}, {'key': 'port', 'protocol': 'udp'}, {'key': 'port', 'protocol': 'tcp'}),
         extra_host_dependencies=(proton.xvfb_host_dependency(),),
+        extra_env=_CONTAINER_ENV,
 )
 
 get_container_spec = gamemodule_common.make_proton_container_spec_builder(
     get_start_command=get_start_command,
         port_definitions=({'key': 'queryport', 'protocol': 'udp'}, {'key': 'queryport', 'protocol': 'tcp'}, {'key': 'port', 'protocol': 'udp'}, {'key': 'port', 'protocol': 'tcp'}),
+        extra_env=_CONTAINER_ENV,
 )

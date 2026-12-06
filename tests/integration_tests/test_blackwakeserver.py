@@ -272,6 +272,9 @@ def test_blackwakeserver_lifecycle(tmp_path):
         assert _info_data.get("port") == port, (
             f"Expected managed port in info JSON: {_info_data!r}"
         )
+        _run_readiness_diagnostic("Blackwake config state",
+                                  lambda: dump_blackwake_config_state(install_dir, "before stop"))
+        _run_readiness_diagnostic("Blackwake Unity logs", lambda: dump_blackwake_native_logs(install_dir))
     finally:
         failure = sys.exc_info()[1]
         if failure is not None:

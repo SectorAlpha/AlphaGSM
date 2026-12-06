@@ -8,6 +8,8 @@ Historical detail lives in git history. Keep this file focused on release-facing
  high-level milestones.
 
 2026-12-06
+- Blackwake: start Xvfb and enable Wine’s X11 driver in the Docker runtime so
+  Unity can create its batch-mode window.
 - CI: require sustained native Blackwake runtime liveness and retain bounded,
   redacted startup/configuration evidence before cleaning up failed launches.
 - CI: generate path-safe Avorion fixture identities and wait for Day of
