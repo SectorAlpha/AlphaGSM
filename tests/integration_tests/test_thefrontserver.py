@@ -4,6 +4,8 @@ import os
 
 import pytest
 
+from tests.integration_tests.thefront_diagnostics import report
+
 from conftest import (
     default_runtime_backend,
     require_integration_opt_in,
@@ -65,10 +67,12 @@ def test_thefrontserver_lifecycle(tmp_path):
         skip_for_known_steamcmd_issue(result, app_id=steam_app_id)
 
     # start
+    report("startup", install_dir)
     run_and_assert_ok(env, server_name, "start")
 
     try:
         wait_for_info_protocol(env, server_name, "a2s", START_TIMEOUT)
+        print("The Front readiness verified via A2S", flush=True)
 
         # status
         run_and_assert_ok(env, server_name, "status")
@@ -95,6 +99,9 @@ def test_thefrontserver_lifecycle(tmp_path):
         assert _info_data.get("players") == 0, (
             f"Expected 0 players on fresh server: {_info_data!r}"
         )
+    except (AssertionError, pytest.fail.Exception):
+        report("failure", install_dir)
+        raise
     finally:
         # stop
         log_command_result("alphagsm stop", run_alphagsm(env, server_name, "stop"))

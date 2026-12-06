@@ -8,6 +8,7 @@ Historical detail lives in git history. Keep this file focused on release-facing
  high-level milestones.
 
 2026-12-06
+- CI: record The Front native startup evidence and verify A2S in its smoke test.
 - Blackwake: start Xvfb and enable Wine’s X11 driver in the Docker runtime so
   Unity can create its batch-mode window.
 - CI: require sustained native Blackwake runtime liveness and retain bounded,

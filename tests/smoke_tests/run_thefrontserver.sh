@@ -30,7 +30,11 @@ source "$REPO_ROOT/tests/smoke_tests/steamcmd_helpers.sh"
 
 
 cleanup() {
+  local result=$?
   set +e
+  if [[ "$result" -ne 0 && -n "${INSTALL_DIR:-}" ]]; then
+    "$PYTHON_BIN" "$REPO_ROOT/tests/integration_tests/thefront_diagnostics.py" failure "$INSTALL_DIR"
+  fi
   if [[ "${SERVER_STARTED:-0}" == "1" ]] && [[ -n "${CONFIG_PATH:-}" && -f "${CONFIG_PATH:-}" ]]; then
     ALPHAGSM_CONFIG_LOCATION="$CONFIG_PATH" PYTHONPATH="$REPO_ROOT/src" "$PYTHON_BIN" "$ALPHAGSM_SCRIPT" "$SERVER_NAME" stop
   fi
@@ -75,9 +79,12 @@ echo "Using port: $PORT"
 run_create_or_skip_disabled "$SERVER_NAME" create thefrontserver
 run_setup_or_skip_steamcmd "$SERVER_NAME" setup -n "$PORT" "$INSTALL_DIR"
 
+"$PYTHON_BIN" "$REPO_ROOT/tests/integration_tests/thefront_diagnostics.py" startup "$INSTALL_DIR"
 run_alphagsm "$SERVER_NAME" start
 SERVER_STARTED=1
 wait_for_ready "$LOG_PATH" "$START_TIMEOUT_SECONDS"
+wait_for_info_protocol "$SERVER_NAME" a2s "$START_TIMEOUT_SECONDS"
+echo "The Front readiness verified via A2S"
 run_alphagsm "$SERVER_NAME" status
 run_stop_or_skip "$SERVER_NAME"
 SERVER_STARTED=0
