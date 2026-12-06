@@ -102,7 +102,7 @@ create is still the live source of truth.
 
 ### Server Configuration
 
-- **Config file**: See game module source
+- **Config file**: `Server.cfg` in the install directory. After SteamCMD installs the server executable, AlphaGSM writes its managed settings before the first Start. On later runs it preserves other entries in the existing file.
 - **Max players**: `54`
 - **Upstream flow**: the bundled `SERVER GUIDE.txt` says the first `BlackwakeServer.exe -batchmode -nographics` launch generates `Server.cfg` and exits, and that alternate configs can be selected with `-configFile <name>`.
 - **Managed defaults**: AlphaGSM syncs `serverName`, `port`, `sport`, `gamemode=7`, and a default `serverpassword` into `Server.cfg` before launch. On the validated headless Linux path it also forces `useBots=0`, because the current dedicated runtime is stable when bot crews are not spawned automatically.

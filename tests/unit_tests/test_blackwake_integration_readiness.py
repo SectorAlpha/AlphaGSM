@@ -22,6 +22,7 @@ def lifecycle(tmp_path, monkeypatch):
     for hook in ("require_integration_opt_in", "require_steamcmd_opt_in", "require_command",
                  "require_command_for_runtime", "write_config"):
         monkeypatch.setattr(module, hook, lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(module, "_docker_bridge_gateway", lambda: None)
     monkeypatch.setattr(module, "runtime_backend", "docker")
     monkeypatch.setattr(module, "effective_runtime_backend", lambda *_args, **_kwargs: "docker")
     monkeypatch.setattr(module, "resolve_runtime_image", lambda *_args: "fixture-image")
@@ -44,11 +45,12 @@ def lifecycle(tmp_path, monkeypatch):
             # Runtime cleanup must happen after native diagnostics are captured.
             (tmp_path / "server/BlackwakeServer_Data/output_log.txt").unlink()
         if command == "doctor":
+            state["server"] = server
             running = state["exit_at"] is None or clock[0] < state["exit_at"]
             payload = {"schema_version": 1, "server": server, "module": "blackwakeserver",
                        "runtime": {"resolved_runtime": "docker", "running": running,
                                    "container_state": "running" if running else "stopped",
-                                   "command": ["./BlackwakeServer.exe", "-batchmode"]}}
+                                   "command": ["./BlackwakeServer.exe", "-batchmode", "-queryport", "27123"]}}
             if state["bad_doctor"]:
                 payload["runtime"].update(state["bad_doctor"])
             output = json.dumps(payload)
@@ -59,6 +61,16 @@ def lifecycle(tmp_path, monkeypatch):
         else:
             output = "ok"
         return subprocess.CompletedProcess([command], 0, output, "")
+
+    from utils import query
+
+    def native_a2s(host, port, **_options):
+        assert port == 27123
+        name = state.get("advertised_name", state["server"])
+        return (b"\xff\xff\xff\xffI\x11" + ("|3.9|a " + name).encode() +
+                b"\0Open Water\0blackwake\0TDM_3v3\0\x00\x00\x00\x36\x00")
+
+    monkeypatch.setattr(query, "a2s_info", native_a2s)
 
     def ready(_env, _server, protocol, timeout, expected_port=None):
         assert protocol == "tcp"
@@ -102,6 +114,21 @@ def test_stable_native_runtime_keeps_all_lifecycle_assertions(lifecycle, tmp_pat
     assert commands.count("info") == 2
     assert commands[-2:] == ["stop", "closed"]
     assert calls[-1][2]["timeout"] == 90
+
+
+def test_first_start_cannot_pass_the_native_bootstrap_exit(lifecycle, tmp_path):
+    module, calls, state, _clock = lifecycle
+    state["exit_at"] = 65
+    with pytest.raises(pytest.fail.Exception, match="running"):
+        module.test_blackwakeserver_lifecycle(tmp_path)
+    assert [entry[0] for entry in calls].count("start") == 1
+
+
+def test_docker_readiness_requires_managed_a2s_identity(lifecycle, tmp_path):
+    module, _calls, state, _clock = lifecycle
+    state["advertised_name"] = "Blackwake server"
+    with pytest.raises(pytest.fail.Exception, match="600|budget"):
+        module.test_blackwakeserver_lifecycle(tmp_path)
 
 
 def test_stability_window_uses_remaining_startup_budget(lifecycle, tmp_path):
@@ -275,6 +302,7 @@ def test_config_diagnostics_omit_oversized_and_symlinked_files(lifecycle, tmp_pa
 
 def test_a2s_diagnostic_parses_one_response_at_managed_queryport(lifecycle, monkeypatch, capsys):
     module, _calls, _state, _clock = lifecycle
+    monkeypatch.setattr(module, "_docker_bridge_gateway", lambda: "172.18.0.1")
     from utils import query
     calls = []
     packet = (b"\xff\xff\xff\xffI\x11Replay\0Map\0blackwake\0Blackwake\0"
@@ -292,7 +320,7 @@ def test_a2s_diagnostic_parses_one_response_at_managed_queryport(lifecycle, monk
     monkeypatch.setattr(query, "a2s_info", probe)
     module.dump_blackwake_a2s({}, "replay")
     output = capsys.readouterr().out
-    assert calls == [("127.0.0.1", 27123, {"timeout": 1, "phase2_timeout": 1})]
+    assert calls == [("172.18.0.1", 27123, {"timeout": 1, "phase2_timeout": 1})]
     assert '"players": 0' in output and '"max_players": 54' in output
     assert "Replay" in output
 
