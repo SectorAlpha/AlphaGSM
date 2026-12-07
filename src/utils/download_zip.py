@@ -1,5 +1,6 @@
 """Extract portable ZIP releases into a downloader-owned, retryable cache."""
 
+from collections import defaultdict
 import os
 from pathlib import Path
 import shutil
@@ -21,11 +22,15 @@ def _portable_parts(info):
     if info.orig_filename != info.filename or "\\" in info.orig_filename:
         raise DownloaderError("Unsafe ZIP archive path")
     for part in parts:
-        if (not part or part in (".", "..") or part.rstrip(" .") != part
-                or any(ord(char) < 32 or char in '<>:"|?*' for char in part)
-                or part.split(".", 1)[0].rstrip(" ").upper() in _RESERVED):
-            raise DownloaderError("Unsafe ZIP archive path")
+        _check_component(part)
     return tuple(parts)
+
+
+def _check_component(part):
+    if (not part or part in (".", "..") or part.rstrip(" .") != part
+            or any(ord(char) < 32 or char in '<>:"|?*' for char in part)
+            or part.split(".", 1)[0].rstrip(" ").upper() in _RESERVED):
+        raise DownloaderError("Unsafe ZIP archive path")
 
 
 def _check_link(path):
@@ -43,38 +48,122 @@ def _destination(root, parts):
     return destination
 
 
-def _validated_entries(archive, root, source):
-    members = archive.infolist()
-    size = sum(info.file_size for info in members)
-    if len(members) > 100_000 or size > 64 * 1024**3:
-        raise DownloaderError("ZIP download exceeds the extraction limit")
-    if size > shutil.disk_usage(root).free:
-        raise DownloaderError("Not enough space to extract ZIP download")
+_MAX_ENTRIES = 100_000
+_MAX_SIZE = 64 * 1024**3
+_MAX_DEPTH = 128
 
-    seen = set()
-    paths = {}
-    entries = []
+
+def _link_target(archive, info, parent):
+    """Read a bounded relative target without consulting the host filesystem."""
+    if not 0 < info.file_size <= 4096:
+        raise DownloaderError("Invalid ZIP link target")
+    target = archive.read(info).decode("utf-8")
+    parts = list(parent)
+    for component in target.split("/"):
+        if component == ".":
+            continue
+        if component == "..":
+            if not parts:
+                raise DownloaderError("ZIP link leaves the archive")
+            parts.pop()
+        else:
+            _check_component(component)
+            if "\\" in component:
+                raise DownloaderError("Invalid ZIP link target")
+            parts.append(component)
+    return tuple(parts)
+
+
+def _archive_tree(archive):
+    members = archive.infolist()
+    if len(members) > _MAX_ENTRIES or sum(info.file_size for info in members) > _MAX_SIZE:
+        raise DownloaderError("ZIP download exceeds the extraction limit")
+    children = defaultdict(list)
+    nodes = {(): None}
+    links = {}
+    spellings = {}
+    explicit = set()
     for info in members:
         parts = _portable_parts(info)
-        mode = info.external_attr >> 16
-        kind = stat.S_IFMT(mode)
-        if kind not in (0, stat.S_IFREG, stat.S_IFDIR) or (kind == stat.S_IFDIR and not info.is_dir()):
-            raise DownloaderError("Unsafe ZIP archive entry type")
-        key = tuple(unicodedata.normalize("NFC", part).casefold() for part in parts)
-        if key in seen:
+        if len(parts) > _MAX_DEPTH:
+            raise DownloaderError("ZIP archive path is too deep")
+        if parts in explicit:
             raise DownloaderError("Duplicate ZIP archive path")
-        seen.add(key)
+        explicit.add(parts)
+        kind = stat.S_IFMT(info.external_attr >> 16)
+        if (kind not in (0, stat.S_IFREG, stat.S_IFDIR, stat.S_IFLNK)
+                or (kind == stat.S_IFDIR and not info.is_dir()) or (kind == stat.S_IFLNK and info.is_dir())):
+            raise DownloaderError("Unsafe ZIP archive entry type")
+        if kind == stat.S_IFLNK:
+            links[parts] = _link_target(archive, info, parts[:-1])
+        key = tuple(unicodedata.normalize("NFC", part).casefold() for part in parts)
         for depth in range(1, len(parts) + 1):
-            prefix = key[:depth]
-            entry = (parts[:depth], depth < len(parts) or info.is_dir())
-            if paths.setdefault(prefix, entry) != entry:
+            path = parts[:depth]
+            entry = None if depth < len(parts) or info.is_dir() else info
+            if spellings.setdefault(key[:depth], path) != path:
                 raise DownloaderError("Conflicting ZIP archive path")
-        destination = _destination(root, parts)
+            if path not in nodes:
+                if len(nodes) > _MAX_ENTRIES:
+                    raise DownloaderError("ZIP download exceeds the extraction limit")
+                nodes[path] = entry
+                children[path[:-1]].append(path)
+            elif nodes[path] != entry:
+                raise DownloaderError("Conflicting ZIP archive path")
+    return nodes, children, links
+
+
+def _resolve_member(parts, links):
+    """Resolve aliases against the ZIP tree, including links to directory aliases."""
+    visited = set()
+    while True:
+        for depth in range(1, len(parts) + 1):
+            prefix = parts[:depth]
+            if prefix in links:
+                if prefix in visited or len(visited) >= _MAX_DEPTH:
+                    raise DownloaderError("Cyclic or excessive ZIP link chain")
+                visited.add(prefix)
+                parts = links[prefix] + parts[depth:]
+                if len(parts) > _MAX_DEPTH:
+                    raise DownloaderError("ZIP link path is too deep")
+                break
+        else:
+            return parts
+
+
+def _validated_entries(archive, root, source):
+    nodes, children, links = _archive_tree(archive)
+    entries = []
+    size = 0
+    available = shutil.disk_usage(root).free
+    pending = [(path, path, frozenset({()})) for path in children[()]]
+    while pending:
+        path, output, parents = pending.pop()
+        member = _resolve_member(path, links)
+        if member not in nodes:
+            raise DownloaderError("ZIP link target is missing")
+        info = nodes[member]
+        is_dir = info is None
+        if len(entries) >= _MAX_ENTRIES or len(output) > _MAX_DEPTH:
+            raise DownloaderError("ZIP download exceeds the extraction limit")
+        destination = _destination(root, output)
         if destination.resolve() == source:
             raise DownloaderError("ZIP archive cannot replace its own download")
-        if destination.exists() and destination.is_dir() != info.is_dir():
+        if destination.exists() and destination.is_dir() != is_dir:
             raise DownloaderError("Conflicting ZIP cache entry")
-        entries.append((info, parts, mode))
+        entries.append((info, output))
+        if is_dir:
+            if member in parents:
+                raise DownloaderError("Cyclic ZIP directory link")
+            if len(entries) + len(pending) + len(children[member]) > _MAX_ENTRIES:
+                raise DownloaderError("ZIP download exceeds the extraction limit")
+            descendants = parents | {member}
+            pending.extend((child, output + (child[-1],), descendants) for child in children[member])
+        else:
+            size += info.file_size
+            if size > _MAX_SIZE:
+                raise DownloaderError("ZIP download exceeds the extraction limit")
+            if size > available:
+                raise DownloaderError("Not enough space to extract ZIP download")
     return entries
 
 
@@ -103,11 +192,11 @@ def extract_release_zip(archive_path, cache_directory):
             raise DownloaderError("Unsafe ZIP cache directory")
         source = Path(archive_path).resolve()
         with zipfile.ZipFile(source) as archive:
-            for info, parts, mode in _validated_entries(archive, root, source):
+            for info, parts in _validated_entries(archive, root, source):
                 destination = _destination(root, parts)
-                if info.is_dir():
+                if info is None:
                     destination.mkdir(parents=True, exist_ok=True)
                 else:
-                    _write_file(archive, info, destination, mode)
+                    _write_file(archive, info, destination, info.external_attr >> 16)
     except (OSError, ValueError, zipfile.BadZipFile, RuntimeError) as exc:
         raise DownloaderError("ZIP download could not be extracted safely") from exc
