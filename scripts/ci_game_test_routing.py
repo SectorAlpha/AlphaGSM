@@ -522,6 +522,16 @@ def _build_targeted_matrix(paths: list[str], prefix: str, stem_prefix: str) -> d
 
 
 def _build_targeted_integration_matrix(paths: list[str]) -> dict[str, list[dict[str, str]]]:
+    # Diagnostic branch only: run this exact existing process batch on one runner.
+    native_order = (
+        "insserver", "inssserver", "interstellarriftserver", "jc3server", "jk2server",
+    )
+    batch_paths = [f"tests/integration_tests/test_{name}.py" for name in native_order]
+    if sorted(paths) == batch_paths:
+        return {"include": [{
+            "batch": 55, "label": "batch-19-of-40-process",
+            "files": " ".join(batch_paths), "runtime_backend": "process",
+        }]}
     include = []
     dual_lane = set(PROCESS_PASSED_DOCKER_PENDING_DUAL_LANE_TESTS)
 
