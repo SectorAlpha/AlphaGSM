@@ -7,6 +7,7 @@ Historical detail lives in git history. Keep this file focused on release-facing
  high-level milestones.
 
 2026-12-07
+- Resume partially downloaded Half-Life Dedicated Server installs when SteamCMD stalls during reconfiguration with app 90 state 0x206.
 - Package tested native executables with their release identity and redistribution notices for desktop consumers. Include a native library inventory and platform library notices.
 - Keep CI and release-candidate binaries and their acceptance evidence separately available in a manual release run.
 - Desktop first-world setup respects the standalone executable's default system
