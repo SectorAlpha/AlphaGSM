@@ -5,11 +5,13 @@ from pathlib import Path
 import zipfile
 
 import pytest
+import yaml
 
 from scripts import package_binary_release as package
 
 
-def test_archive_preserves_tested_binary_and_contains_no_checkout_files(tmp_path):
+@pytest.mark.parametrize("version_source", ["release", "pull-request"])
+def test_archive_preserves_tested_binary_and_contains_no_checkout_files(tmp_path, version_source):
     binary = tmp_path / "alphagsm.exe"
     binary.write_bytes(b"tested signed executable")
     notices = tmp_path / "notices"
@@ -20,12 +22,20 @@ def test_archive_preserves_tested_binary_and_contains_no_checkout_files(tmp_path
     for name in ("LICENSE", "CREDITS", "alphagsm.conf-template"):
         (source / name).write_text(name)
     (source / "private-profile.json").write_text("private")
-    output = package.package(binary, "0.1.0", "a" * 40, "windows-x86_64", tmp_path / "out", notices, source)
+    revision = "a" * 40
+    version = "0.1.0"
+    if version_source == "pull-request":
+        workflow = yaml.safe_load((package.REPO / ".github/workflows/unittest.yaml").read_text())
+        template = workflow["jobs"]["binary-build-smoke"]["with"]["version"]
+        assert "${{ github.sha }}" in template
+        version = template.replace("${{ github.sha }}", revision)
+    output = package.package(binary, version, revision, "windows-x86_64", tmp_path / "out", notices, source)
     with zipfile.ZipFile(output) as archive:
         assert archive.read("bin/alphagsm.exe") == binary.read_bytes()
         record = json.loads(archive.read("release.json"))
         assert record["binary"]["sha256"] == hashlib.sha256(binary.read_bytes()).hexdigest()
         assert record["revision"] == "a" * 40
+        assert record["version"] == version
         assert record["protocolVersion"] == 1
         assert set(archive.namelist()) == {"bin/alphagsm.exe", "release.json", "LICENSE", "CREDITS",
                                              "alphagsm.conf-template", "notices/LICENSE.txt"}

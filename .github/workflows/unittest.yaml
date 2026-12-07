@@ -125,7 +125,7 @@ jobs:
     needs: build
     uses: ./.github/workflows/binary.yml
     with:
-      version: ci-${{ github.sha }}
+      version: 0.0.0-ci.${{ github.sha }}
 
   windows-native-unit:
     needs: build
