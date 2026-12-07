@@ -91,6 +91,26 @@ def test_legacy_alias_notice_does_not_pollute_json(cli, tmp_path):
     assert payload(cli, "settings", "read", "old")["moduleId"] == "terraria.vanilla"
 
 
+@pytest.mark.parametrize(("inherited", "argument", "effective"), [
+    (None, "", None),
+    ("explicit-missing.conf", "", "explicit-missing.conf"),
+    (None, "selected.conf", "selected.conf"),
+])
+def test_first_world_inherits_default_or_explicit_system_configuration(monkeypatch, inherited, argument, effective):
+    from core.desktop import first_start
+
+    monkeypatch.delenv("ALPHAGSM_CONFIG_LOCATION", raising=False)
+    if inherited is not None:
+        monkeypatch.setenv("ALPHAGSM_CONFIG_LOCATION", inherited)
+    monkeypatch.delenv("ALPHAGSM_USERCONFIG_LOCATION", raising=False)
+    observed = []
+    def inspect_start(_server_id, _options, *, report_phase):
+        observed.append((os.environ.get("ALPHAGSM_CONFIG_LOCATION"), os.environ.get("ALPHAGSM_USERCONFIG_LOCATION")))
+    monkeypatch.setattr(first_start, "run_world", inspect_start)
+    assert first_start.main(["run", "external", argument, "user.conf", "probe", "{}"]) == 0
+    assert observed == [(effective, "user.conf")]
+
+
 def test_setting_write_and_mod_edit_use_persisted_server_data(cli):
     assert cli("modded", "create", "teamfortress2").returncode == 0
     assert cli("modded", "mod", "add", "curated", "metamod").returncode == 0

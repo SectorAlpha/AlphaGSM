@@ -200,7 +200,10 @@ def main(arguments):
     try:
         if len(arguments) == 6 and arguments[0] == "run":
             _, _, system_config, user_config, server_id, options_json = arguments
-            os.environ["ALPHAGSM_CONFIG_LOCATION"] = system_config
+            # A standalone executable can use built-in defaults when its
+            # adjacent config is absent. An empty argument inherits that policy.
+            if system_config:
+                os.environ["ALPHAGSM_CONFIG_LOCATION"] = system_config
             os.environ["ALPHAGSM_USERCONFIG_LOCATION"] = user_config
             run_world(server_id, json.loads(options_json), report_phase=report_phase)
         elif len(arguments) == 1:
