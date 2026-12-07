@@ -95,6 +95,10 @@ def bootstrap_only(env, name, install):
 
 @pytest.mark.parametrize("mode", ["sparse", "generated"])
 def test_first_managed_start_after_preparation(tmp_path, monkeypatch, mode):
+    # The native fixture derives the container ID from the last 11 characters.
+    # Give it a clean unique basename independent of pytest parametrization.
+    tmp_path = tmp_path / os.urandom(8).hex()
+    tmp_path.mkdir()
     base = os.environ["ALPHAGSM_BACKEND_DOCKER_IMAGE_WINE_PROTON"]
     docker("pull", base)
     treatment = make_treatment(base)
