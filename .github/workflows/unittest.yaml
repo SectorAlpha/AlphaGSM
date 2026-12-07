@@ -8,10 +8,6 @@ permissions:
 
 jobs:
   native-lifecycle:
-    strategy:
-      fail-fast: false
-      matrix:
-        sample: [1, 2]
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     container:
@@ -31,7 +27,7 @@ jobs:
         with:
           path: ci-probe
           persist-credentials: false
-      - name: Observe native baseline and conditional same-runner control
+      - name: Compare sparse settings with isolated vendor generation
         shell: bash
         run: |
           set -eu
@@ -42,7 +38,7 @@ jobs:
           d8cdfb397984212c783380188598b3ce6c425899fbda3a9a7320073d69e8fbad  tests/integration_tests/test_blackwakeserver.py
           65011acf649f9f0fb0024e8b449b52befdf7819eab6404eb351ec34eca9d0375  src/utils/simple_kv_config.py
           CANDIDATE_HASHES
-          cp ci-probe/tests/integration_tests/test_blackwake_cpu_pair.py tests/integration_tests/
+          cp ci-probe/tests/integration_tests/test_blackwake_cpu_pair.py ci-probe/tests/integration_tests/test_blackwake_private_bootstrap.py tests/integration_tests/
           sock_gid="$(stat -c '%g' /var/run/docker.sock)"
           if ! getent group "$sock_gid" >/dev/null; then
             groupadd -g "$sock_gid" dockerhost
@@ -57,7 +53,7 @@ jobs:
             export WINEDLLOVERRIDES="winex11.drv=" SDL_VIDEODRIVER=offscreen SDL_AUDIODRIVER=dummy DISPLAY=
             ALPHAGSM_CONFIG_LOCATION=alphagsm.conf-template python3 -c "from pathlib import Path; import gamemodules.blackwakeserver as m; p=Path(m.sync_server_config.__code__.co_filename).resolve(); print(p); assert p == Path(\"src/gamemodules/blackwakeserver/main.py\").resolve()"
             status=0
-            python3 -m pytest -q -o junit_logging=all --junit-xml=blackwake.xml tests/integration_tests/test_blackwake_cpu_pair.py::test_blackwake_cpu_pair || status=$?
+            python3 -m pytest -q -o junit_logging=all --junit-xml=blackwake.xml tests/integration_tests/test_blackwake_private_bootstrap.py || status=$?
             echo "$status" > exit-code.txt
             exit "$status"
           '
@@ -65,7 +61,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: blackwake-native-lifecycle-${{ matrix.sample }}
+          name: blackwake-bootstrap-observation
           path: |
             blackwake.xml
             exit-code.txt
