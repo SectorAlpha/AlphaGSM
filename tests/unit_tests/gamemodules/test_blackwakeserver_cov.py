@@ -234,6 +234,7 @@ def test_wrap_linux_command_uses_xvfb_when_available(monkeypatch):
         "env",
         "SDL_VIDEODRIVER=x11",
         "SDL_AUDIODRIVER=dummy",
+        "OPENSSL_ia32cap=:~0x20000000",
         "wine",
         "BlackwakeServer.exe",
         "-batchmode",
@@ -253,7 +254,7 @@ def test_wrap_linux_command_does_not_force_proton(monkeypatch):
 
     wrapped = mod._wrap_linux_command(["BlackwakeServer.exe", "-batchmode"])
 
-    assert wrapped == ["env", "wine", "BlackwakeServer.exe", "-batchmode"]
+    assert wrapped == ["env", "OPENSSL_ia32cap=:~0x20000000", "wine", "BlackwakeServer.exe", "-batchmode"]
     assert seen["prefer_proton"] is False
 
 

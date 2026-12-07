@@ -26,7 +26,7 @@ Historical detail lives in git history. Keep this file focused on release-facing
   report the Steam build and native executable identity on smoke failures.
 - Blackwake: generate native server files privately during Docker setup, preserve
   operator settings and apply managed identity and ports before the first start.
-  Use the bundled Windows executable’s compatible SHA path in this game image.
+  Use the compatible SHA path for Blackwake on Docker and host Linux Wine.
 - Blackwake: start Xvfb and enable Wine’s X11 driver in the Docker runtime so
   Unity can create its batch-mode window.
 - CI: require sustained native Blackwake runtime liveness and retain bounded,

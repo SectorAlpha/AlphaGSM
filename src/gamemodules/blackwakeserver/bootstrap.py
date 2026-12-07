@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 import subprocess
+import stat
 import tempfile
 import uuid
 
@@ -14,6 +15,10 @@ from utils.state_io import state_lock
 COMPANIONS = ("Admin.txt", "Mod.txt", "ServerMessage.txt", "ServerAnnouncements.txt")
 CONFIG = "Server.cfg"
 GENERATION_TIMEOUT = 180
+# Native runtime inputs shipped beside the executable by Steam app 423410.
+GAME_INPUTS = ("BlackwakeServer_Data", "steam_appid.txt", "cc.set", "steam_api.dll",
+               "steam_api64.dll", "steamclient.dll", "steamclient64.dll", "steamwebrtc.dll",
+               "steamwebrtc64.dll", "tier0_s.dll", "tier0_s64.dll", "vstdlib_s.dll", "vstdlib_s64.dll")
 
 
 def _docker(args, *, timeout=30):
@@ -32,18 +37,21 @@ def generate_docker_files(server, install, stage):
     if len(roots) != 1:
         raise ServerError("Blackwake requires an identifiable install mount for private setup")
     source = Path(roots[0])
-    exe = Path(server.data["exe_name"]).name
+    exe = server.data.get("exe_name") or "BlackwakeServer.exe"
+    if Path(exe).name != exe:
+        raise ServerError("Blackwake private setup requires an executable in the install directory")
     # Mount only shipped inputs. The Wine prefix, saves, operator configuration
     # and generated files stay outside this container's view of the install.
-    inputs = [exe, "BlackwakeServer_Data", "steam_appid.txt", "cc.set"]
-    inputs.extend(p.name for p in sorted(install.glob("*.dll")) if not p.is_symlink())
     name = "alphagsm-blackwake-init-" + uuid.uuid4().hex
     args = ["create", "--name", name, "--network", "none", "--workdir", cwd]
-    for entry in inputs:
+    for entry in (exe, *GAME_INPUTS):
         path = install / entry
         if path.is_symlink():
             raise ServerError(f"Blackwake bootstrap input must be a regular installation entry: {entry}")
         if path.exists():
+            expected_kind = path.is_dir() if entry == "BlackwakeServer_Data" else path.is_file()
+            if not expected_kind:
+                raise ServerError(f"Unexpected Blackwake bootstrap input type: {entry}")
             args.extend(["--volume", f"{source / entry}:{cwd}/{entry}:ro"])
     if spec.get("user"):
         args.extend(["--user", spec["user"]])
@@ -54,7 +62,7 @@ def generate_docker_files(server, install, stage):
     try:
         _docker(args, timeout=300)
         settings = install / "Blackwake.cfg"
-        if settings.is_file() and not settings.is_symlink():
+        if _regular_or_missing(settings):
             _docker(["cp", str(settings), f"{name}:{cwd}/Blackwake.cfg"])
         _docker(["start", name])
         code = _docker(["wait", name], timeout=GENERATION_TIMEOUT)
@@ -67,8 +75,47 @@ def generate_docker_files(server, install, stage):
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
 
 
-def ensure_native_config(server, values):
-    """Publish generated files once, after validating the complete native set."""
+def _regular_or_missing(path):
+    try:
+        mode = path.lstat().st_mode
+    except FileNotFoundError:
+        return False
+    if not stat.S_ISREG(mode):
+        raise ServerError(f"Blackwake {path.name} must be a regular file")
+    return True
+
+
+def _publish_generated_files(server, install, values):
+    with tempfile.TemporaryDirectory(dir=install, prefix=".alphagsm-bw-init-") as temp:
+        stage = Path(temp)
+        generate_docker_files(server, install, stage)
+        for name in (*COMPANIONS, CONFIG):
+            path = stage / name
+            if not _regular_or_missing(path) or path.stat().st_size > 65536:
+                raise ServerError(f"Blackwake did not generate a valid {name}")
+        generated = stage / CONFIG
+        keys = {line.partition("=")[0].strip() for line in generated.read_text(encoding="utf-8-sig").splitlines()}
+        if not {"serverName", "port", "sport", "password"}.issubset(keys):
+            raise ServerError("Blackwake generated an incomplete Server.cfg")
+        generated.chmod(0o600)
+        rewrite_equals_config(generated, values)
+        # Publishing the config last keeps interrupted initialization retryable.
+        # Hard links install finished bytes without replacing a concurrently
+        # created operator file. Recheck the kind of every existing entry.
+        for name in (*COMPANIONS, CONFIG):
+            path = stage / name
+            path.chmod(0o600)
+            try:
+                os.link(path, install / name)
+            except FileExistsError:
+                if not _regular_or_missing(install / name):
+                    raise ServerError(f"Blackwake {name} changed during setup. Retry setup.")
+                if name == CONFIG:
+                    rewrite_equals_config(install / CONFIG, values)
+
+
+def ensure_native_config(server, values, *, existing_only=False):
+    """Repair missing native files once and preserve existing operator entries."""
     directory = server.data.get("dir")
     if not directory:
         return
@@ -76,37 +123,25 @@ def ensure_native_config(server, values):
     if not install.is_dir():
         return
     config = install / CONFIG
-    if not config.is_file() and not (install / (server.data.get("exe_name") or "BlackwakeServer.exe")).is_file():
+    # The shared lock resolves the config path; reject unusual entries before
+    # opening its persistent sidecar and verify again under the lock.
+    config_present = _regular_or_missing(config)
+    _regular_or_missing(install / (CONFIG + ".lock"))
+    executable = install / (server.data.get("exe_name") or "BlackwakeServer.exe")
+    if not config_present and (existing_only or not executable.is_file()):
         return
     with state_lock(config, timeout=GENERATION_TIMEOUT + 30):
-        if config.is_file():
+        _regular_or_missing(install / "Blackwake.cfg")
+        _regular_or_missing(install / (CONFIG + ".lock"))
+        current = {name for name in (*COMPANIONS, CONFIG) if _regular_or_missing(install / name)}
+        if CONFIG in current and (existing_only or not executable.is_file() or all(name in current for name in COMPANIONS)):
             rewrite_equals_config(config, values)
             return
-        if os.path.lexists(config):
-            raise ServerError("Blackwake Server.cfg must be a regular file")
         if runtime.resolve_runtime_metadata(server).get("runtime") != "docker":
+            if CONFIG in current:
+                rewrite_equals_config(config, values)
+                return
             raise ServerError("Blackwake requires an initialized Server.cfg and native companion files. "
                               "Initialize this installation with the upstream server in an isolated environment, "
                               "or select the Docker runtime for automatic private setup.")
-        with tempfile.TemporaryDirectory(dir=install, prefix=".alphagsm-bw-init-") as temp:
-            stage = Path(temp)
-            generate_docker_files(server, install, stage)
-            for name in (*COMPANIONS, CONFIG):
-                path = stage / name
-                if path.is_symlink() or not path.is_file() or path.stat().st_size > 65536:
-                    raise ServerError(f"Blackwake did not generate a valid {name}")
-            generated = stage / CONFIG
-            keys = {line.partition("=")[0].strip() for line in generated.read_text(encoding="utf-8-sig").splitlines()}
-            if not {"serverName", "port", "sport", "password"}.issubset(keys):
-                raise ServerError("Blackwake generated an incomplete Server.cfg")
-            generated.chmod(0o600)
-            rewrite_equals_config(generated, values)
-            # Same-filesystem hard links publish each completed file without
-            # clobbering operator changes. The config is the completion marker.
-            for name in (*COMPANIONS, CONFIG):
-                path = stage / name
-                path.chmod(0o600)
-                try:
-                    os.link(path, install / name)
-                except FileExistsError:
-                    pass
+        _publish_generated_files(server, install, values)

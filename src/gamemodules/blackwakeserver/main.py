@@ -84,7 +84,7 @@ def configure(server, ask, port=None, dir=None, *, exe_name="BlackwakeServer.exe
     return gamemodule_common.finalize_configure(server)
 
 
-def _prepare_server_config(server):
+def _prepare_server_config(server, *, existing_only=False):
     """Prepare the native files and synchronize settings before the public launch."""
     ensure_native_config(
         server,
@@ -99,14 +99,13 @@ def _prepare_server_config(server):
             # Headless Wine/Proton runs are stable when we avoid spawning bot crews.
             "useBots": 0 if server.data.get("serverpassword") else 1,
         },
+        existing_only=existing_only,
     )
 
 
 def sync_server_config(server):
     """Apply datastore edits to an existing native config."""
-    directory = server.data.get("dir")
-    if directory and os.path.isfile(os.path.join(directory, "Server.cfg")):
-        _prepare_server_config(server)
+    _prepare_server_config(server, existing_only=True)
 
 
 _base_install = gamemodule_common.make_steamcmd_install_hook(
@@ -143,6 +142,7 @@ def _wrap_linux_command(command, wineprefix=None):
     """Wrap the Windows server command for headless Linux hosts."""
 
     wrapped = proton.wrap_command(command, wineprefix=wineprefix)
+    wrapped = proton.prepend_env_assignments(wrapped, OPENSSL_ia32cap=_CONTAINER_ENV["OPENSSL_ia32cap"])
     if shutil.which("xvfb-run") is None:
         return wrapped
     wrapped = proton.prepend_env_assignments(

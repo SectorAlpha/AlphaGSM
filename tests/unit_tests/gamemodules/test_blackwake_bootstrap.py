@@ -56,6 +56,7 @@ def test_incomplete_generation_is_retryable_without_publishing_partial_state(fre
 def test_generator_uses_selected_image_read_only_inputs_and_no_published_ports(fresh, monkeypatch, tmp_path):
     install = Path(fresh.data["dir"])
     (install / "steam_api.dll").touch()
+    (install / "operator_extension.dll").touch()
     (install / "saves").mkdir()
     (install / ".alphagsm-wineprefix").mkdir()
     (install / "backups.zip").touch()
@@ -95,3 +96,51 @@ def test_process_mode_preserves_prepared_configs_and_never_generates_on_exposed_
     (root / "Server.cfg").write_text("port=11111\nfriendlyFire=1\n")
     bootstrap.ensure_native_config(fresh, {"port": 12234})
     assert (root / "Server.cfg").read_text() == "port=12234\nfriendlyFire=1\n"
+
+
+def test_existing_config_recovers_missing_companions_without_losing_operator_entries(fresh, monkeypatch):
+    root = Path(fresh.data["dir"])
+    (root / "Server.cfg").write_text("serverName=old\nprivateVoteSetting=42\n")
+    (root / "ServerMessage.txt").write_bytes(b"owned welcome message")
+    monkeypatch.setattr(bootstrap.runtime, "resolve_runtime_metadata", lambda _: {"runtime": "docker"})
+    monkeypatch.setattr(bootstrap, "generate_docker_files", generated)
+    bootstrap.ensure_native_config(fresh, {"serverName": "updated"})
+    assert (root / "Server.cfg").read_text() == "serverName=updated\nprivateVoteSetting=42\n"
+    assert (root / "ServerMessage.txt").read_bytes() == b"owned welcome message"
+    assert (root / "ServerAnnouncements.txt").read_bytes() == b"announcements"
+
+
+@pytest.mark.parametrize(("entry", "kind"), [("Server.cfg", "link"), ("Server.cfg", "dir"),
+                                             ("Admin.txt", "link"), ("Mod.txt", "dir"),
+                                             ("Server.cfg.lock", "link"), ("Blackwake.cfg", "link")])
+def test_refuses_invalid_native_targets_without_following_links(fresh, monkeypatch, entry, kind):
+    root = Path(fresh.data["dir"])
+    outside = root.parent / (root.name + "-outside.txt")
+    outside.write_bytes(b"untouched")
+    path = root / entry
+    if path.is_file():
+        path.unlink()
+    if kind == "dir":
+        path.mkdir()
+    else:
+        path.symlink_to(outside)
+    monkeypatch.setattr(bootstrap, "generate_docker_files", lambda *_: pytest.fail("invalid destination"))
+    with pytest.raises(ServerError, match="regular"):
+        bootstrap.ensure_native_config(fresh, {"port": 12000})
+    assert outside.read_bytes() == b"untouched"
+
+
+def test_racing_companion_symlink_prevents_completion_marker(fresh, monkeypatch):
+    root = Path(fresh.data["dir"])
+    outside = root / "outside"
+    outside.write_bytes(b"sentinel")
+
+    def racing_writer(server, install, stage):
+        generated(server, install, stage)
+        (install / "ServerMessage.txt").symlink_to(outside)
+
+    monkeypatch.setattr(bootstrap.runtime, "resolve_runtime_metadata", lambda _: {"runtime": "docker"})
+    monkeypatch.setattr(bootstrap, "generate_docker_files", racing_writer)
+    with pytest.raises(ServerError, match="regular"):
+        bootstrap.ensure_native_config(fresh, {"port": 12000})
+    assert outside.read_bytes() == b"sentinel" and not (root / "Server.cfg").exists()
