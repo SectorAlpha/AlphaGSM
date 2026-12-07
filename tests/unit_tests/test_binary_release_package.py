@@ -51,3 +51,26 @@ def test_invalid_identity_and_external_notice_fail_before_publication(tmp_path):
                                       ("0.1.0", "a"*40, "linux-x86")):
         with pytest.raises(ValueError):
             package.package(binary, version, revision, target, tmp_path / "out", notices, tmp_path)
+
+
+@pytest.mark.parametrize("target,entries,platform_notice", [
+    ("linux-x86_64", ["libcrypto.so.3", "python3.12/lib-dynload/pyexpat.cpython-312-x86_64-linux-gnu.so",
+                      "libuuid.so.1"], "libuuid-LICENSE.txt"),
+    ("windows-aarch64", ["VCRUNTIME140.dll", "libcrypto-3-arm64.dll", "_bz2.pyd"], "windows-crt.txt"),
+    ("macos-x86_64", ["Python.framework/Versions/3.12/Python", "libcrypto.3.dylib"], None),
+])
+def test_native_runtime_notices_and_inventory_travel_with_the_executable(tmp_path, target, entries, platform_notice):
+    destination = tmp_path / "notices"
+    destination.mkdir()
+    package.collect_native_notices(destination, target, [*entries, "gamemodules/example/main.py"])
+    binary = tmp_path / "binary"
+    binary.write_bytes(b"tested")
+    output = package.package(binary, "0.1.0", "a" * 40, target, tmp_path, destination)
+    with zipfile.ZipFile(output) as archive:
+        names = {p.removeprefix("notices/") for p in archive.namelist() if p.startswith("notices/")}
+        assert {"native-sources.txt", "CPython-incorporated-software.txt", "OpenSSL-LICENSE.txt",
+                "bzip2-LICENSE.txt", "expat-LICENSE.txt", "libffi-LICENSE.txt", "zlib-LICENSE.txt",
+                "xz-0BSD.txt", "native-libraries.txt"} <= names
+        assert {"libuuid-LICENSE.txt", "windows-crt.txt"} & names == ({platform_notice} if platform_notice else set())
+        assert set(archive.read("notices/native-libraries.txt").decode().splitlines()) == set(entries)
+        assert b"Apache License" in archive.read("notices/OpenSSL-LICENSE.txt")

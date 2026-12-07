@@ -1,0 +1,47 @@
+AlphaGSM native runtime notices
+
+native-libraries.txt lists native members of the exact PyInstaller executable in
+this ZIP. CPython can link dependencies statically into its extension modules.
+The notices include those libraries even when a separate library filename does
+not appear. The links below identify the upstream notice snapshots. Actual
+component versions vary with the platform's Python build.
+
+CPython-incorporated-software.txt
+    "Licenses and Acknowledgements for Incorporated Software" from
+    https://github.com/python/cpython/blob/v3.12.10/Doc/license.rst
+
+OpenSSL-LICENSE.txt
+    https://raw.githubusercontent.com/openssl/openssl/openssl-3.0.16/LICENSE.txt
+
+OpenSSL-AUTHORS.txt
+    https://raw.githubusercontent.com/openssl/openssl/openssl-3.0.16/AUTHORS.md
+
+zlib-LICENSE.txt
+    https://raw.githubusercontent.com/madler/zlib/v1.3.1/LICENSE
+
+expat-LICENSE.txt
+    https://raw.githubusercontent.com/libexpat/libexpat/R_2_7_1/expat/COPYING
+
+libffi-LICENSE.txt
+    https://raw.githubusercontent.com/libffi/libffi/v3.4.6/LICENSE
+
+bzip2-LICENSE.txt
+    https://raw.githubusercontent.com/python/cpython-source-deps/bzip2-1.0.8/LICENSE
+
+xz-COPYING.txt
+    https://raw.githubusercontent.com/tukaani-project/xz/v5.4.6/COPYING
+
+xz-current-COPYING.txt
+    https://raw.githubusercontent.com/tukaani-project/xz/v5.8.1/COPYING
+
+xz-0BSD.txt
+    https://raw.githubusercontent.com/tukaani-project/xz/v5.8.1/COPYING.0BSD
+
+libuuid-LICENSE.txt (Linux, when libuuid is embedded)
+    Copyright notices from https://github.com/util-linux/util-linux/tree/v2.39.3/libuuid/src
+    License text from https://raw.githubusercontent.com/util-linux/util-linux/v2.39.3/Documentation/licenses/COPYING.BSD-3-Clause
+
+windows-crt.txt (Windows)
+    https://raw.githubusercontent.com/python/cpython/v3.12.10/PC/crtlicense.txt
+    When supplied by the build interpreter, its full license is also included
+    in Python-Windows-LICENSE.txt.

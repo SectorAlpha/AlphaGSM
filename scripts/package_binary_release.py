@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 import zipfile
 
@@ -61,6 +62,29 @@ def package(binary, version, revision, target, output, notices, source=REPO):
     return artifact
 
 
+def collect_native_notices(destination, target, embedded_names):
+    """Ship upstream notices for embedded shared and statically linked libraries."""
+    native = set()
+    for member in embedded_names:
+        name = member.replace("\\", "/")
+        if (re.search(r"(?:\.pyd|\.dll|\.dylib|\.so(?:\.\d+)*)$", name, re.IGNORECASE)
+                or name.endswith("/Python") and ".framework/" in name):
+            native.add(name)
+    if not native:
+        raise ValueError("No native runtime libraries found in the tested executable")
+    (destination / "native-libraries.txt").write_text("\n".join(sorted(native)) + "\n", encoding="utf-8")
+
+    notices = ["native-sources.txt", "CPython-incorporated-software.txt", "OpenSSL-LICENSE.txt",
+               "OpenSSL-AUTHORS.txt", "bzip2-LICENSE.txt", "expat-LICENSE.txt", "libffi-LICENSE.txt",
+               "zlib-LICENSE.txt", "xz-COPYING.txt", "xz-current-COPYING.txt", "xz-0BSD.txt"]
+    if target.startswith("windows-"):
+        notices.append("windows-crt.txt")
+    if any(Path(name).name.startswith("libuuid.so") for name in native):
+        notices.append("libuuid-LICENSE.txt")
+    for name in notices:
+        (destination / name).write_bytes((REPO / "docs/licenses/native" / name).read_bytes())
+
+
 def collect_notices(destination):
     """Retain licenses for the interpreter, bootloader and imported runtime wheels."""
     destination.mkdir()
@@ -83,6 +107,8 @@ def collect_notices(destination):
 
 
 def main():
+    from PyInstaller.archive.readers import CArchiveReader
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("--version", required=True)
@@ -93,6 +119,10 @@ def main():
     with tempfile.TemporaryDirectory() as temporary:
         notices = Path(temporary) / "notices"
         collect_notices(notices)
+        collect_native_notices(notices, args.target, CArchiveReader(str(args.binary)).toc)
+        windows_license = Path(sys.base_prefix) / "LICENSE.txt"
+        if sys.platform == "win32" and windows_license.is_file():
+            (notices / "Python-Windows-LICENSE.txt").write_bytes(windows_license.read_bytes())
         print(package(args.binary, args.version, revision, args.target, args.output, notices))
 
 
