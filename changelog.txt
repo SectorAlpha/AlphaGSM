@@ -8,6 +8,7 @@ Historical detail lives in git history. Keep this file focused on release-facing
  high-level milestones.
 
 2026-12-07
+- Package tested native executables with their release identity and redistribution notices for desktop consumers.
 - CI: isolate Insurgency Workshop SDK links so cleanup preserves the batch
   Steam clients used by Just Cause 3 and other process servers.
 

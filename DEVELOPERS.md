@@ -1146,11 +1146,11 @@ use the current executable for internal bulk-command dispatch, supervision and
 Windows update workers, without invoking a sibling Python script. Never add a
 runtime dependency on the source checkout or the build environment.
 
-Tag publication waits for the complete validation workflow and signed-artifact
-acceptance. Manual release dispatch validates and builds unsigned artifacts; it
-does not publish. Linux artifacts receive checksums and GitHub build-provenance
-attestations. Windows/macOS signing additionally requires these repository
-secrets before a tagged release can succeed:
+Tag publication waits for the complete validation workflow and native binary
+acceptance. Manual release dispatch validates and builds artifacts without
+publishing. Published assets receive checksums and GitHub build-provenance
+attestations. Windows/macOS signing is enabled when the corresponding signing
+certificate is configured. It uses these repository secrets:
 
 - `ALPHAGSM_WINDOWS_SIGN_PFX`, `ALPHAGSM_WINDOWS_SIGN_PASSWORD`: base64 PFX and
   password for Windows Authenticode signing.
@@ -1161,10 +1161,11 @@ secrets before a tagged release can succeed:
 - `ALPHAGSM_APPLE_ID`, `ALPHAGSM_APPLE_TEAM_ID`,
   `ALPHAGSM_APPLE_PASSWORD`: Apple notarization credentials.
 
-Signing and notarization fail closed when credentials are absent or rejected.
-No credentials were configured during this change's read-only repository check;
-release certification remains an operator prerequisite. The ASTRONEER runner
-variables described above were also absent. Do not invent substitute public IPs
+When signing is enabled, missing companion credentials, rejected certificates
+or unsuccessful notarization fail the release. Without a configured certificate,
+the native acceptance still runs and the release publishes unsigned binaries.
+Release notes disclose this signing behavior. The ASTRONEER runner variables
+described above were also absent. Do not invent substitute public IPs
 or mark those jobs passed without the required provider environment.
 
 Use `summarize-tests` as the stable required check in branch protection/merge
@@ -1522,3 +1523,13 @@ wiring defects, check in the fix with a regression and rerun the selected real
 lifecycle before closing that row. Keep Docker wrappers/config-sync contracts
 and record probe scope so host-local success does not imply Docker or external
 reachability. Authenticated CI integration remains deferred.
+
+### Desktop release archives
+
+Each native job also creates `alphagsm-VERSION-OS-CPU.zip` with the exact tested
+executable at `bin/alphagsm` (or `bin/alphagsm.exe`), `alphagsm.conf-template`,
+GPL and attribution notices, and third-party redistribution licenses.
+`release.json` records the upstream version, full source commit, target,
+desktop protocol version and executable SHA-256. A separate SHA-256 sidecar
+covers the whole ZIP. Desktop consumers pin all six archive digests in their
+versioned source and install these executable bytes directly.

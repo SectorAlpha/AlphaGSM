@@ -61,6 +61,7 @@ jobs:
     timeout-minutes: 35
     env:
       RELEASE_VERSION: ${{ inputs.version }}
+      SIGN_RELEASE_BINARY: ${{ inputs.release && ((matrix.platform == 'windows' && secrets.ALPHAGSM_WINDOWS_SIGN_PFX != '') || (matrix.platform == 'macos' && secrets.ALPHAGSM_MACOS_SIGN_PFX != '')) }}
       ARTIFACT_NAME: alphagsm-${{ inputs.version }}-${{ matrix.platform }}-${{ matrix.arch }}
     steps:
       - uses: actions/checkout@v4
@@ -95,13 +96,13 @@ jobs:
             tests/unit_tests/screen/test_supervisor_cleanup.py \
             tests/unit_tests/utils/test_settings.py::test_settings_use_utf8_independently_of_windows_default_codepage
       - name: Prepare Windows release signing identity
-        if: inputs.release && runner.os == 'Windows'
+        if: env.SIGN_RELEASE_BINARY == 'true' && runner.os == 'Windows'
         env:
           ALPHAGSM_SIGN_PFX: ${{ secrets.ALPHAGSM_WINDOWS_SIGN_PFX }}
           ALPHAGSM_SIGN_PASSWORD: ${{ secrets.ALPHAGSM_WINDOWS_SIGN_PASSWORD }}
         run: python scripts/sign_release.py prepare
       - name: Prepare macOS release signing identity
-        if: inputs.release && runner.os == 'macOS'
+        if: env.SIGN_RELEASE_BINARY == 'true' && runner.os == 'macOS'
         env:
           ALPHAGSM_SIGN_PFX: ${{ secrets.ALPHAGSM_MACOS_SIGN_PFX }}
           ALPHAGSM_SIGN_PASSWORD: ${{ secrets.ALPHAGSM_MACOS_SIGN_PASSWORD }}
@@ -113,7 +114,7 @@ jobs:
           python scripts/build_binary.py --version "$RELEASE_VERSION"
           --release-dir release-artifacts --artifact-name "$ARTIFACT_NAME"
       - name: Sign and notarize release executable
-        if: inputs.release && runner.os != 'Linux'
+        if: env.SIGN_RELEASE_BINARY == 'true' && runner.os != 'Linux'
         env:
           ALPHAGSM_SIGN_PASSWORD: ${{ secrets.ALPHAGSM_WINDOWS_SIGN_PASSWORD }}
           ALPHAGSM_APPLE_ID: ${{ secrets.ALPHAGSM_APPLE_ID }}
@@ -145,6 +146,12 @@ jobs:
             --expected-version "$RELEASE_VERSION" --minecraft-jar binary-fixtures/server.jar \
             --expected-platform "${{ matrix.platform }}" --expected-architecture "${{ matrix.arch }}" \
             --runtime docker --image alphagsm-java:binary-ci --work-dir binary-docker-evidence
+      - name: Package the tested executable for desktop distribution
+        shell: bash
+        run: >-
+          python scripts/package_binary_release.py "release-artifacts/$ARTIFACT_NAME${{ matrix.suffix }}"
+          --version "$RELEASE_VERSION"
+          --target "${{ matrix.platform }}-${{ matrix.arch == 'X64' && 'x86_64' || 'aarch64' }}"
       - name: Capture dependency inventory
         shell: bash
         run: python -m pip freeze > "release-artifacts/$ARTIFACT_NAME.dependencies.txt"

@@ -66,3 +66,10 @@ jobs:
         with:
           files: release-artifacts/*
           fail_on_unmatched_files: true
+          body: |
+            AlphaGSM standalone binaries for Linux, Windows and macOS on x64 and ARM64.
+
+            Each desktop distribution ZIP contains the tested executable, configuration template,
+            release identity and redistribution notices. SHA-256 sidecars describe the exact assets.
+            The release workflow attests these assets. Platform signing is applied when the
+            maintainer has configured a signing identity. Builds without that identity are unsigned.
