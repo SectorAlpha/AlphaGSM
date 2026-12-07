@@ -26,8 +26,8 @@ def cli(tmp_path):
     (tmp_path / "user.conf").write_text(f"[server]\ndatapath = {tmp_path / 'servers'}\n"
                                         f"[core]\nalphagsm_path = {tmp_path / 'profile'}\n")
 
-    def run(*args):
-        return subprocess.run([sys.executable, str(ROOT / "alphagsm"), *args], env=env,
+    def run(*args, extra_env=None):
+        return subprocess.run([sys.executable, str(ROOT / "alphagsm"), *args], env=env | (extra_env or {}),
                               cwd=tmp_path, text=True, capture_output=True, check=False)
 
     return run
@@ -245,3 +245,65 @@ def test_docker_first_world_checks_exact_running_name(monkeypatch, tmp_path, nam
     report = first_start.inspect_definition("friday", {"module": "terraria", "dir": str(tmp_path), "world": "World.wld"})
     assert (report["worldState"], report["canCreateWorld"]) == expected
     assert calls == [(["docker", "ps", "--filter", "name=alphagsm-friday", "--format", "{{.Names}}"], True)]
+
+
+@pytest.mark.parametrize("module_id, archive_sources", [
+    ("asrdserver", set()), ("doiserver", {"curated", "url", "gamebanana", "moddb"}),
+    ("insserver", {"curated", "url", "gamebanana", "moddb"}),
+])
+def test_mod_sources_describe_workshop_collection_independent_of_state(cli, tmp_path, module_id, archive_sources):
+    server_dir = tmp_path / "servers"
+    server_dir.mkdir()
+    profile = server_dir / "mods.json"
+    profile.write_text(json.dumps({"module": module_id, "mods": {"desired": {"workshop": []}}}))
+    before = profile.read_bytes()
+    state = payload(cli, "mod-state", "mods", "read")
+    assert "workshop-collection" not in state["desired"]
+    caps = state["capabilities"]
+    sources = {row["id"]: row for row in caps["addSources"]}
+    assert set(sources) == archive_sources | {"workshop", "workshop-collection"}
+    assert set(caps["actions"]) == {"list", "add", "removeDesired", "apply", "cleanup"}
+    assert [(f["id"], f["required"]) for f in sources["workshop-collection"]["fields"]] == [("identifier", True)]
+    assert profile.read_bytes() == before
+
+
+def test_curated_mod_declarations_follow_real_server_registry(cli, tmp_path):
+    servers = tmp_path / "servers"
+    servers.mkdir()
+    for name, module, cache in (("velocity", "minecraft.velocity", "minecraft-velocity"), ("plain", "terraria.vanilla", "")):
+        (servers / (name + ".json")).write_text(json.dumps({"module": module, "mod_cache_dirname": cache}))
+    capabilities = payload(cli, "mod-state", "velocity")["capabilities"]
+    families = {entry["id"]: entry for entry in capabilities["curatedManifests"]}
+    assert families["viaversion"] == {"id": "viaversion", "defaultChannel": "stable", "channels": ["stable"]}
+    assert "luckperms" in families
+    assert payload(cli, "mod-state", "plain")["capabilities"] == {
+        "actions": [], "addSources": [], "curatedManifests": []}
+
+
+def test_curated_registry_override_is_used_for_composed_workshop_support(cli, tmp_path):
+    servers = tmp_path / "servers"
+    servers.mkdir()
+    (servers / "fixture.json").write_text(json.dumps({"module": "insserver"}))
+    registry = tmp_path / "registry.json"
+    source = json.loads((ROOT / "src/gamemodules/insserver/curated_mods.json").read_text())
+    family = next(iter(source["families"].values()))
+    registry.write_text(json.dumps({"families": {"local-example": family}}))
+    result = cli("desktop", "mod-state", "fixture", extra_env={"ALPHAGSM_INS_CURATED_MODS_PATH": str(registry)})
+    assert result.returncode == 0, result.stderr
+    caps = json.loads(result.stdout)["capabilities"]
+    assert caps["curatedManifests"] == [{"id": "local-example", "defaultChannel": family["default"],
+                                         "channels": sorted(family["releases"])}]
+
+
+def test_mod_action_descriptor_respects_explicit_subset_and_unknown_source():
+    from types import SimpleNamespace
+    from core.desktop.mod_state import mod_capabilities
+    from utils.cmdparse.cmdspec import ArgSpec, CmdSpec
+
+    module = SimpleNamespace(command_functions={"mod": lambda: None}, command_args={})
+    server = SimpleNamespace(module=module)
+    for source, expected in (("workshop", ["list", "add", "removeDesired"]), ("arbitrary input", [])):
+        module.command_args["mod"] = CmdSpec(
+            requiredarguments=(ArgSpec("ACTION", "list or add", str),),
+            optionalarguments=(ArgSpec("SOURCE", source, str), ArgSpec("IDENTIFIER", "ID", str)))
+        assert mod_capabilities(server, True)["actions"] == expected

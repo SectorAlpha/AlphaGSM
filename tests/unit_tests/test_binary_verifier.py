@@ -338,6 +338,7 @@ def test_resource_acceptance_exercises_bulk_worker_commands(tmp_path):
         return SimpleNamespace(stdout='resource0\nresource1\n')
     runner = SimpleNamespace(work=tmp_path, run=run)
     verify_binary.verify_resources(runner)
+    assert ('nativeworkshop', 'create', 'asrdserver') in calls
     assert ('2', 'resource0', 'resource1', 'list') in calls
     assert ('2', 'resource0', 'resource1', 'status') in calls
 
@@ -348,5 +349,6 @@ def test_desktop_protocol_acceptance_exercises_all_operations(desktop_cli_respon
         calls.append(args)
         return desktop_cli_responses(*args)
     verify_binary.verify_desktop_protocol(SimpleNamespace(run=run), "AlphaGSM test")
+    assert ("desktop", "mod-state", "nativeworkshop", "read") in calls
     assert {args[1] for args in calls} == {"capabilities", "catalog", "connection", "first-start", "game-requirements",
                                          "mod-state", "module-commands", "settings"}

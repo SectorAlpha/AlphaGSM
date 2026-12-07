@@ -825,6 +825,9 @@ def build_source_addon_mod_support(
             f"Manage {game_label} addons from {supported_source_labels} sources."
         )
     }
+    if curated_registry_loader is not None:
+        mod_command.curated_mod_registry = lambda _server: curated_registry_loader()
+
     return SimpleNamespace(
         commands=("mod",),
         command_args=command_args,

@@ -651,6 +651,7 @@ def mta_mod_command(server, action, source=None, identifier=None, extra=None, **
     raise ServerError("Unsupported Multi Theft Auto mod command")
 
 
+mta_mod_command.curated_mod_registry = load_mta_curated_registry
 command_functions["mod"] = mta_mod_command
 
 

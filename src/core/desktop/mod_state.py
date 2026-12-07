@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import Any
 
 
@@ -35,11 +36,109 @@ def _resolve_server_mod_state(server_id: str) -> tuple[Any, dict[str, Any], bool
     return server, mods, supports_mod
 
 
+# Display labels for the positional forms supported by the AlphaGSM mod CLI.
+# Availability comes from the selected module's own command declaration.
+_MOD_FIELDS = {
+    "curated": ("Curated manifest", "Family or manifest ID", "Channel"),
+    "manifest": ("Curated manifest", "Family or manifest ID", "Channel"),
+    "url": ("Direct download", "Download URL", "Filename override"),
+    "gamebanana": ("GameBanana", "GameBanana item ID", None),
+    "moddb": ("Mod DB", "Mod DB page URL", None),
+    "workshop": ("Steam Workshop item", "Workshop item ID or URL", None),
+    "workshop-collection": ("Steam Workshop collection", "Workshop collection ID or URL", None),
+    "community": ("Community resource", "Community resource page URL", None),
+}
+
+
+def _declared_choices(description: str) -> list[str]:
+    return re.split(r",\s*(?:or\s+)?|\s+or\s+", description.strip())
+
+
+def _mod_sources(spec: Any) -> list[dict]:
+    if spec is None or [arg.name for arg in spec.requiredarguments] != ["ACTION"]:
+        return []
+    args = list(spec.optionalarguments)
+    if [arg.name for arg in args] not in (["SOURCE", "IDENTIFIER"], ["SOURCE", "IDENTIFIER", "EXTRA"]):
+        return []
+    # Support the finite SOURCE grammar of existing game modules. Do not interpret
+    # free-form descriptions or infer CLI operations from saved state bucket names.
+    tokens = _declared_choices(args[0].description)
+    ids = ["curated" if token == "manifest/curated" else token for token in tokens]
+    if any(key not in _MOD_FIELDS for key in ids):
+        return []
+    sources = []
+    for key in dict.fromkeys(ids):
+        label, identifier, extra = _MOD_FIELDS[key]
+        if len(ids) == 1 and key == "url":
+            identifier = args[1].description
+        fields = [{"id": "identifier", "label": identifier, "required": True}]
+        if extra and len(args) == 3:
+            fields.append({"id": "extra", "label": extra, "required": False})
+        sources.append({"id": key, "label": label, "fields": fields})
+    return sources
+
+
+def _curated_manifests(registry: Any) -> list[dict]:
+    """List selectable family/channels without disclosing download URLs or paths."""
+    results = []
+    for family, metadata in sorted(registry.families.items()):
+        if not isinstance(metadata, dict) or not isinstance(metadata.get("releases"), dict):
+            continue
+        channels = []
+        for channel in sorted(metadata["releases"]):
+            try:
+                registry.resolve_with_dependencies(family, channel)
+            except RuntimeError:
+                continue
+            channels.append(channel)
+        if channels:
+            default = metadata.get("default")
+            results.append({"id": family, "defaultChannel": default if default in channels else None,
+                            "channels": channels})
+    return results
+
+
+def mod_capabilities(server: Any, supported: bool) -> dict:
+    result = {"actions": [], "addSources": [], "curatedManifests": []}
+    if not supported:
+        return result
+    module = server.module
+    handler = getattr(module, "command_functions", {}).get("mod")
+    if not callable(handler):
+        return result
+    spec = getattr(module, "command_args", {}).get("mod")
+    sources = _mod_sources(spec)
+    if not sources:
+        return result
+    # The established generic "mod action" contract implements list, add, apply,
+    # cleanup. Native Workshop explicitly enumerates its choices instead.
+    actions = ["list", "add", "apply", "cleanup"]
+    if spec.requiredarguments[0].description != "mod action":
+        declared = _declared_choices(spec.requiredarguments[0].description)
+        if any(action not in (*actions, "remove") for action in declared):
+            return result
+        actions = [action for action in actions if action in declared]
+    result["actions"] = [name for name in ("list", "add", "removeDesired", "apply", "cleanup")
+                         if name in actions or name == "removeDesired"]
+    if "add" not in actions:
+        return result
+    result["addSources"] = sources
+    loader = getattr(handler, "curated_mod_registry", None)
+    if callable(loader) and any(s["id"] in ("curated", "manifest") for s in sources):
+        try:
+            result["curatedManifests"] = _curated_manifests(loader(server))
+        except (OSError, RuntimeError, ValueError):
+            # An unavailable optional registry must leave state and other sources accessible.
+            result["curatedManifestsUnavailable"] = True
+    return result
+
+
 def _build_payload(server: Any, mods: dict[str, Any], supports_mod: bool) -> dict[str, Any]:
     return {
         "serverId": server.name,
         "moduleId": str(server.data.get("module", "")),
         "supportsMod": supports_mod,
+        "capabilities": mod_capabilities(server, supports_mod),
         "enabled": bool(mods.get("enabled", True)),
         "autoapply": bool(mods.get("autoapply", True)),
         "desired": _jsonify(mods.get("desired", {})),

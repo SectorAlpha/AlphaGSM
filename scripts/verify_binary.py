@@ -229,6 +229,7 @@ def verify_resources(runner):
     payload = json.loads((install / "DedicatedServerConfig.json").read_text(encoding="utf-8"))
     assert payload["LobbyConfig"], "Saleblazers template was not materialized"
     runner.run("alias", "create", "tf2")
+    runner.run("nativeworkshop", "create", "asrdserver")
     # Both bulk paths must re-execute this isolated artifact, including on
     # Windows where subprocess pipes cannot use the POSIX multiplexer.
     listed = runner.run("2", "resource0", "resource1", "list").stdout.splitlines()
@@ -264,7 +265,20 @@ def verify_desktop_protocol(runner, version):
     assert read("connection", "resource0")["running"] is False
     assert read("settings", "read", "resource0")["serverId"] == "resource0"
     assert read("module-commands", "read", "resource0")["moduleId"] == "teamfortress2"
-    assert read("mod-state", "resource0", "read")["supportsMod"] is True
+    tf2 = read("mod-state", "resource0", "read")
+    assert tf2["supportsMod"] is True
+    mods = tf2["capabilities"]
+    assert {"list", "add", "removeDesired", "apply", "cleanup"} == set(mods["actions"])
+    assert {source["id"] for source in mods["addSources"]} == {
+        "curated", "gamebanana", "moddb", "workshop", "workshop-collection"
+    }
+    assert any(family["id"] == "metamod" and "stable" in family["channels"]
+               for family in mods["curatedManifests"])
+    native_mods = read("mod-state", "nativeworkshop", "read")
+    assert "workshop-collection" not in native_mods["desired"]
+    assert {source["id"] for source in native_mods["capabilities"]["addSources"]} == {
+        "workshop", "workshop-collection"
+    }
 
 
 def verify_windows_updater(runner):

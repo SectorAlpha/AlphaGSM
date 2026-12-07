@@ -103,6 +103,17 @@ def desktop_cli_responses():
         if args in (("--version",), ("--help",)):
             return CompletedProcess(args, 0, "AlphaGSM test", "")
         assert args[0] == "desktop"
+        if args[1] == "mod-state":
+            sources = ["workshop", "workshop-collection"]
+            families = []
+            if args[2] == "resource0":
+                sources.extend(["curated", "gamebanana", "moddb"])
+                families.append({"id": "metamod", "channels": ["stable"], "defaultChannel": "stable"})
+            state = {"serverId": args[2], "supportsMod": True, "desired": {"workshop": []},
+                     "capabilities": {"addSources": [{"id": source} for source in sources],
+                                      "actions": ["list", "add", "removeDesired", "apply", "cleanup"],
+                                      "curatedManifests": families}}
+            return CompletedProcess(args, 0, json.dumps(state), "")
         result = {
             "capabilities": {"protocolVersion": 1, "alphaGsmVersion": "test", "operations": [
                 "catalog", "connection", "first-start", "game-requirements", "mod-state", "module-commands", "settings"]},
@@ -114,7 +125,6 @@ def desktop_cli_responses():
             "connection": {"running":False,"runtime":"process"},
             "settings": {"serverId":"resource0","settings":[]},
             "module-commands": {"serverId":"resource0","moduleId":"teamfortress2","commands":[]},
-            "mod-state": {"serverId":"resource0","supportsMod":True,"desired":{}},
         }[args[1]]
         if args[1:] == ("game-requirements", "terraria"):
             result = {"nativePrerequisiteIds": ["terraria-windows"]}
