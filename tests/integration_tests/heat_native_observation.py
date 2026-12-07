@@ -54,6 +54,7 @@ def installed_facts(root):
         match_settings = r"^\s*(portNumber|steamAuthPort|asyncPort|pingPort|maxPlayers|isPrivate|enablePingLimit)\s*=\s*'(\d{1,5}|True|False)'"
         facts["settings"] = dict(re.findall(match_settings, _tail(config), re.M))
         configured = _tail(config)
+        facts["server_settings_sha256"] = hashlib.sha256(config.read_bytes()).hexdigest()
         if re.search(r"^\s*serverName\s*=\s*'My Heat Server'", configured, re.M):
             facts["config_name"] = "vendor_default"
         elif re.search(r"^\s*serverName\s*=\s*'AlphaGSM itheatserver'", configured, re.M):
@@ -118,6 +119,7 @@ def runtime_sample(game_port, query_port):
     bound = set()
     connections = set()
     modules = set()
+    process_masks = set()
     for protocol in ("tcp", "tcp6", "udp", "udp6"):
         rows = Path("/proc/net", protocol)
         if not rows.is_file():
@@ -134,14 +136,23 @@ def runtime_sample(game_port, query_port):
         if not pid.name.isdigit():
             continue
         try:
+            game_modules = set()
             with (pid / "maps").open() as handle:
                 for line in handle:
                     name = line.rsplit("/", 1)[-1].strip()
                     if re.fullmatch(r"(?:Heat|Server)\.exe|(?:steam(?:client|_api)(?:64)?|lib(?:eay32|crypto[\w.-]*)|ssleay32)\.dll", name, re.I):
-                        modules.add(name.lower())
+                        game_modules.add(name.lower())
+            modules.update(game_modules)
+            if "heat.exe" in game_modules or "server.exe" in game_modules:
+                # Report only this one known setting from owned fixture processes.
+                environ = (pid / "environ").read_bytes().split(b"\0")
+                values = [key.split(b"=", 1)[1] for key in environ if key.startswith(b"OPENSSL_ia32cap=")]
+                state = "default" if not values else "masked" if values == [b":~0x20000000"] else "other"
+                process_masks.add(("Heat.exe" if "heat.exe" in game_modules else "Server.exe", state))
         except OSError:
             continue
-    return {"bound": sorted(bound), "candidate_peer_ports": sorted(connections), "mapped_modules": sorted(modules)}
+    return {"bound": sorted(bound), "candidate_peer_ports": sorted(connections), "mapped_modules": sorted(modules),
+            "process_sha_masks": sorted(process_masks)}
 
 
 @contextlib.contextmanager
@@ -172,7 +183,8 @@ def observe_heat(install_dir, game_port, query_port):
         cpu = Path("/proc/cpuinfo").read_text().split("\n\n", 1)[0]
         model = re.search(r"^model name\s*:\s*([ A-Za-z0-9@().+_-]{1,120})$", cpu, re.M)
         print("[heat-observation] cpu " + json.dumps({
-            "model": model.group(1) if model else None, "sha_ni": bool(re.search(r"\bsha_ni\b", cpu))
+            "model": model.group(1) if model else None,
+            "vendor": next((v for v in ("GenuineIntel", "AuthenticAMD") if v in cpu), None), "sha_ni": bool(re.search(r"\bsha_ni\b", cpu))
         }), flush=True)
     except OSError:
         pass
@@ -187,3 +199,65 @@ def observe_heat(install_dir, game_port, query_port):
             print("[heat-observation] installation " + json.dumps(installed_facts(install_dir)), flush=True)
         except (OSError, ValueError) as exc:
             print("[heat-observation] installation metadata unavailable: " + type(exc).__name__, flush=True)
+
+
+def verify_image_comparison(base, masked):
+    """Require identical base filesystem and launch configuration except the one mask."""
+    assert base["RootFS"]["Layers"] == masked["RootFS"]["Layers"]
+    base_config = dict(base["Config"])
+    masked_config = dict(masked["Config"])
+    environment = "OPENSSL_ia32cap=:~0x20000000"
+    base_env = base_config.pop("Env")
+    masked_env = masked_config.pop("Env")
+    assert not any(value.startswith("OPENSSL_ia32cap=") for value in base_env)
+    assert environment in masked_env
+    assert [value for value in masked_env if value != environment] == base_env
+    # Legacy Docker stores its parent image digest under Config.Image.
+    base_config.pop("Image", None)
+    masked_config.pop("Image", None)
+    assert base_config == masked_config
+
+
+def prepare_comparison_image(image):
+    """Build one runner-local config-only image; never publish its contents."""
+    import uuid
+
+    # Both names are locally assigned, independent of registry reference syntax.
+    suffix = uuid.uuid4().hex
+    base_name = "alphagsm-heat-control-" + suffix
+    masked_name = "alphagsm-heat-masked-" + suffix
+    if subprocess.run(["docker", "image", "inspect", image], capture_output=True, check=False).returncode:
+        subprocess.run(["docker", "pull", image], check=True)
+    subprocess.run(["docker", "tag", image, base_name], check=True)
+    subprocess.run(
+        ["docker", "build", "--pull=false", "--network=none", "-t", masked_name, "-"],
+        input=f"FROM {base_name}\nENV OPENSSL_ia32cap=:~0x20000000\n", text=True, check=True,
+    )
+    base, masked = json.loads(subprocess.check_output(
+        ["docker", "image", "inspect", base_name, masked_name], text=True))
+    verify_image_comparison(base, masked)
+    print("[heat-comparison] runtime images", json.dumps({
+        "base": base["Id"], "masked": masked["Id"], "layers": base["RootFS"]["Layers"],
+    }), flush=True)
+    return base_name, masked_name
+
+
+def run_comparison(launch):
+    """Retain every trial's native verdict; an original failure still fails the test."""
+    import pytest
+
+    original_error = None
+    outcomes = {}
+    for stage in ("baseline-before", "masked", "baseline-after"):
+        print("[heat-comparison] beginning", stage, flush=True)
+        try:
+            launch(stage)
+        except (AssertionError, pytest.fail.Exception, subprocess.SubprocessError, OSError) as exc:
+            outcomes[stage] = type(exc).__name__
+            if original_error is None:
+                original_error = exc
+        else:
+            outcomes[stage] = "pass"
+        print("[heat-comparison] outcomes", json.dumps(outcomes), flush=True)
+    if original_error is not None:
+        raise original_error

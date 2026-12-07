@@ -37,3 +37,36 @@ def test_heat_observation_ignores_files_reached_through_directory_symlinks(tmp_p
     (outside / "ServerSettings.cfg").write_text("portNumber = '65000'\n")
     (owned / "Configuration").symlink_to(outside, target_is_directory=True)
     assert observation.installed_facts(owned)["settings"] == {}
+
+
+def test_three_launches_keep_original_failure_and_report_each_outcome():
+    import pytest
+
+    stages = []
+
+    def launch(name):
+        stages.append(name)
+        if name != "masked":
+            pytest.fail("Steam did not respond")
+
+    with pytest.raises(pytest.fail.Exception, match="Steam did not respond"):
+        observation.run_comparison(launch)
+    assert stages == ["baseline-before", "masked", "baseline-after"]
+
+
+def test_untouched_container_rootfs_and_only_the_sha_mask_differ():
+    import copy
+    import pytest
+
+    image = {"RootFS": {"Layers": ["game-runtime"]}, "Config": {"Env": ["TERM=screen"], "Entrypoint": ["wine"]}}
+    masked = copy.deepcopy(image)
+    masked["Config"]["Image"] = "different-parent-digest"
+    masked["Config"]["Env"].append("OPENSSL_ia32cap=:~0x20000000")
+    observation.verify_image_comparison(image, masked)
+    modified = copy.deepcopy(masked)
+    modified["Config"]["Entrypoint"] = ["different"]
+    with pytest.raises(AssertionError):
+        observation.verify_image_comparison(image, modified)
+    identical = copy.deepcopy(image)
+    with pytest.raises(AssertionError):
+        observation.verify_image_comparison(image, identical)
