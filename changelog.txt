@@ -8,6 +8,8 @@ Historical detail lives in git history. Keep this file focused on release-facing
  high-level milestones.
 
 2026-12-07
+- Heat: disable the shipped legacy Steam OpenSSL SHA path in its Linux Wine runtime, restoring native Steam login on affected Intel CPUs.
+- CI: pass the supplied ephemeral GitHub token into Proton release discovery through its optional BuildKit secret mount.
 - Desktop operations can stream a declared game command with its real exit status.
 - Desktop game commands expose their native options and repeatable arguments
   and validate each invocation through the same parser as the CLI.
