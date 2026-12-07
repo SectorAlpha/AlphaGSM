@@ -22,34 +22,59 @@ jobs:
           - os: ubuntu-22.04
             platform: linux
             arch: X64
+            python_arch: x64
+            java_arch: x64
+            java_distribution: temurin
           - os: ubuntu-24.04-arm
             platform: linux
             arch: ARM64
+            python_arch: arm64
+            java_arch: aarch64
+            java_distribution: temurin
           - os: windows-2022
             platform: windows
             arch: X64
             suffix: .exe
+            python_arch: x64
+            java_arch: x64
+            java_distribution: temurin
+          - os: windows-11-arm
+            platform: windows
+            arch: ARM64
+            suffix: .exe
+            python_arch: arm64
+            java_arch: aarch64
+            java_distribution: microsoft
           - os: macos-15
             platform: macos
             arch: ARM64
+            python_arch: arm64
+            java_arch: aarch64
+            java_distribution: temurin
           - os: macos-15-intel
             platform: macos
             arch: X64
+            python_arch: x64
+            java_arch: x64
+            java_distribution: temurin
     runs-on: ${{ matrix.os }}
     timeout-minutes: 35
     env:
       RELEASE_VERSION: ${{ inputs.version }}
+      SIGN_RELEASE_BINARY: ${{ inputs.release && ((matrix.platform == 'windows' && secrets.ALPHAGSM_WINDOWS_SIGN_PFX != '') || (matrix.platform == 'macos' && secrets.ALPHAGSM_MACOS_SIGN_PFX != '')) }}
       ARTIFACT_NAME: alphagsm-${{ inputs.version }}-${{ matrix.platform }}-${{ matrix.arch }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          architecture: ${{ matrix.python_arch }}
           cache: pip
           cache-dependency-path: requirements*.txt
       - uses: actions/setup-java@v4
         with:
-          distribution: temurin
+          distribution: ${{ matrix.java_distribution }}
+          architecture: ${{ matrix.java_arch }}
           java-version: "21"
       - name: Install pinned build dependencies
         run: python -m pip install -r requirements-build.txt pytest==9.0.2 pytest-timeout==2.4.0
@@ -71,13 +96,13 @@ jobs:
             tests/unit_tests/screen/test_supervisor_cleanup.py \
             tests/unit_tests/utils/test_settings.py::test_settings_use_utf8_independently_of_windows_default_codepage
       - name: Prepare Windows release signing identity
-        if: inputs.release && runner.os == 'Windows'
+        if: env.SIGN_RELEASE_BINARY == 'true' && runner.os == 'Windows'
         env:
           ALPHAGSM_SIGN_PFX: ${{ secrets.ALPHAGSM_WINDOWS_SIGN_PFX }}
           ALPHAGSM_SIGN_PASSWORD: ${{ secrets.ALPHAGSM_WINDOWS_SIGN_PASSWORD }}
         run: python scripts/sign_release.py prepare
       - name: Prepare macOS release signing identity
-        if: inputs.release && runner.os == 'macOS'
+        if: env.SIGN_RELEASE_BINARY == 'true' && runner.os == 'macOS'
         env:
           ALPHAGSM_SIGN_PFX: ${{ secrets.ALPHAGSM_MACOS_SIGN_PFX }}
           ALPHAGSM_SIGN_PASSWORD: ${{ secrets.ALPHAGSM_MACOS_SIGN_PASSWORD }}
@@ -89,7 +114,7 @@ jobs:
           python scripts/build_binary.py --version "$RELEASE_VERSION"
           --release-dir release-artifacts --artifact-name "$ARTIFACT_NAME"
       - name: Sign and notarize release executable
-        if: inputs.release && runner.os != 'Linux'
+        if: env.SIGN_RELEASE_BINARY == 'true' && runner.os != 'Linux'
         env:
           ALPHAGSM_SIGN_PASSWORD: ${{ secrets.ALPHAGSM_WINDOWS_SIGN_PASSWORD }}
           ALPHAGSM_APPLE_ID: ${{ secrets.ALPHAGSM_APPLE_ID }}
@@ -108,6 +133,8 @@ jobs:
           python scripts/verify_binary.py
           "release-artifacts/$ARTIFACT_NAME${{ matrix.suffix }}"
           --expected-version "$RELEASE_VERSION"
+          --expected-platform "${{ matrix.platform }}"
+          --expected-architecture "${{ matrix.arch }}"
           --minecraft-jar binary-fixtures/server.jar
           --backend subprocess --work-dir binary-evidence
       - name: Test executable with branch-built Docker runtime
@@ -117,23 +144,77 @@ jobs:
           docker build -t alphagsm-java:binary-ci -f docker/java/Dockerfile .
           python scripts/verify_binary.py "release-artifacts/$ARTIFACT_NAME" \
             --expected-version "$RELEASE_VERSION" --minecraft-jar binary-fixtures/server.jar \
+            --expected-platform "${{ matrix.platform }}" --expected-architecture "${{ matrix.arch }}" \
             --runtime docker --image alphagsm-java:binary-ci --work-dir binary-docker-evidence
+      - name: Package the tested executable for desktop distribution
+        shell: bash
+        run: >-
+          python scripts/package_binary_release.py "release-artifacts/$ARTIFACT_NAME${{ matrix.suffix }}"
+          --version "$RELEASE_VERSION"
+          --target "${{ matrix.platform }}-${{ matrix.arch == 'X64' && 'x86_64' || 'aarch64' }}"
       - name: Capture dependency inventory
         shell: bash
         run: python -m pip freeze > "release-artifacts/$ARTIFACT_NAME.dependencies.txt"
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ inputs.release && 'release' || 'binary' }}-${{ matrix.platform }}-${{ matrix.arch }}
+          name: ${{ inputs.release && 'release' || 'binary' }}-${{ inputs.version }}-${{ matrix.platform }}-${{ matrix.arch }}
           path: release-artifacts/*
           if-no-files-found: error
       - name: Retain acceptance diagnostics
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: binary-evidence-${{ inputs.release && 'release' || 'ci' }}-${{ matrix.platform }}-${{ matrix.arch }}
+          name: binary-evidence-${{ inputs.release && 'release' || 'ci' }}-${{ inputs.version }}-${{ matrix.platform }}-${{ matrix.arch }}
           path: |
             binary-evidence/evidence/
             binary-docker-evidence/evidence/
       - name: Remove temporary signing material
         if: always() && inputs.release && runner.os != 'Linux'
         run: python scripts/sign_release.py cleanup
+
+  tf2-binary:
+    name: Built Linux x64 executable with real TF2
+    needs: binary
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      RELEASE_VERSION: ${{ inputs.version }}
+      ARTIFACT_NAME: alphagsm-${{ inputs.version }}-linux-X64
+      ALPHAGSM_BINARY_TF2_CI: "1"
+      ALPHAGSM_TF2_STORAGE_REPORT: ${{ github.workspace }}/binary-tf2-storage.json
+    steps:
+      - name: Check out the matching binary verifier
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          architecture: x64
+      - name: Prepare the isolated hosted TF2 runner
+        timeout-minutes: 10
+        run: bash scripts/prepare_tf2_binary_ci.sh prepare
+      - name: Download the already-validated Linux x64 executable
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.release && 'release' || 'binary' }}-${{ inputs.version }}-linux-X64
+          path: binary-tf2-artifacts
+      - name: Verify real TF2 through the built executable
+        shell: bash
+        run: |
+          chmod +x "binary-tf2-artifacts/$ARTIFACT_NAME"
+          bash scripts/prepare_tf2_binary_ci.sh check
+          python scripts/verify_tf2_binary.py "binary-tf2-artifacts/$ARTIFACT_NAME" \
+            --expected-version "$RELEASE_VERSION" --setup-timeout 1800 --timeout 240 \
+            --work-dir "$RUNNER_TEMP/alphagsm-binary-tf2"
+      - name: Retain TF2 binary acceptance diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: binary-tf2-evidence-${{ inputs.release && 'release' || 'ci' }}-${{ inputs.version }}-linux-X64
+          path: |
+            ${{ runner.temp }}/alphagsm-binary-tf2/evidence/
+            binary-tf2-storage.json
+          if-no-files-found: warn

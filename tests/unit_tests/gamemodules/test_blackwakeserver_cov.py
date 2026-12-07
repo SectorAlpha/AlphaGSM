@@ -147,6 +147,8 @@ def test_sync_server_config_updates_server_cfg(tmp_path):
     })
     cfg_path = tmp_path / "Server.cfg"
     cfg_path.write_text(
+        "# operator comment\n"
+        "friendlyFire=0\n"
         "serverName=my server\n"
         "port=25001\n"
         "sport=27015\n"
@@ -158,6 +160,8 @@ def test_sync_server_config_updates_server_cfg(tmp_path):
     mod.sync_server_config(server)
 
     assert cfg_path.read_text(encoding="utf-8").splitlines() == [
+        "# operator comment",
+        "friendlyFire=0",
         "serverName=AlphaGSM Blackwake",
         "port=34238",
         "sport=27016",
@@ -165,6 +169,20 @@ def test_sync_server_config_updates_server_cfg(tmp_path):
         "useBots=0",
         "gamemode=7",
     ]
+
+
+@pytest.mark.parametrize("missing", ["directory", "executable", "unset"])
+def test_config_sync_waits_for_install_on_fresh_servers(tmp_path, missing):
+    server = DummyServer()
+    install = tmp_path / "server"
+    if missing == "executable":
+        install.mkdir()
+    if missing != "unset":
+        server.data.update(dir=str(install), exe_name="BlackwakeServer.exe")
+    else:
+        server.data.pop("dir", None)
+    mod.sync_server_config(server)
+    assert not (install / "Server.cfg").exists()
 
 
 def test_checkvalue_serverpassword_requires_min_length():
@@ -216,6 +234,7 @@ def test_wrap_linux_command_uses_xvfb_when_available(monkeypatch):
         "env",
         "SDL_VIDEODRIVER=x11",
         "SDL_AUDIODRIVER=dummy",
+        "OPENSSL_ia32cap=:~0x20000000",
         "wine",
         "BlackwakeServer.exe",
         "-batchmode",
@@ -235,7 +254,7 @@ def test_wrap_linux_command_does_not_force_proton(monkeypatch):
 
     wrapped = mod._wrap_linux_command(["BlackwakeServer.exe", "-batchmode"])
 
-    assert wrapped == ["env", "wine", "BlackwakeServer.exe", "-batchmode"]
+    assert wrapped == ["env", "OPENSSL_ia32cap=:~0x20000000", "wine", "BlackwakeServer.exe", "-batchmode"]
     assert seen["prefer_proton"] is False
 
 

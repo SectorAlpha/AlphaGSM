@@ -194,6 +194,10 @@ def test_runtime_start_reuses_one_manager_mount_snapshot(tmp_path, monkeypatch):
             "servername": "AlphaGSM Front",
         }
     )
+    steam_root = tmp_path / "steam"
+    client = steam_root / "linux64" / "steamclient.so"
+    client.parent.mkdir(parents=True)
+    client.write_bytes(b"fixture")
     discovery_calls = []
 
     def _discover_mounts():
@@ -206,12 +210,13 @@ def test_runtime_start_reuses_one_manager_mount_snapshot(tmp_path, monkeypatch):
                 },
                 {
                     "source": "/host/steam",
-                    "destination": "/srv/Steam",
+                    "destination": str(steam_root),
                 },
             ]
         return []
 
     runtime_module = importlib.import_module("server.runtime")
+    monkeypatch.setattr(runtime_module.steamcmd_module, "STEAMCMD_DIR", str(steam_root))
     runtime = runtime_module.ContainerRuntime()
     observed = []
     monkeypatch.setattr(runtime_module, "_get_configured_runtime_name", lambda: "docker")
@@ -229,6 +234,7 @@ def test_runtime_start_reuses_one_manager_mount_snapshot(tmp_path, monkeypatch):
 
     assert discovery_calls == [True]
     docker_command = observed[-1]
+    assert "/host/steam/linux64:/home/alphagsm/.steam/sdk64:ro" in docker_command
     assert "/host/alphagsm/servers/front:/srv/server:rw" in docker_command
     assert "/host/alphagsm/runtime/front/home:/home/alphagsm:rw" in docker_command
 

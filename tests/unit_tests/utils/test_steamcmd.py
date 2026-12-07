@@ -825,3 +825,56 @@ def test_workshop_unrecognized_error_fails_on_first_attempt(monkeypatch):
         "+quit",
     ]]
 
+
+
+_HLDS_PARTIAL_DOWNLOAD = (
+    "Update state (0x3) reconfiguring, progress: 0.00 (0 / 0)\n"
+    "Update state (0x61) downloading, progress: 26.68 (39451053 / 147867421)\n"
+    "Update state (0x3) reconfiguring, progress: 0.00 (0 / 0)\n"
+    "Update state (0x3) reconfiguring, progress: 0.00 (0 / 0)\n"
+    "Update state (0x0) unknown, progress: 0.00 (0 / 0)\n"
+    "Error! App '90' state is 0x206 after update job.\n"
+)
+
+
+def test_hlds_resumes_partial_install_with_the_same_mod_and_directory(monkeypatch, capsys):
+    calls = _patch_steamcmd_download(monkeypatch, [
+        sp.CompletedProcess([], 8, _HLDS_PARTIAL_DOWNLOAD),
+        sp.CompletedProcess([], 0, "Success! App '90' fully installed.\n"),
+    ])
+    monkeypatch.setattr(steamcmd_module, "_ensure_steamclient_symlinks", lambda: None)
+    steamcmd_module.download("/srv/tfc", 90, True, validate=False, mod="tfc")
+    expected = ["/steam/steamcmd.sh", "+force_install_dir", "/srv/tfc", "+login", "anonymous",
+                "+app_set_config", "90", "mod", "tfc", "+app_update", "90", "+quit"]
+    assert calls == [expected, ("sleep", steamcmd_module.STEAMCMD_RETRY_DELAY_RECONFIG_SECONDS), expected]
+    assert _HLDS_PARTIAL_DOWNLOAD in capsys.readouterr().out
+
+
+def test_hlds_partial_state_still_fails_after_retry_limit(monkeypatch):
+    attempts = steamcmd_module.STEAMCMD_RETRIES
+    calls = _patch_steamcmd_download(monkeypatch, [sp.CompletedProcess([], 8, _HLDS_PARTIAL_DOWNLOAD)] * attempts)
+    with pytest.raises(sp.CalledProcessError) as failure:
+        steamcmd_module.download("/srv/tfc", 90, True, validate=False, mod="tfc")
+    assert len([call for call in calls if isinstance(call, list)]) == attempts
+    assert failure.value.returncode == 8 and failure.value.output == _HLDS_PARTIAL_DOWNLOAD
+
+
+def test_hlds_0x206_retry_requires_app_exit_download_and_reconfigure():
+    state_only = "Error! App '90' state is 0x206 after update job."
+    assert not steamcmd_module._steamcmd_should_retry(state_only, 90, 8)
+    assert not steamcmd_module._steamcmd_should_retry(_HLDS_PARTIAL_DOWNLOAD, 90, 5)
+    assert not steamcmd_module._steamcmd_should_retry(_HLDS_PARTIAL_DOWNLOAD.replace("'90'", "'232250'"), 232250, 8)
+    assert not steamcmd_module._steamcmd_should_retry(_HLDS_PARTIAL_DOWNLOAD.replace("reconfiguring", "other"), 90, 8)
+    assert not steamcmd_module._steamcmd_should_retry(_HLDS_PARTIAL_DOWNLOAD.replace("39451053 /", "0 /"), 90, 8)
+    assert not steamcmd_module._steamcmd_should_retry("ERROR! Disk write failure\n" + _HLDS_PARTIAL_DOWNLOAD, 90, 8)
+
+
+def test_hlds_resume_requires_steamcmd_to_confirm_app_90(monkeypatch):
+    calls = _patch_steamcmd_download(monkeypatch, [
+        sp.CompletedProcess([], 8, _HLDS_PARTIAL_DOWNLOAD),
+        sp.CompletedProcess([], 0, "Success! App '70' fully installed.\n"),
+    ])
+    with pytest.raises(sp.CalledProcessError) as failure:
+        steamcmd_module.download("/srv/tfc", 90, True, validate=False, mod="tfc")
+    assert len([call for call in calls if isinstance(call, list)]) == 2
+    assert "App '70'" in failure.value.output

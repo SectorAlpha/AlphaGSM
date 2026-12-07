@@ -169,3 +169,49 @@ def test_failed_start_still_attempts_stop_and_preserves_original_error(tmp_path,
     with pytest.raises(RuntimeError) as raised:
         integration.test_asrdserver_lifecycle(tmp_path, runtime_backend='docker')
     assert raised.value is failure and stopped == [failure]
+
+
+def test_workshop_smoke_failure_reports_native_state_without_changing_failure(tmp_path):
+    """Execute the actual Workshop failure branch with an unavailable fixture map."""
+    script = (ROOT / 'tests/smoke_tests/run_asrdserver.sh').read_text()
+    block = script.split("<<'PYLOAD'\n", 1)[1].split('\nPYLOAD', 1)[0]
+    install = tmp_path / 'owned-game'
+    console = install / 'reactivedrop/console.log'
+    console.parent.mkdir(parents=True)
+    private_password = 'private-fixture-rcon'
+    console.write_text('old console output\n' * 10000
+                       + 'Workshop fixture download failed: controlled provider result\n'
+                       + f'rcon_password {private_password}\n'
+                       + 'sv_password unrelated-fixture-game-pass\n'
+                       + 'api_token fixture-api-value-123\n'
+                       + 'rconpassword unrelated-fixture-legacy-rcon\n'
+                       + 'sv_setsteamaccount unrelated-fixture-server-account\n')
+    wrapper = '''import json, subprocess, sys, time
+from types import SimpleNamespace
+from tests.smoke_tests import asrd_workshop
+asrd_workshop._source_rcon_command_once = lambda *args: (
+    '  maps/another_map.bsp -> 123\\n' if args[-1] != 'status' else 'map : lobby\\n')
+subprocess.run = lambda argv, **kwargs: SimpleNamespace(
+    returncode=0, stdout=json.dumps({'protocol':'a2s','map':'lobby'}), stderr='')
+ticks = iter((0, 301))
+time.monotonic = lambda: next(ticks, 301)
+sys.argv = ['-', sys.argv[1], 'itasrdserver', '27015', '848331447', '']
+exec(compile(sys.stdin.read(), 'actual-asrd-workshop-smoke.py', 'exec'))
+'''
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join((str(ROOT / 'src'), str(ROOT))),
+               ASRD_PROBE_PASSWORD=private_password, ASRD_PROBE_INSTALL_DIR=str(install))
+    result = subprocess.run([sys.executable, '-c', wrapper, str(ROOT / 'alphagsm')],
+                            input=block, env=env, capture_output=True, text=True, check=False, timeout=10)
+    assert result.returncode != 0
+    assert 'Reactive Drop native Workshop map failed' in result.stderr
+    assert 'Native Workshop mapping' in result.stdout
+    assert 'maps/another_map.bsp -> 123' in result.stdout
+    assert 'Parsed Workshop ownership' in result.stdout
+    assert 'Native server info' in result.stdout and 'lobby' in result.stdout
+    assert 'Native console tail' in result.stdout
+    assert 'Workshop fixture download failed: controlled provider result' in result.stdout
+    assert private_password not in result.stdout
+    for value in ('unrelated-fixture-game-pass', 'fixture-api-value-123',
+                  'unrelated-fixture-legacy-rcon', 'unrelated-fixture-server-account'):
+        assert value not in result.stdout
+    assert len(result.stdout) < 60000

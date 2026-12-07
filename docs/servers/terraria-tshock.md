@@ -57,8 +57,8 @@ Setup configures:
 ## World Selection and Reset
 
 `start --autocreate` creates the configured world only when it is missing.
-If the world already exists, the option does nothing and startup behaves like
-plain `start`. Use `alphagsm mytshock connect` to answer the native console prompts.
+Plain `start` reopens the configured world if its save exists. Use
+`alphagsm mytshock connect` to answer any remaining native console prompts.
 
 To start over, stop the server and run `alphagsm mytshock reset-world`.
 It lists the world data to delete and asks for confirmation; `-Y` bypasses

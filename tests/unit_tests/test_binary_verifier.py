@@ -206,7 +206,7 @@ def test_console_proof_reads_public_logs_without_scanning_root_owned_world(tmp_p
         output = {
             "status": "Server isn't running" if any(call[1] == "stop" for call in calls) else "Server is running",
             "query": "Server port is open", "info": "Server info (SLP",
-            "logs": "[Server thread/INFO]: [Server] binary-console-control-confirmed",
+            "logs": next((call[2] for call in reversed(calls) if call[1] == "send"), ""),
         }.get(args[1], "")
         return subprocess.CompletedProcess(args, 0, output, "")
 
@@ -218,6 +218,54 @@ def test_console_proof_reads_public_logs_without_scanning_root_owned_world(tmp_p
     monkeypatch.setattr(Path, "rglob", lambda *args: (_ for _ in ()).throw(PermissionError("root-owned world")))
     verify_binary.verify_lifecycle(runner, jar, "java", 1, "docker", None)
     assert ("binarymc", "logs", "-n", "100") in calls
+
+
+def test_lifecycle_verifies_ordinary_restart_and_unicode_input_after_each_start(tmp_path, monkeypatch):
+    binary = tmp_path / "alphagsm"
+    binary.touch()
+    jar = tmp_path / "server.jar"
+    jar.write_bytes(b"fixture")
+    runner = verify_binary.BinaryRunner(binary, tmp_path / "acceptance")
+    calls = []
+    sent = []
+    state = {"running": False}
+
+    def run(*args, **kwargs):
+        calls.append(args)
+        command = args[1]
+        if command == "setup":
+            install = runner.work / "minecraft-server"
+            install.mkdir()
+            for filename in ("minecraft_server.jar", "eula.txt", "server.properties"):
+                (install / filename).touch()
+        if command in ("start", "restart"):
+            state["running"] = True
+        if command == "stop":
+            state["running"] = False
+        if command == "send":
+            sent.append(args[2])
+        output = {
+            "status": "Server is running" if state["running"] else "Server isn't running",
+            "query": "Server port is open", "info": "Server info (SLP",
+            "logs": sent[-1] if sent else "",
+        }.get(command, "")
+        return subprocess.CompletedProcess(args, 0, output, "")
+
+    monkeypatch.setattr(runner, "run", run)
+    monkeypatch.setattr(verify_binary, "free_port", lambda: 25565)
+    ready = []
+    monkeypatch.setattr(verify_binary, "wait_for_info", lambda *args: ready.append(args))
+    monkeypatch.setattr(verify_binary.socket, "create_connection", lambda *args, **kwargs:
+                        (_ for _ in ()).throw(ConnectionRefusedError()))
+    result = verify_binary.verify_lifecycle(runner, jar, "java", 1, "process", None)
+    assert [args[1] for args in calls].count("setup") == 1
+    assert [args[1] for args in calls].count("start") == 1
+    assert [args[1] for args in calls].count("restart") == 1
+    assert len(ready) == 2
+    assert len(sent) == 2 and sent[0] != sent[1]
+    assert all("café" in text for text in sent)
+    assert result == {"protocol": "slp", "unicodeConsole": True, "restartVerified": True,
+                      "shutdownVerified": True}
 
 
 def test_workflow_uploads_only_owned_evidence_directories():
@@ -265,6 +313,7 @@ def test_acceptance_uses_read_only_unicode_binary_directory_and_restores_permiss
                         "--resources-only", "--work-dir", str(work)])
     monkeypatch.setattr(verify_binary.BinaryRunner, "run", lambda *args, **kwargs:
                         subprocess.CompletedProcess([], 0, "AlphaGSM test", ""))
+    monkeypatch.setattr(verify_binary, "verify_binary_identity", lambda *args: {"platform": "linux", "architecture": "X64"})
     observed = []
 
     def check_permissions(runner):
@@ -274,6 +323,7 @@ def test_acceptance_uses_read_only_unicode_binary_directory_and_restores_permiss
         assert runner.binary.parent.stat().st_mode & 0o222 == 0
 
     monkeypatch.setattr(verify_binary, "verify_resources", check_permissions)
+    monkeypatch.setattr(verify_binary, "verify_desktop_protocol", lambda *_args: None)
     verify_binary.main()
     assert observed[0].stat().st_mode & 0o700 == 0o700
 
@@ -288,5 +338,17 @@ def test_resource_acceptance_exercises_bulk_worker_commands(tmp_path):
         return SimpleNamespace(stdout='resource0\nresource1\n')
     runner = SimpleNamespace(work=tmp_path, run=run)
     verify_binary.verify_resources(runner)
+    assert ('nativeworkshop', 'create', 'asrdserver') in calls
     assert ('2', 'resource0', 'resource1', 'list') in calls
     assert ('2', 'resource0', 'resource1', 'status') in calls
+
+
+def test_desktop_protocol_acceptance_exercises_all_operations(desktop_cli_responses):
+    calls = []
+    def run(*args, **kwargs):
+        calls.append(args)
+        return desktop_cli_responses(*args, **kwargs)
+    verify_binary.verify_desktop_protocol(SimpleNamespace(run=run), "AlphaGSM test")
+    assert ("desktop", "mod-state", "nativeworkshop", "read") in calls
+    assert {args[1] for args in calls} == {"capabilities", "catalog", "connection", "first-start", "game-requirements",
+                                         "mod-state", "module-commands", "settings"}

@@ -91,3 +91,55 @@ def _block_network(monkeypatch):
         )
     except ImportError:
         pass
+
+
+@pytest.fixture
+def desktop_cli_responses():
+    """Structured responses from an isolated resource-only verification profile."""
+    import json
+    from subprocess import CompletedProcess
+
+    def run(*args, check=True):
+        if args[1:3] == ("module-commands", "stream"):
+            if args[4] == "update" and not check:
+                return CompletedProcess(args, 2, "", "Invalid arguments")
+            return CompletedProcess(args, 0, "Mod configuration", "")
+        if args in (("--version",), ("--help",)):
+            return CompletedProcess(args, 0, "AlphaGSM test", "")
+        assert args[0] == "desktop"
+        if args[1] == "mod-state":
+            sources = ["workshop", "workshop-collection"]
+            families = []
+            if args[2] == "resource0":
+                sources.extend(["curated", "gamebanana", "moddb"])
+                families.append({"id": "metamod", "channels": ["stable"], "defaultChannel": "stable"})
+            state = {"serverId": args[2], "supportsMod": True, "desired": {"workshop": [], "curated": []},
+                     "capabilities": {"addSources": [{"id": source} for source in sources],
+                                      "actions": ["list", "add", "removeDesired", "apply", "cleanup"],
+                                      "curatedManifests": families}}
+            return CompletedProcess(args, 0, json.dumps(state), "")
+        result = {
+            "capabilities": {"protocolVersion": 1, "alphaGsmVersion": "test", "operations": [
+                "catalog", "connection", "first-start", "game-requirements", "mod-state", "module-commands", "settings"]},
+            "catalog": {"modules": ["terraria.vanilla"], "installPlatforms": {"teamfortress2": ["linux"], "tfcserver": ["linux"]},
+                        "aliases": {"tf2": "teamfortress2"}, "disabled": {"abfserver": "disabled"}},
+            "game-requirements": {"moduleId":"minecraft.vanilla", "agreement":"minecraftEula",
+                                  "declarations":[{"id":"java"}]},
+            "first-start": {"moduleId":"terraria.vanilla","worldSettingsSupported":True,"supportsAutocreate":True},
+            "connection": {"running":False,"runtime":"process"},
+            "settings": {"serverId":"resource0","settings":[]},
+            "module-commands": {"serverId":"resource0","moduleId":"teamfortress2","commands":[
+                {"name":"update","repeatable":False,"options":[{"longForms":["--validate"],"valueName":None}]}]},
+        }[args[1]]
+        if args[1:4] == ("module-commands", "run", "resource0"):
+            result = {"success": args[4] == "mod", "exitCode": 0 if args[4] == "mod" else 2}
+        if args[1:] == ("game-requirements", "terraria"):
+            result = {"nativePrerequisiteIds": ["terraria-windows"]}
+        if args[1:] == ("first-start", "inspect", "resource9"):
+            result = {"moduleId": "terraria.tshock", "worldState": "unknown",
+                      "options": {"worldSizes": [{"value": 1}, {"value": 2}, {"value": 3}]}}
+        if args[1:] == ("first-start", "inspect", "resource0"):
+            result = {"moduleId": "teamfortress2", "worldState": "unknown", "canCreateWorld": False,
+                      "options": {"worldSizes": []}, "nativePrerequisiteIds": []}
+        return CompletedProcess(args, 0, json.dumps(result), "")
+    return run

@@ -12,7 +12,7 @@ import sys
 import traceback
 from . import program
 from .version import get_version
-from .server_names import RESERVED_SERVER_NAMES
+from .server_names import RESERVED_SERVER_NAMES, valid_local_name
 from sys import stderr, stdout
 from textwrap import dedent
 
@@ -184,7 +184,7 @@ def run_one(name, server, cmd, args):
     user, tag = server
     if user is not None:
         return _run_one_unlocked(name, server, cmd, args)
-    if not tag or tag in (".", "..") or any(char in tag for char in "/\\\0:"):
+    if not valid_local_name(tag):
         print("Invalid local server name", file=stderr)
         return 2
     # Interactive attachment must not prevent a different CLI from stopping it.
@@ -230,6 +230,10 @@ def _run_one_unlocked(name, server, cmd, args):
             #  Try making a new AlphaGSM game server object.
             #  This makes the game server directory and appends the information
             #  to the data directory
+            definition = os.path.join(servermodule.DATAPATH, tag + ".json")
+            if os.path.lexists(definition):
+                print("Can't create server: this instance is already registered. Open it to continue setup.", file=stderr)
+                return 1
             try:
                 server = Server(tag, args[0])
             except ServerError as ex:
@@ -717,6 +721,7 @@ def help(name, server, cmd=None, *, file=stderr, full_help=False):
                            checking what servers a wildcard matched or in
                            scripts to list the servers in a script processable
                            way.
+          desktop capabilities : Show the desktop protocol version and operations as JSON.
           steam-auth login|status|logout : Manage local SteamCMD sessions.
           agent COMMAND : Optional Sector Alpha connection. install-service
                            keeps alphagsm agent run running for this user.

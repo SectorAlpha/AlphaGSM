@@ -18,3 +18,8 @@ RESERVED_SERVER_NAMES = frozenset(
     )
     + Server.default_commands
 )
+
+
+def valid_local_name(name):
+    """Accept a single local server name with no directory or drive component."""
+    return bool(name) and name not in (".", "..") and not any(char in name for char in "/\\\0:")

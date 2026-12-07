@@ -2,6 +2,7 @@
 
 import sys
 
-# Internal workers must boot without loading user/server configuration.
-if sys.argv[1:2] != ["--_complete-self-update"]:
+# The update worker needs no profile. The desktop protocol selects its explicit
+# first-start config before importing the server module that reads those paths.
+if sys.argv[1:2] not in (["--_complete-self-update"], ["desktop"]):
     from .main import *

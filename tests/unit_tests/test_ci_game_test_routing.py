@@ -3185,7 +3185,7 @@ def test_unittest_workflow_routes_heavy_game_jobs_to_configurable_runner_labels(
     text = WORKFLOW_PATH.read_text(encoding="utf-8")
 
     assert "vars.ALPHAGSM_HEAVY_RUNNER_LABELS_JSON" in text
-    assert "runs-on: ${{ fromJson(vars.ALPHAGSM_HEAVY_RUNNER_LABELS_JSON || '[\"ubuntu-latest\"]') }}" in text
+    assert "runs-on: ${{ fromJson(vars.ALPHAGSM_HEAVY_RUNNER_LABELS_JSON || '[\"ubuntu-24.04\"]') }}" in text
     assert "smoke-test-heavy:" in text
     assert "integration-test-heavy:" in text
 

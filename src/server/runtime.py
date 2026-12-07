@@ -1460,7 +1460,7 @@ def _mount_covers_path(mount, path):
         return False
 
 
-def _map_host_path_into_container(mounts, host_path):
+def map_host_path_into_container(mounts, host_path):
     """Return the container path for *host_path* when it is mounted."""
 
     if not host_path:
@@ -1562,7 +1562,7 @@ def resolve_container_launch_context(
     )
     container_cwd = resolved_cwd
     if resolved_mounts:
-        container_cwd = _map_host_path_into_container(resolved_mounts, resolved_cwd)
+        container_cwd = map_host_path_into_container(resolved_mounts, resolved_cwd)
     return list(resolved_command or []), container_cwd, resolved_mounts
 
 
@@ -2377,7 +2377,7 @@ def get_container_spec(
         merged.get("command"),
         merged.get("working_dir"),
     )
-    mapped_working_dir = _map_host_path_into_container(
+    mapped_working_dir = map_host_path_into_container(
         merged["mounts"], merged.get("working_dir")
     )
     if mapped_working_dir is not None:
@@ -2786,6 +2786,10 @@ class BaseRuntime:
         """Return whether *server* is running."""
         raise NotImplementedError
 
+    def inspect_running(self, server):
+        """Observe liveness before an operation that requires a stopped server."""
+        return self.is_running(server)
+
     def kill(self, server):
         """Force-kill *server*."""
         raise NotImplementedError
@@ -2816,14 +2820,21 @@ class ProcessRuntime(BaseRuntime):
 
     def start(self, server, *args, **kwargs):
         assert_host_install_requirements(server, phase="start")
-        command, cwd = server.module.get_start_command(server, *args, **kwargs)
         try:
+            command_getter = getattr(server.module, "get_process_start_command", server.module.get_start_command)
+            command, cwd = command_getter(server, *args, **kwargs)
             platform_support.validate_process_command(
                 server, command, cwd,
                 windows_compatibility=resolve_runtime_metadata(server).get("runtime_family") == "wine-proton")
         except platform_support.PlatformCompatibilityError as ex:
             raise RuntimeError(str(ex)) from ex
-        screen.start_screen(server.name, command, cwd=cwd)
+        launch_options = {}
+        input_encoding_getter = getattr(server.module, "get_process_input_encoding", None)
+        if input_encoding_getter is not None:
+            input_encoding = input_encoding_getter(server)
+            if input_encoding != "utf-8":
+                launch_options["input_encoding"] = input_encoding
+        screen.start_screen(server.name, command, cwd=cwd, **launch_options)
 
     def is_running(self, server):
         return screen.check_screen_exists(server.name)
@@ -3622,6 +3633,20 @@ class ContainerRuntime(BaseRuntime):
             text=True,
         )
 
+    def prepare_setup_spec(self, server):
+        """Resolve a module's selected image and trusted mounts for a one-shot setup task."""
+        snapshot = _MountTranslationSnapshot()
+        spec = get_container_spec(server, _mount_snapshot=snapshot)
+        token = _ACTIVE_MOUNT_TRANSLATION_SNAPSHOT.set(snapshot)
+        try:
+            reject_steam_auth_profile_mounts(spec.get("mounts"))
+            self._validate_mount_path_identity(spec)
+        finally:
+            _ACTIVE_MOUNT_TRANSLATION_SNAPSHOT.reset(token)
+        self.assert_platform_compatible(server, spec)
+        self._ensure_runtime_image_available(spec)
+        return spec
+
     def start(self, server, *args, **kwargs):
         identity = None
         module_requirements = _get_module_runtime_requirements(server)
@@ -3705,6 +3730,14 @@ class ContainerRuntime(BaseRuntime):
     def is_running(self, server):
         name = resolve_runtime_metadata(server).get("container_name", "alphagsm-" + server.name)
         return self._container_running_state(name) is True
+
+    def inspect_running(self, server):
+        # A failed Docker inspect and a missing container both map to False
+        # in normal status. Creation needs a positive check that the daemon
+        # answered. Filter its running names, then check the exact name.
+        name = resolve_runtime_metadata(server).get("container_name", "alphagsm-" + server.name)
+        output = self._run_check_output(["docker", "ps", "--filter", "name=" + name, "--format", "{{.Names}}"], text=True)
+        return name in output.splitlines()
 
     def kill(self, server):
         spec = resolve_runtime_metadata(server)

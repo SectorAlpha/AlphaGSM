@@ -1,15 +1,13 @@
 # Blackwake
 
-This guide covers the `blackwakeserver` module in AlphaGSM.
-
-`blackwakeserver` is currently `PASSED` on the documented Ubuntu 24.04 Linux
-baseline. GitHub keeps the proven shared `wine-proton` Docker lifecycle; the
-game module exposes the same managed health contract without branching on the
-selected runtime.
+The `blackwakeserver` module runs the Windows dedicated server through the
+shared Wine/Proton Docker image on Linux. It also supports a locally prepared
+installation with Wine and Xvfb.
 
 ## Requirements
 
-- Docker for the validated Linux runtime path
+- Docker for the validated Linux runtime path. The Wine runtime image starts
+  Xvfb so Unity can create its batch-mode window on a headless machine.
 - SteamCMD runtime libraries (`lib32gcc-s1`, `lib32stdc++6`)
 - Python packages from `requirements.txt`
 - For local non-Docker launches on Linux: Wine plus `xvfb-run`
@@ -55,6 +53,8 @@ Setup configures:
 - the install directory
 - SteamCMD downloads the server files
 
+For a process runtime, prepare the upstream native configuration and companion files in an isolated environment before serving. Docker performs this initialization automatically.
+
 ## Useful Commands
 
 ```bash
@@ -96,15 +96,15 @@ create is still the live source of truth.
 
 - **Executable**: `BlackwakeServer.exe`
 - **Location**: `<install_dir>/BlackwakeServer.exe`
-- **Engine**: Custom (SteamCMD)
+- **Engine**: Unity
 - **SteamCMD App ID**: `423410`
 
 ### Server Configuration
 
-- **Config file**: See game module source
+- **Config file**: `Server.cfg` in the install directory. On a fresh Docker installation AlphaGSM runs the installed executable privately to generate this file and its native companions. The initializer uses the selected image, read-only game assets, an isolated network and no published ports. AlphaGSM then applies its managed settings before Start. Existing operator configuration is preserved.
 - **Max players**: `54`
 - **Upstream flow**: the bundled `SERVER GUIDE.txt` says the first `BlackwakeServer.exe -batchmode -nographics` launch generates `Server.cfg` and exits, and that alternate configs can be selected with `-configFile <name>`.
-- **Managed defaults**: AlphaGSM syncs `serverName`, `port`, `sport`, `gamemode=7`, and a default `serverpassword` into `Server.cfg` before launch. On the validated headless Linux path it also forces `useBots=0`, because the current dedicated runtime is stable when bot crews are not spawned automatically.
+- **Managed defaults**: AlphaGSM writes `serverName`, `port`, `sport`, and `gamemode` to `Server.cfg` before launch. The default game mode is `7`. The datastore setting `serverpassword` maps to the native `password` key. A configured password disables automatic bot crews with `useBots=0`.
 - **Template**: See [server-templates/blackwakeserver/](../server-templates/blackwakeserver/) if available
 
 ### Maps and Mods

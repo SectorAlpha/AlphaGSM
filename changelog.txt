@@ -7,6 +7,75 @@ server support, CI, packaging, or workflow defaults.
 Historical detail lives in git history. Keep this file focused on release-facing notes and
  high-level milestones.
 
+2026-12-07
+- Heat: disable the shipped legacy Steam OpenSSL SHA path in its Linux Wine runtime, restoring native Steam login on affected Intel CPUs.
+- CI: pass the supplied ephemeral GitHub token into Proton release discovery through its optional BuildKit secret mount.
+- Desktop operations can stream a declared game command with its real exit status.
+- Desktop game commands expose their native options and repeatable arguments
+  and validate each invocation through the same parser as the CLI.
+- The desktop protocol reports Valve installer host restrictions, native setup
+  prerequisites and each registered server's first-world state and choices.
+
+
+- Desktop mod management reports each game module's supported sources, inputs and curated manifest channels, including Steam Workshop collections.
+- Resume partially downloaded Half-Life Dedicated Server installs when SteamCMD stalls during reconfiguration with app 90 state 0x206.
+- Managed Source process launches keep each game's native command options,
+  including Insurgency's Workshop enablement flags.
+- ZIP downloads materialize relative links to packaged files and directories,
+  including Xonotic’s dedicated launcher and bundled framework aliases.
+- Package tested native executables with their release identity and redistribution notices for desktop consumers. Include a native library inventory and platform library notices.
+- Keep CI and release-candidate binaries and their acceptance evidence separately available in a manual release run.
+- Desktop first-world setup respects the standalone executable's default system
+  configuration and the selected user configuration.
+- Server creation preserves existing definitions. ZIP downloads extract in the
+  managed cache using Python and preserve executable permissions on retries.
+- Native Terraria selects the Windows or Linux x64 server, reopens saved worlds
+  and disables automatic router port forwarding. Docker maps world paths to
+  their mounted locations. Windows Terraria receives native UTF-16LE input.
+- Managed Linux Source consoles relay terminal input and honor requested quits.
+  Valve server setup preserves existing Steam SDK clients. Managed subprocess
+  restarts wait for the previous supervisor to release ownership.
+- CI: isolate Insurgency Workshop SDK links so cleanup preserves the batch
+  Steam clients used by Just Cause 3 and other process servers.
+- Expose the versioned desktop catalog, setup declarations, server state, settings,
+  module actions and guided Terraria first-start commands in the standalone CLI.
+
+2026-12-06
+- CI: verify The Front responds with ProjectWar metadata on its query port and
+  report the Steam build and native executable identity on smoke failures.
+- Blackwake: generate native server files privately during Docker setup, preserve
+  operator settings and apply managed identity and ports before the first start.
+  Use the compatible SHA path for Blackwake on Docker and host Linux Wine.
+- Blackwake: start Xvfb and enable Wine’s X11 driver in the Docker runtime so
+  Unity can create its batch-mode window.
+- CI: require sustained native Blackwake runtime liveness and retain bounded,
+  redacted startup/configuration evidence before cleaning up failed launches.
+- CI: generate path-safe Avorion fixture identities and wait for Day of
+  Dragons' native A2S query port, including verifying its release on stop.
+- CI: recognize a single native prompt redraw inside Wreckfest's Tracks
+  header while retaining fresh console capture and exact Workshop event proof.
+- CI: recognize Conan's current native successful-mount record for the exact
+  Workshop PAK, retain activation and unload checks, and wait within the
+  original readiness budget for the mod's startup log.
+- CI: retain bounded native Conan mod startup records when the Workshop
+  mount assertion fails; keep mount and activation checks mandatory.
+- Binary validation: quote TF2's Unicode echo probe as one Source command
+  argument while retaining exact engine-output checks.
+- CI: retain bounded native Workshop diagnostics when Reactive Drop's map
+  validation fails, without relaxing its readiness checks.
+- Screen: preserve literal log directories containing spaces, Unicode, quotes
+  and screen metacharacters in newly generated screenrc files.
+- Terraria: recognize the 1.4.6 server greeting before checking the native
+  handshake; require protocol readiness in the vanilla smoke test.
+- CI: pin Linux validation runners to Ubuntu 24.04 and install SS14's .NET 10
+  through setup-dotnet without interactive package-repository prompts.
+- Binary validation: require a real Linux x86-64 TF2 install, A2S queries,
+  console control, restart and shutdown using the built standalone executable.
+- CI: add native Windows ARM64 standalone binary acceptance with ARM64 Python
+  and Java; verify executable CPU headers for every existing native target.
+- Binary validation: record structured checksum and lifecycle evidence, and
+  verify non-ASCII console input before and after an ordinary server restart.
+
 2026-11-05
 - ET: Legacy: setup finds the Linux x86_64 tar.gz on the current etlegacy.com
   download page. Release numbers are read from the version label.

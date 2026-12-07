@@ -100,6 +100,7 @@ def test_native_tracks_section_accepts_ansi_terminal_formatting():
 
 @pytest.mark.parametrize('header,stock', [
     ('>Tracks:', '    stock_event (STOCK EVENT)'),
+    ('Trac>ks:', '    stock_event (STOCK EVENT)'),
     ('Tracks:', '>    stock_event (STOCK EVENT)'),
     ('Tracks:', '    stock_event (STOCK > EVENT)'),
     ('Tracks:', '    bigstadium_figure_8 (MADMAN STADIUM - FIGURE 8>)'),
@@ -108,6 +109,21 @@ def test_native_tracks_section_accepts_ansi_terminal_formatting():
 ])
 def test_native_prompt_redraw_does_not_hide_later_exact_registry_row(header, stock):
     assert_workshop_loaded(f' tracks\n{header}\n{stock}\n    crazy_2000_classic (CRAZY 2000)\n')
+
+
+@pytest.mark.parametrize('header', ['T>racks:', 'Tr>acks:', 'Tra>cks:', 'Track>s:', 'Tracks>:'])
+def test_single_prompt_redraw_inside_exact_header_keeps_native_event_proof(header):
+    assert_workshop_loaded(f'{header}\n    crazy_2000_classic (CRAZY 2000)\n')
+    with pytest.raises(AssertionError, match='exact Workshop event'):
+        assert_workshop_loaded(f'{header}\n    crazy_>2000_classic (CRAZY 2000)\n')
+
+
+@pytest.mark.parametrize('header', ['Trac>>ks:', '>Trac>ks:', 'trac>ks:',
+                                  'Trac>k:', 'prefix Trac>ks:', 'Trac>ks: suffix',
+                                  'Trac>\nks:', 'Tracks:>'])
+def test_prompt_tolerance_requires_one_exact_complete_native_header(header):
+    with pytest.raises(AssertionError, match='Tracks: registry section is missing'):
+        assert_workshop_loaded(f'{header}\n    crazy_2000_classic (CRAZY 2000)\n')
 
 
 def test_prompted_stock_registry_still_requires_the_actual_workshop_event():

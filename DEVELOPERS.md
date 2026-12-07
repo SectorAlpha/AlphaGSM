@@ -1087,13 +1087,57 @@ Repo-local automation guidance now lives in:
 
 [`binary.yml`](.github/workflows/binary.yml) is reused by PR validation and the
 release workflow. It builds Linux x86-64/ARM64, macOS Intel/Apple Silicon, and
-Windows x86-64 executables with pinned runtime/build requirements. Each CI job
+Windows x86-64/ARM64 executables with pinned runtime/build requirements. Windows
+ARM64 uses native Python 3.12 and Microsoft Java 21. Every verifier invocation
+checks the actual PE/ELF/Mach-O architecture against its matrix target, so an
+emulated x64 executable cannot pass as ARM64. Each CI job
 copies the executable into an isolated home outside the checkout, exercises
 bundled manifests/templates, and drives a Minecraft lifecycle through separate
-AlphaGSM commands, including console input and verified shutdown. Linux x86-64
+AlphaGSM commands, including non-ASCII console input, ordinary restart,
+and verified shutdown. `evidence/acceptance.json` records the
+verified executable identity/checksum and lifecycle outcomes; resources-only
+runs never claim a game lifecycle. Linux x86-64
 also exercises the artifact with the branch-local Java Docker image. Integration
 and real game acceptance for this PR run in CI; local validation uses unit tests,
 lint, workflow checks, and builds.
+
+The required `tf2-binary` job retrieves the Linux x86-64 artifact from that same
+workflow run and exercises `scripts/verify_tf2_binary.py`. All AlphaGSM commands
+use the relocated executable, an isolated home, and the existing process/screen
+backend. A fresh anonymous SteamCMD installation provisions TF2; real A2S
+responses identify app 440 and the configured map. Distinct console markers,
+restart, stopped status, and released ports establish the lifecycle. The report
+identifies any forced stop separately; shutdown evidence alone is not a claim of
+graceful shutdown. No source CLI fallback is permitted. Newly generated GNU
+screen configurations quote and escape the literal log directory, including
+spaces and Unicode; existing custom screenrc files remain under user control.
+
+The TF2 echo probe quotes its non-ASCII argument using
+[Source's string-token syntax](https://github.com/ValveSoftware/source-sdk-2013/blob/master/src/tier1/utlbuffer.cpp#L1189).
+The verifier still requires the exact standalone engine response, excluding the
+terminal's echoed input command. Reactive Drop Workshop smoke failures retain
+bounded native mapping, parsed ownership, current game info and a redacted native
+console tail before cleanup; a diagnostic failure cannot turn the test green.
+
+TF2 acceptance uses a disposable hosted Ubuntu 22.04 x86-64 runner with screen
+and SteamCMD's 32-bit runtime libraries. Preparation removes only fixed unused
+runner toolchains and requires at least 40 GiB free before downloading. Uploads
+are restricted to verifier-owned evidence and the storage report, never the
+downloaded game or isolated home. This job blocks PR/release acceptance and is
+separate from the broader source-based game matrix.
+
+Linux PR validation defaults are pinned to Ubuntu 24.04, including heavy-runner
+fallbacks; configured heavy-runner overrides still apply. This avoids silently
+changing the Docker/security-profile baseline when `ubuntu-latest` advances.
+SS14's conditional .NET 10 prerequisite uses `setup-dotnet` in the runner's
+temporary directory, then checks the installed runtime before running its smoke
+test. It does not replace the host's Microsoft package repository.
+
+Terraria vanilla readiness requires its native handshake. Version 1.4.6 can send
+a ServerInfo packet before the terminal handshake response; the parser drains
+one complete greeting within the original deadline and still requires a
+disconnect, slot assignment, or password challenge. A greeting alone, repeated
+greetings, TCP fallback, and unrelated packets do not establish readiness.
 
 The build collects package resources and dynamic imports together. Factorio's
 placeholder implementation raises `NotImplementedError` at import and remains
@@ -1102,11 +1146,11 @@ use the current executable for internal bulk-command dispatch, supervision and
 Windows update workers, without invoking a sibling Python script. Never add a
 runtime dependency on the source checkout or the build environment.
 
-Tag publication waits for the complete validation workflow and signed-artifact
-acceptance. Manual release dispatch validates and builds unsigned artifacts; it
-does not publish. Linux artifacts receive checksums and GitHub build-provenance
-attestations. Windows/macOS signing additionally requires these repository
-secrets before a tagged release can succeed:
+Tag publication waits for the complete validation workflow and native binary
+acceptance. Manual release dispatch validates and builds artifacts without
+publishing. Published assets receive checksums and GitHub build-provenance
+attestations. Windows/macOS signing is enabled when the corresponding signing
+certificate is configured. It uses these repository secrets:
 
 - `ALPHAGSM_WINDOWS_SIGN_PFX`, `ALPHAGSM_WINDOWS_SIGN_PASSWORD`: base64 PFX and
   password for Windows Authenticode signing.
@@ -1117,10 +1161,11 @@ secrets before a tagged release can succeed:
 - `ALPHAGSM_APPLE_ID`, `ALPHAGSM_APPLE_TEAM_ID`,
   `ALPHAGSM_APPLE_PASSWORD`: Apple notarization credentials.
 
-Signing and notarization fail closed when credentials are absent or rejected.
-No credentials were configured during this change's read-only repository check;
-release certification remains an operator prerequisite. The ASTRONEER runner
-variables described above were also absent. Do not invent substitute public IPs
+When signing is enabled, missing companion credentials, rejected certificates
+or unsuccessful notarization fail the release. Without a configured certificate,
+the native acceptance still runs and the release publishes unsigned binaries.
+Release notes disclose this signing behavior. The ASTRONEER runner variables
+described above were also absent. Do not invent substitute public IPs
 or mark those jobs passed without the required provider environment.
 
 Use `summarize-tests` as the stable required check in branch protection/merge
@@ -1478,3 +1523,13 @@ wiring defects, check in the fix with a regression and rerun the selected real
 lifecycle before closing that row. Keep Docker wrappers/config-sync contracts
 and record probe scope so host-local success does not imply Docker or external
 reachability. Authenticated CI integration remains deferred.
+
+### Desktop release archives
+
+Each native job also creates `alphagsm-VERSION-OS-CPU.zip` with the exact tested
+executable at `bin/alphagsm` (or `bin/alphagsm.exe`), `alphagsm.conf-template`,
+GPL and attribution notices, and third-party redistribution licenses.
+`release.json` records the upstream version, full source commit, target,
+desktop protocol version and executable SHA-256. A separate SHA-256 sidecar
+covers the whole ZIP. Desktop consumers pin all six archive digests in their
+versioned source and install these executable bytes directly.

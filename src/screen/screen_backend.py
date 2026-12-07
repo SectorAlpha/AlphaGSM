@@ -8,6 +8,16 @@ import subprocess as sp
 from .backend import ProcessBackend, ProcessError
 
 
+def escape_screenrc_log_directory(log_path):
+    """Escape a literal directory in screenrc's double-quoted logfile argument."""
+    directory = os.path.join(log_path, "")
+    if "\n" in directory or "\r" in directory:
+        raise ProcessError("GNU screen log directory cannot contain a line break")
+    # Screen has its own command parser and %-escapes; this is not shell syntax.
+    return (directory.replace("\\", "\\\\").replace('"', '\\"')
+            .replace("$", "\\$").replace("%", "%%"))
+
+
 class ScreenBackend(ProcessBackend):
     """Manage server sessions through GNU ``screen``."""
 
@@ -39,7 +49,7 @@ class ScreenBackend(ProcessBackend):
             template = os.path.join(self._template_dir, "screenrc_template.txt")
             with open(template, "r", encoding="utf-8") as fh:
                 text = fh.read()
-            text = text % os.path.join(self._log_path, "")
+            text = text % escape_screenrc_log_directory(self._log_path)
             with open(self._screenrc, "w", encoding="utf-8") as fh:
                 fh.write(text)
 

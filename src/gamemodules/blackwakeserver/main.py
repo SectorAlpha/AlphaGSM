@@ -6,7 +6,7 @@ import shutil
 import utils.proton as proton
 import utils.steamcmd as steamcmd
 from server import ServerError
-from utils.simple_kv_config import rewrite_equals_config
+from gamemodules.blackwakeserver.bootstrap import ensure_native_config
 
 from utils.platform_info import IS_LINUX
 
@@ -18,6 +18,17 @@ steam_app_id = 423410
 steam_anonymous_login_possible = True
 DEFAULT_SERVER_PASSWORD = "alphagsm123"
 DEFAULT_GAMEMODE = "7"
+# Docker unwraps the host launcher, so retain Blackwake's X11 requirements in
+# the image entrypoint environment. An empty override keeps Wine's X11 driver.
+_CONTAINER_ENV = {
+    "ALPHAGSM_XVFB": "1",
+    "SDL_VIDEODRIVER": "x11",
+    "SDL_AUDIODRIVER": "dummy",
+    "WINEDLLOVERRIDES": "",
+    # The dedicated executable carries an old OpenSSL development build.
+    # Its Windows SHA-extension path exits 5 on affected Intel processors.
+    "OPENSSL_ia32cap": ":~0x20000000",
+}
 
 commands = ("update", "restart")
 command_args = gamemodule_common.build_setup_update_restart_command_args(
@@ -73,20 +84,10 @@ def configure(server, ask, port=None, dir=None, *, exe_name="BlackwakeServer.exe
     return gamemodule_common.finalize_configure(server)
 
 
-def _server_cfg_path(server):
-    """Return the dedicated server config path."""
-
-    return os.path.join(server.data["dir"], "Server.cfg")
-
-
-def sync_server_config(server):
-    """Keep the managed Blackwake server config aligned with AlphaGSM data."""
-
-    config_path = _server_cfg_path(server)
-    if not os.path.isfile(config_path):
-        return
-    rewrite_equals_config(
-        config_path,
+def _prepare_server_config(server, *, existing_only=False):
+    """Prepare the native files and synchronize settings before the public launch."""
+    ensure_native_config(
+        server,
         {
             "serverName": server.data.get("servername", server.name),
             "port": int(server.data.get("port", 7777)),
@@ -98,7 +99,13 @@ def sync_server_config(server):
             # Headless Wine/Proton runs are stable when we avoid spawning bot crews.
             "useBots": 0 if server.data.get("serverpassword") else 1,
         },
+        existing_only=existing_only,
     )
+
+
+def sync_server_config(server):
+    """Apply datastore edits to an existing native config."""
+    _prepare_server_config(server, existing_only=True)
 
 
 _base_install = gamemodule_common.make_steamcmd_install_hook(
@@ -114,7 +121,7 @@ def install(server):
     """Download the Blackwake server files via SteamCMD."""
 
     _base_install(server)
-    sync_server_config(server)
+    _prepare_server_config(server)
 
 
 update = gamemodule_common.make_steamcmd_update_hook(
@@ -122,7 +129,7 @@ update = gamemodule_common.make_steamcmd_update_hook(
     steam_app_id=steam_app_id,
     steam_anonymous_login_possible=steam_anonymous_login_possible,
     download_kwargs={"force_windows": IS_LINUX},
-    sync_server_config=sync_server_config,
+    sync_server_config=_prepare_server_config,
 )
 update.__doc__ = "Update the Blackwake server files and optionally restart the server."
 
@@ -135,6 +142,7 @@ def _wrap_linux_command(command, wineprefix=None):
     """Wrap the Windows server command for headless Linux hosts."""
 
     wrapped = proton.wrap_command(command, wineprefix=wineprefix)
+    wrapped = proton.prepend_env_assignments(wrapped, OPENSSL_ia32cap=_CONTAINER_ENV["OPENSSL_ia32cap"])
     if shutil.which("xvfb-run") is None:
         return wrapped
     wrapped = proton.prepend_env_assignments(
@@ -183,7 +191,7 @@ def get_start_command(server):
 def prestart(server):
     """Refresh the dedicated server config before each launch."""
 
-    sync_server_config(server)
+    _prepare_server_config(server)
 
 
 def get_query_address(server):
@@ -248,9 +256,11 @@ def checkvalue(server, key, *value):
 get_runtime_requirements = gamemodule_common.make_proton_runtime_requirements_builder(
         port_definitions=({'key': 'queryport', 'protocol': 'udp'}, {'key': 'queryport', 'protocol': 'tcp'}, {'key': 'port', 'protocol': 'udp'}, {'key': 'port', 'protocol': 'tcp'}),
         extra_host_dependencies=(proton.xvfb_host_dependency(),),
+        extra_env=_CONTAINER_ENV,
 )
 
 get_container_spec = gamemodule_common.make_proton_container_spec_builder(
     get_start_command=get_start_command,
         port_definitions=({'key': 'queryport', 'protocol': 'udp'}, {'key': 'queryport', 'protocol': 'tcp'}, {'key': 'port', 'protocol': 'udp'}, {'key': 'port', 'protocol': 'tcp'}),
+        extra_env=_CONTAINER_ENV,
 )
