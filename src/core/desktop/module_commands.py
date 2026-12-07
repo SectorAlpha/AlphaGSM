@@ -6,6 +6,8 @@ import json
 import sys
 from typing import Any
 
+from utils.cmdparse import cmdparse
+
 
 def _serialize_argspec(arg_spec: Any, *, required: bool) -> dict[str, Any]:
     return {
@@ -25,10 +27,17 @@ def read_module_commands(server_id: str):
         if command_name in default_commands:
             continue
         command_args = server.get_command_args(command_name)
+        if command_args is None:
+            continue
         commands.append(
             {
                 "name": command_name,
                 "description": server.get_command_description(command_name) or "",
+                "repeatable": command_args.repeatable,
+                "options": [{"shortForms": ["-" + flag for flag in option.shortforms],
+                             "longForms": ["--" + flag for flag in option.longforms],
+                             "description": option.description, "valueName": option.argument}
+                            for option in command_args.options],
                 "requiredArguments": [
                     _serialize_argspec(arg_spec, required=True)
                     for arg_spec in getattr(command_args, "requiredarguments", ())
@@ -62,11 +71,23 @@ def run_module_command(server_id: str, command_name: str, args: list[str]):
 
     with contextlib.redirect_stdout(stdout_buffer), contextlib.redirect_stderr(stderr_buffer):
         try:
-            server.run_command(command_name, *args)
-        except Exception:
+            spec = server.get_command_args(command_name)
+            if spec is None:
+                raise cmdparse.OptionError("Missing command declaration")
+            positional, options = cmdparse.parse(args, spec)
+        except cmdparse.OptionError:
+            # Parser errors can echo operator input. Use the same exit status
+            # as the CLI with a fixed message suitable for a desktop job.
             success = False
-            exit_code = 1
-            print("The game module command failed. Check its server logs.", file=sys.stderr)
+            exit_code = 2
+            print("The arguments do not match this game command's declaration.", file=sys.stderr)
+        else:
+            try:
+                server.run_command(command_name, *positional, **options)
+            except Exception:
+                success = False
+                exit_code = 1
+                print("The game module command failed. Check its server logs.", file=sys.stderr)
 
     return {
         "serverId": server.name,

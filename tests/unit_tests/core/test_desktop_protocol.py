@@ -142,7 +142,8 @@ def test_module_failure_keeps_result_shape_and_hides_exception(monkeypatch):
     def fail(*_args):
         raise RuntimeError("confidential-example")
 
-    instance = SimpleNamespace(name="example", module=SimpleNamespace(commands=("test",)), default_commands=(),
+    from utils.cmdparse.cmdspec import CmdSpec
+    instance = SimpleNamespace(name="example", get_command_args=lambda _cmd: CmdSpec(), module=SimpleNamespace(commands=("test",)), default_commands=(),
                                run_command=fail)
     monkeypatch.setattr(server, "Server", lambda _server_id: instance)
     result = module_commands.run_module_command("example", "test", [])
@@ -307,3 +308,46 @@ def test_mod_action_descriptor_respects_explicit_subset_and_unknown_source():
             requiredarguments=(ArgSpec("ACTION", "list or add", str),),
             optionalarguments=(ArgSpec("SOURCE", source, str), ArgSpec("IDENTIFIER", "ID", str)))
         assert mod_capabilities(server, True)["actions"] == expected
+
+
+def test_module_command_declares_flags_and_repeated_last_positional(cli):
+    assert cli("source", "create", "tf2").returncode == 0
+    commands = payload(cli, "module-commands", "read", "source")["commands"]
+    update = next(command for command in commands if command["name"] == "update")
+    assert update["repeatable"] is False
+    assert [(o["shortForms"], o["longForms"], o["valueName"]) for o in update["options"]] == [
+        (["-v"], ["--validate"], None), (["-r"], ["--restart"], None)]
+    assert all(o["description"] for o in update["options"])
+    assert cli("players", "create", "minecraft").returncode == 0
+    commands = payload(cli, "module-commands", "read", "players")["commands"]
+    op = next(command for command in commands if command["name"] == "op")
+    assert op["repeatable"] is True and op["options"] == []
+
+
+def test_module_command_dispatches_native_arguments_and_rejects_before_handler(monkeypatch):
+    from types import SimpleNamespace
+    from core.desktop import module_commands
+    from server import server
+    from utils.cmdparse.cmdspec import ArgSpec, CmdSpec, OptSpec
+    from utils.gamemodules.common import STANDARD_UPDATE_CMDSPEC
+    calls = []
+    specs = {"update": STANDARD_UPDATE_CMDSPEC, "count": CmdSpec(
+        requiredarguments=(ArgSpec("PLAYER", "Player", str),), repeatable=True,
+        options=(OptSpec("n", ["number"], "Count", "count", "NUMBER", int),))}
+    instance = SimpleNamespace(name="game", data={"module": "example"}, module=SimpleNamespace(commands=tuple(specs)),
+                               default_commands=(), get_command_args=specs.get, get_command_description=lambda _cmd: "",
+                               run_command=lambda *args, **kwargs: calls.append((args, kwargs)))
+    monkeypatch.setattr(server, "Server", lambda _server_id: instance)
+    update = module_commands.run_module_command("game", "update", ["--validate", "-r"])
+    assert update["success"] and calls == [(("update",), {"validate": True, "restart": True})]
+    count = module_commands.run_module_command("game", "count", ["Alice", "Bob", "--number", "3"])
+    assert count["success"] and calls[-1] == (("count", "Alice", "Bob"), {"count": 3})
+    serialized = module_commands.read_module_commands("game")["commands"][1]
+    assert serialized["options"] == [{"longForms": ["--number"], "shortForms": ["-n"],
+                                       "description": "Count", "valueName": "NUMBER"}]
+    for cmd, tokens in (("update", ["bogus"]), ("update", ["--unknown"]), ("count", ["--number", "12"]),
+                        ("count", ["Alice", "--number"]), ("count", ["Alice", "--number", "private-bad"])):
+        result = module_commands.run_module_command("game", cmd, tokens)
+        assert result["success"] is False and result["exitCode"] == 2
+        assert "private-bad" not in result["stderr"]
+    assert len(calls) == 2

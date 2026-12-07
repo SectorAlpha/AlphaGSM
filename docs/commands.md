@@ -219,4 +219,9 @@ Code and module resources come from the invoked AlphaGSM installation.
 `OPTIONS_JSON` carries `worldName` and `worldSize` (1, 2 or 3).
 Use the exit status before consuming a result. A successfully dispatched
 module command also reports the outcome of the game command in its JSON.
+Command descriptors include `repeatable` for the final positional argument
+and `options` with `shortForms`, `longForms`, `description` and `valueName`.
+Send a flag including its dash prefix and, when `valueName` is present, its
+value as the following token. Invalid arguments return `success: false` and
+`exitCode: 2` before the game command runs.
 Server settings and game command output are private local data.

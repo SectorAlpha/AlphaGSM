@@ -124,8 +124,11 @@ def desktop_cli_responses():
             "first-start": {"moduleId":"terraria.vanilla","worldSettingsSupported":True,"supportsAutocreate":True},
             "connection": {"running":False,"runtime":"process"},
             "settings": {"serverId":"resource0","settings":[]},
-            "module-commands": {"serverId":"resource0","moduleId":"teamfortress2","commands":[]},
+            "module-commands": {"serverId":"resource0","moduleId":"teamfortress2","commands":[
+                {"name":"update","repeatable":False,"options":[{"longForms":["--validate"],"valueName":None}]}]},
         }[args[1]]
+        if args[1:4] == ("module-commands", "run", "resource0"):
+            result = {"success": args[4] == "mod", "exitCode": 0 if args[4] == "mod" else 2}
         if args[1:] == ("game-requirements", "terraria"):
             result = {"nativePrerequisiteIds": ["terraria-windows"]}
         if args[1:] == ("first-start", "inspect", "resource9"):

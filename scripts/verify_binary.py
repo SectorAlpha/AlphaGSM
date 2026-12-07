@@ -264,7 +264,6 @@ def verify_desktop_protocol(runner, version):
     assert [size["value"] for size in tshock["options"]["worldSizes"]] == [1, 2, 3]
     assert read("connection", "resource0")["running"] is False
     assert read("settings", "read", "resource0")["serverId"] == "resource0"
-    assert read("module-commands", "read", "resource0")["moduleId"] == "teamfortress2"
     tf2 = read("mod-state", "resource0", "read")
     assert tf2["supportsMod"] is True
     mods = tf2["capabilities"]
@@ -279,6 +278,18 @@ def verify_desktop_protocol(runner, version):
     assert {source["id"] for source in native_mods["capabilities"]["addSources"]} == {
         "workshop", "workshop-collection"
     }
+
+
+    commands = read("module-commands", "read", "resource0")
+    assert commands["moduleId"] == "teamfortress2"
+    update = next(command for command in commands["commands"] if command["name"] == "update")
+    assert not update["repeatable"] and any("--validate" in option["longForms"] and option["valueName"] is None
+                                            for option in update["options"])
+    # Use the registered, deliberately unconfigured resource. A malformed
+    # update must be rejected by the parser before entering the game handler.
+    invalid = read("module-commands", "run", "resource0", "update", '["--validate","--unknown"]')
+    assert invalid["success"] is False and invalid["exitCode"] == 2
+    assert read("module-commands", "run", "resource0", "mod", '["list"]')["success"] is True
 
 
 def verify_windows_updater(runner):
