@@ -18,6 +18,8 @@ Historical detail lives in git history. Keep this file focused on release-facing
   restarts wait for the previous supervisor to release ownership.
 - CI: isolate Insurgency Workshop SDK links so cleanup preserves the batch
   Steam clients used by Just Cause 3 and other process servers.
+- Expose the versioned desktop catalog, setup declarations, server state, settings,
+  module actions and guided Terraria first-start commands in the standalone CLI.
 
 2026-12-06
 - CI: verify The Front responds with ProjectWar metadata on its query port and

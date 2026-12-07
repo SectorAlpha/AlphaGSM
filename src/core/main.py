@@ -12,7 +12,7 @@ import sys
 import traceback
 from . import program
 from .version import get_version
-from .server_names import RESERVED_SERVER_NAMES
+from .server_names import RESERVED_SERVER_NAMES, valid_local_name
 from sys import stderr, stdout
 from textwrap import dedent
 
@@ -184,7 +184,7 @@ def run_one(name, server, cmd, args):
     user, tag = server
     if user is not None:
         return _run_one_unlocked(name, server, cmd, args)
-    if not tag or tag in (".", "..") or any(char in tag for char in "/\\\0:"):
+    if not valid_local_name(tag):
         print("Invalid local server name", file=stderr)
         return 2
     # Interactive attachment must not prevent a different CLI from stopping it.
@@ -721,6 +721,7 @@ def help(name, server, cmd=None, *, file=stderr, full_help=False):
                            checking what servers a wildcard matched or in
                            scripts to list the servers in a script processable
                            way.
+          desktop capabilities : Show the desktop protocol version and operations as JSON.
           steam-auth login|status|logout : Manage local SteamCMD sessions.
           agent COMMAND : Optional Sector Alpha connection. install-service
                            keeps alphagsm agent run running for this user.

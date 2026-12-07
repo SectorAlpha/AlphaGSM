@@ -187,3 +187,33 @@ container, run `./alphagsm-docker steam-auth login owned your_steam_username`
 from a terminal. A non-terminal login is rejected. See
 [SteamCMD session profiles](steamcmd-auth.md). Live auth and BYO tests run
 locally with `./run_local_tests.sh`.
+
+## Desktop protocol
+
+The desktop client invokes the local AlphaGSM executable directly. Query
+`alphagsm desktop capabilities` for `protocolVersion`, `alphaGsmVersion` and
+the supported `operations`. Protocol version 1 supports the following commands.
+Pass each argument separately. A successful read writes one UTF-8 JSON object
+to standard output.
+
+| Arguments following `alphagsm desktop` | Result |
+| --- | --- |
+| `catalog` | Canonical module IDs, alias targets, disabled reasons and known installer platform restrictions |
+| `game-requirements MODULE` | Guided setup fields, publisher and runtime declarations, and agreement requirements |
+| `first-start MODULE` | Canonical module ID and support for guided world creation |
+| `connection SERVER` | Observed running state and selected runtime |
+| `settings read SERVER` | Registered server settings, their schemas and current values |
+| `settings write SERVER KEY VALUE` | Result of applying a single setting |
+| `module-commands read SERVER` | Game-specific commands and argument declarations |
+| `module-commands run SERVER COMMAND ARGS_JSON` | Execution result including `success`, `exitCode`, `stdout` and `stderr`. Pass an array of arguments as JSON |
+| `mod-state SERVER [read]` | Desired and installed mods plus the latest application status |
+| `mod-state SERVER remove SOURCE INDEX` | Updated mod state after removal of one desired entry |
+| `first-start run ROOT SYSTEM_CONFIG USER_CONFIG SERVER OPTIONS_JSON` | Prepare and start the first Terraria world, stream progress, and verify a nonempty saved world while the game is running |
+
+The first-start operation accepts explicit config paths. Its first positional
+argument preserves the desktop runtime-root field from the original helper.
+Code and module resources come from the invoked AlphaGSM installation.
+`OPTIONS_JSON` carries `worldName` and `worldSize` (1, 2 or 3).
+Use the exit status before consuming a result. A successfully dispatched
+module command also reports the outcome of the game command in its JSON.
+Server settings and game command output are private local data.

@@ -113,7 +113,7 @@ class BinaryRunner:
     def run(self, *args, timeout=120, check=True):
         """Run a separate CLI process, failing on any unexpected command error."""
         command = [str(self.binary), *map(str, args)]
-        if len(args) > 1 and not str(args[0]).startswith("-"):
+        if len(args) > 1 and args[0] != "desktop" and not str(args[0]).startswith("-"):
             self.last_server = str(args[0])
         print(f"$ {self.binary.name} {' '.join(map(str, args))}", flush=True)
         try:
@@ -234,6 +234,29 @@ def verify_resources(runner):
     listed = runner.run("2", "resource0", "resource1", "list").stdout.splitlines()
     assert set(listed) == {"resource0", "resource1"}, listed
     runner.run("2", "resource0", "resource1", "status")
+
+
+def verify_desktop_protocol(runner, version):
+    """Exercise the released binary's structured API with the isolated test profile."""
+    def read(*args):
+        return json.loads(runner.run("desktop", *args).stdout)
+
+    capabilities = read("capabilities")
+    assert capabilities["protocolVersion"] == 1 and version == "AlphaGSM " + capabilities["alphaGsmVersion"]
+    required = {"catalog", "connection", "first-start", "game-requirements", "mod-state", "module-commands", "settings"}
+    assert required.issubset(capabilities["operations"])
+    catalog = read("catalog")
+    assert catalog["aliases"]["tf2"] == "teamfortress2" and "terraria.vanilla" in catalog["modules"]
+    assert catalog["installPlatforms"]["teamfortress2"] == ["linux"] and isinstance(catalog["disabled"], dict)
+    setup = read("game-requirements", "minecraft")
+    assert setup["moduleId"] == "minecraft.vanilla" and setup["agreement"] == "minecraftEula"
+    assert any(entry["id"] == "java" for entry in setup["declarations"])
+    assert read("first-start", "terraria") == {
+        "moduleId": "terraria.vanilla", "supportsAutocreate": True, "worldSettingsSupported": True}
+    assert read("connection", "resource0")["running"] is False
+    assert read("settings", "read", "resource0")["serverId"] == "resource0"
+    assert read("module-commands", "read", "resource0")["moduleId"] == "teamfortress2"
+    assert read("mod-state", "resource0", "read")["supportsMod"] is True
 
 
 def verify_windows_updater(runner):
@@ -396,6 +419,9 @@ def main():
                 runner.binary.parent.chmod(0o555)
             report["stage"] = "resources"
             verify_resources(runner)
+            report["stage"] = "desktop-protocol"
+            verify_desktop_protocol(runner, version)
+            report["desktopProtocolVersion"] = 1
             if not args.resources_only:
                 report["stage"] = "minecraft-lifecycle"
                 report["lifecycle"] = verify_lifecycle(runner, args.minecraft_jar.resolve(), args.java,

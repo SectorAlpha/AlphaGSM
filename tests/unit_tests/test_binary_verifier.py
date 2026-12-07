@@ -323,6 +323,7 @@ def test_acceptance_uses_read_only_unicode_binary_directory_and_restores_permiss
         assert runner.binary.parent.stat().st_mode & 0o222 == 0
 
     monkeypatch.setattr(verify_binary, "verify_resources", check_permissions)
+    monkeypatch.setattr(verify_binary, "verify_desktop_protocol", lambda *_args: None)
     verify_binary.main()
     assert observed[0].stat().st_mode & 0o700 == 0o700
 
@@ -339,3 +340,27 @@ def test_resource_acceptance_exercises_bulk_worker_commands(tmp_path):
     verify_binary.verify_resources(runner)
     assert ('2', 'resource0', 'resource1', 'list') in calls
     assert ('2', 'resource0', 'resource1', 'status') in calls
+
+
+def test_desktop_protocol_acceptance_exercises_all_operations():
+    calls = []
+    def run(*args):
+        calls.append(args)
+        assert args[0] == "desktop"
+        result = {
+            "capabilities": {"protocolVersion": 1, "alphaGsmVersion": "test", "operations": [
+                "catalog", "connection", "first-start", "game-requirements", "mod-state", "module-commands", "settings"]},
+            "catalog": {"modules": ["terraria.vanilla"], "installPlatforms": {"teamfortress2": ["linux"]},
+                        "aliases": {"tf2": "teamfortress2"}, "disabled": {"abfserver": "disabled"}},
+            "game-requirements": {"moduleId":"minecraft.vanilla", "agreement":"minecraftEula",
+                                  "declarations":[{"id":"java"}]},
+            "first-start": {"moduleId":"terraria.vanilla","worldSettingsSupported":True,"supportsAutocreate":True},
+            "connection": {"running":False,"runtime":"process"},
+            "settings": {"serverId":"resource0","settings":[]},
+            "module-commands": {"serverId":"resource0","moduleId":"teamfortress2","commands":[]},
+            "mod-state": {"serverId":"resource0","supportsMod":True,"desired":{}},
+        }[args[1]]
+        return SimpleNamespace(stdout=json.dumps(result))
+    verify_binary.verify_desktop_protocol(SimpleNamespace(run=run), "AlphaGSM test")
+    assert {args[1] for args in calls} == {"capabilities", "catalog", "connection", "first-start", "game-requirements",
+                                         "mod-state", "module-commands", "settings"}
