@@ -28,6 +28,8 @@ from server import ServerError
 # Docker retains its Linux payload even when the manager runs on Windows.
 process_platforms = ("linux", "windows")
 process_architectures = ("x86_64",)
+# A native Windows install can request the desktop host's prerequisite check.
+native_prerequisite_ids = ("terraria-windows",)
 
 
 def get_process_input_encoding(server):

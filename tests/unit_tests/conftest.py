@@ -106,7 +106,7 @@ def desktop_cli_responses():
         result = {
             "capabilities": {"protocolVersion": 1, "alphaGsmVersion": "test", "operations": [
                 "catalog", "connection", "first-start", "game-requirements", "mod-state", "module-commands", "settings"]},
-            "catalog": {"modules": ["terraria.vanilla"], "installPlatforms": {"teamfortress2": ["linux"]},
+            "catalog": {"modules": ["terraria.vanilla"], "installPlatforms": {"teamfortress2": ["linux"], "tfcserver": ["linux"]},
                         "aliases": {"tf2": "teamfortress2"}, "disabled": {"abfserver": "disabled"}},
             "game-requirements": {"moduleId":"minecraft.vanilla", "agreement":"minecraftEula",
                                   "declarations":[{"id":"java"}]},
@@ -116,5 +116,13 @@ def desktop_cli_responses():
             "module-commands": {"serverId":"resource0","moduleId":"teamfortress2","commands":[]},
             "mod-state": {"serverId":"resource0","supportsMod":True,"desired":{}},
         }[args[1]]
+        if args[1:] == ("game-requirements", "terraria"):
+            result = {"nativePrerequisiteIds": ["terraria-windows"]}
+        if args[1:] == ("first-start", "inspect", "resource9"):
+            result = {"moduleId": "terraria.tshock", "worldState": "unknown",
+                      "options": {"worldSizes": [{"value": 1}, {"value": 2}, {"value": 3}]}}
+        if args[1:] == ("first-start", "inspect", "resource0"):
+            result = {"moduleId": "teamfortress2", "worldState": "unknown", "canCreateWorld": False,
+                      "options": {"worldSizes": []}, "nativePrerequisiteIds": []}
         return CompletedProcess(args, 0, json.dumps(result), "")
     return run

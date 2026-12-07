@@ -248,11 +248,19 @@ def verify_desktop_protocol(runner, version):
     catalog = read("catalog")
     assert catalog["aliases"]["tf2"] == "teamfortress2" and "terraria.vanilla" in catalog["modules"]
     assert catalog["installPlatforms"]["teamfortress2"] == ["linux"] and isinstance(catalog["disabled"], dict)
+    assert catalog["installPlatforms"]["tfcserver"] == ["linux"] and "terraria.vanilla" not in catalog["installPlatforms"]
     setup = read("game-requirements", "minecraft")
     assert setup["moduleId"] == "minecraft.vanilla" and setup["agreement"] == "minecraftEula"
     assert any(entry["id"] == "java" for entry in setup["declarations"])
     assert read("first-start", "terraria") == {
         "moduleId": "terraria.vanilla", "supportsAutocreate": True, "worldSettingsSupported": True}
+    assert read("game-requirements", "terraria")["nativePrerequisiteIds"] == ["terraria-windows"]
+    inspect = read("first-start", "inspect", "resource0")
+    assert (inspect["moduleId"], inspect["worldState"], inspect["canCreateWorld"]) == ("teamfortress2", "unknown", False)
+    assert inspect["options"]["worldSizes"] == [] and inspect["nativePrerequisiteIds"] == []
+    tshock = read("first-start", "inspect", "resource9")
+    assert tshock["moduleId"] == "terraria.tshock" and tshock["worldState"] == "unknown"
+    assert [size["value"] for size in tshock["options"]["worldSizes"]] == [1, 2, 3]
     assert read("connection", "resource0")["running"] is False
     assert read("settings", "read", "resource0")["serverId"] == "resource0"
     assert read("module-commands", "read", "resource0")["moduleId"] == "teamfortress2"

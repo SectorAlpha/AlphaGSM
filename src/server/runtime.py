@@ -2786,6 +2786,10 @@ class BaseRuntime:
         """Return whether *server* is running."""
         raise NotImplementedError
 
+    def inspect_running(self, server):
+        """Observe liveness before an operation that requires a stopped server."""
+        return self.is_running(server)
+
     def kill(self, server):
         """Force-kill *server*."""
         raise NotImplementedError
@@ -3726,6 +3730,14 @@ class ContainerRuntime(BaseRuntime):
     def is_running(self, server):
         name = resolve_runtime_metadata(server).get("container_name", "alphagsm-" + server.name)
         return self._container_running_state(name) is True
+
+    def inspect_running(self, server):
+        # A failed Docker inspect and a missing container both map to False
+        # in normal status. Creation needs a positive check that the daemon
+        # answered. Filter its running names, then check the exact name.
+        name = resolve_runtime_metadata(server).get("container_name", "alphagsm-" + server.name)
+        output = self._run_check_output(["docker", "ps", "--filter", "name=" + name, "--format", "{{.Names}}"], text=True)
+        return name in output.splitlines()
 
     def kill(self, server):
         spec = resolve_runtime_metadata(server)

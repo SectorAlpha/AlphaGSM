@@ -8,8 +8,12 @@ from pathlib import Path
 import sys
 import re
 import time
+import stat
+from types import SimpleNamespace
 
 TERRARIA_MODULES = frozenset(("terraria.vanilla", "terraria.tshock", "terraria.tmodloader"))
+WORLD_NAME_MAX_LENGTH = 80
+WORLD_SIZE_LABELS = {1: "Small", 2: "Medium", 3: "Large"}
 WORLD_PHASES = frozenset(("reading-world-options", "loading-server-tools", "locating-server-tools",
                          "preparing-world-settings", "starting-game-server", "waiting-for-world", "saving-world"))
 
@@ -34,9 +38,9 @@ def validate_options(values):
     if not isinstance(values, dict) or set(values) != {"worldName", "worldSize"}:
         raise ValueError("Choose a world name and size")
     name, size = values["worldName"], values["worldSize"]
-    if not isinstance(name, str) or not name.strip() or len(name) > 80 or any(ord(char) < 32 or 127 <= ord(char) < 160 for char in name):
+    if not isinstance(name, str) or not name.strip() or len(name) > WORLD_NAME_MAX_LENGTH or any(ord(char) < 32 or 127 <= ord(char) < 160 for char in name):
         raise ValueError("Choose a single-line world name up to 80 characters")
-    if not isinstance(size, int) or isinstance(size, bool) or size not in (1, 2, 3):
+    if not isinstance(size, int) or isinstance(size, bool) or size not in WORLD_SIZE_LABELS:
         raise ValueError("Choose Small, Medium or Large")
     return name.strip(), size
 
@@ -61,6 +65,19 @@ def supports_world_creation(module_id):
     return module_info(module_id)[2]
 
 
+class LegacyWorldError(ValueError):
+    """A previous release stored this configured world beside the executable."""
+
+
+def entry_exists(path):
+    """Return false only for a missing entry, including dangling links as present."""
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return False
+    return True
+
+
 def world_path(data):
     directory, world = data.get("dir"), data.get("world")
     if not isinstance(directory, str) or not os.path.isabs(directory) or not os.path.isdir(directory):
@@ -68,17 +85,87 @@ def world_path(data):
     if not isinstance(world, str) or not world.lower().endswith(".wld") or any(char in world for char in ("/", "\\", ":")):
         raise ValueError("The configured world path could not be verified")
     worlds = Path(directory) / "Worlds"
-    if worlds.is_symlink() or (worlds.exists() and not worlds.is_dir()):
+    if entry_exists(worlds) and (worlds.is_symlink() or not worlds.is_dir()):
         raise ValueError("The configured world folder could not be verified")
     expected = worlds / world
     executable = data.get("exe_name")
-    if not os.path.lexists(expected) and isinstance(executable, str):
+    if not entry_exists(expected) and isinstance(executable, str):
         relative = Path(executable)
         if not relative.is_absolute() and ".." not in relative.parts and ":" not in executable:
             legacy = Path(directory) / relative.parent / "Worlds" / world
-            if legacy != expected and os.path.lexists(legacy):
-                raise ValueError("An existing executable-relative world needs its location reviewed before creating another world")
+            if legacy != expected and entry_exists(legacy):
+                raise LegacyWorldError("An existing executable-relative world needs its location reviewed before creating another world")
     return expected
+
+
+def inspect_definition(server_id, data):
+    """Use a read-only definition snapshot and the same module/rules as creation."""
+    from server.runtime import get_runtime
+
+    canonical, module, supported = module_info(data["module"])
+    supported = supported and canonical in TERRARIA_MODULES
+    report = {
+        "serverId": server_id, "moduleId": canonical, "canCreateWorld": False, "worldState": "unknown",
+        "message": "Use Start to open this server. Guided first-world creation is unavailable.",
+        "worldName": None, "worldSize": None, "legacyWorldDetected": False,
+        "options": {"worldNameMaxLength": WORLD_NAME_MAX_LENGTH, "worldSizes": [
+            {"value": size, "label": label} for size, label in WORLD_SIZE_LABELS.items()] if supported else []},
+        "nativePrerequisiteIds": list(getattr(module, "native_prerequisite_ids", ())),
+    }
+    if not supported:
+        return report
+    name = data.get("worldname")
+    if isinstance(name, str):
+        try:
+            report["worldName"], _ = validate_options({"worldName": name, "worldSize": 1})
+        except ValueError:
+            pass
+    size = data.get("worldsize")
+    if isinstance(size, (int, str)) and str(size) in {str(value) for value in WORLD_SIZE_LABELS}:
+        report["worldSize"] = int(size)
+    try:
+        path = world_path(data)
+        if entry_exists(path):
+            report.update(worldState="present", message="This world already exists. Use Start to open it.")
+            return report
+    except LegacyWorldError:
+        report.update(legacyWorldDetected=True, message="An existing world beside the game executable needs its location reviewed.")
+        return report
+    except (ValueError, OSError):
+        return report
+    # Constructing an ordinary Server can migrate aliases and secrets on disk.
+    # Runtime selection/inspection needs only the module, name and snapshot.
+    server = SimpleNamespace(name=server_id, data=data, module=module)
+    try:
+        running = get_runtime(server).inspect_running(server)
+    except Exception:
+        report["message"] = "The game server's current runtime could not be checked."
+        return report
+    if running is False:
+        report.update(canCreateWorld=True, worldState="missing",
+                      message="Create this server's first world, then start it. Existing worlds are preserved.")
+    elif running is True:
+        report["message"] = "Stop the server before creating its first world."
+    return report
+
+
+def inspect_server(server_id):
+    from core.server_names import valid_local_name
+    from server.server import DATAPATH
+
+    if not valid_local_name(server_id):
+        raise ValueError("Invalid local server name")
+    path = Path(DATAPATH) / (server_id + ".json")
+    if not stat.S_ISREG(path.lstat().st_mode):
+        raise ValueError("Invalid server definition")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+    with os.fdopen(os.open(path, flags), "rb") as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            raise ValueError("Invalid server definition")
+        raw = stream.read(1048577)
+    if len(raw) > 1048576:
+        raise ValueError("Invalid server definition")
+    return inspect_definition(server_id, json.loads(raw))
 
 
 class WorldReadiness:
@@ -141,17 +228,17 @@ def run_world(server_id, values, *, report_phase=lambda _phase: None):
             if not supported or canonical not in TERRARIA_MODULES:
                 raise ValueError("This game does not support guided Terraria world creation")
             path = world_path(server.data)
-            if os.path.lexists(path):
+            if entry_exists(path):
                 raise ValueError("This world already exists. Use Start to open it")
             runtime = get_runtime(server)
-            if runtime.is_running(server):
+            if runtime.inspect_running(server) is not False:
                 raise ValueError("Stop the server before creating its first world")
             checked_name = module.checkvalue(server, ("worldname",), name)
             checked_size = module.checkvalue(server, ("worldsize",), str(size))
             with server.data.transaction():
                 # Recheck the current definition after acquiring its state lock.
                 path = world_path(server.data)
-                if os.path.lexists(path):
+                if entry_exists(path):
                     raise ValueError("This world already exists. Use Start to open it")
                 server.data["worldname"] = checked_name
                 server.data["worldsize"] = checked_size
@@ -206,6 +293,10 @@ def main(arguments):
                 os.environ["ALPHAGSM_CONFIG_LOCATION"] = system_config
             os.environ["ALPHAGSM_USERCONFIG_LOCATION"] = user_config
             run_world(server_id, json.loads(options_json), report_phase=report_phase)
+        elif len(arguments) == 2 and arguments[0] == "inspect":
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                report = inspect_server(arguments[1])
+            sys.stdout.write(json.dumps(report))
         elif len(arguments) == 1:
             phase = "loading-server-tools"
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):

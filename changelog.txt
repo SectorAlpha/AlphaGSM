@@ -8,6 +8,8 @@ Historical detail lives in git history. Keep this file focused on release-facing
  high-level milestones.
 
 2026-12-07
+- The desktop protocol reports Valve installer host restrictions, native setup
+  prerequisites and each registered server's first-world state and choices.
 - Resume partially downloaded Half-Life Dedicated Server installs when SteamCMD stalls during reconfiguration with app 90 state 0x206.
 - Managed Source process launches keep each game's native command options,
   including Insurgency's Workshop enablement flags.

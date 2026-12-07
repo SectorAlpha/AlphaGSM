@@ -148,3 +148,100 @@ def test_module_failure_keeps_result_shape_and_hides_exception(monkeypatch):
     result = module_commands.run_module_command("example", "test", [])
     assert result["success"] is False and result["exitCode"] == 1
     assert "confidential-example" not in result["stderr"]
+
+
+def test_shared_valve_installer_restricts_setup_host(cli):
+    catalog = payload(cli, "catalog")["installPlatforms"]
+    for module in ("tfcserver", "dodserver", "insserver", "doiserver"):
+        assert catalog[module] == ["linux"]
+    assert "terraria.vanilla" not in catalog
+
+
+def test_native_prerequisites_follow_module_and_alias(cli):
+    for module in ("terraria", "terraria.vanilla"):
+        assert payload(cli, "game-requirements", module)["nativePrerequisiteIds"] == ["terraria-windows"]
+    assert payload(cli, "game-requirements", "terraria.tshock")["nativePrerequisiteIds"] == []
+
+
+def test_first_world_inspect_is_readonly_and_preserves_existing_worlds(cli, tmp_path):
+    servers = tmp_path / "servers"
+    servers.mkdir()
+    install = tmp_path / "installed"
+    install.mkdir()
+    definition = servers / "profile.json"
+    before = json.dumps({"module": "terraria", "dir": str(install), "world": "Friday.wld",
+                         "worldname": "Friday", "worldsize": "2", "exe_name": "Linux/TerrariaServer",
+                         "unrelatedPrivateValue": "private-marker"})
+    definition.write_text(before)
+    report = payload(cli, "first-start", "inspect", "profile")
+    assert report == {"serverId": "profile", "moduleId": "terraria.vanilla", "worldState": "missing",
+                      "canCreateWorld": True, "message": report["message"], "worldName": "Friday",
+                      "worldSize": 2, "legacyWorldDetected": False, "options": {
+                          "worldNameMaxLength": 80, "worldSizes": [{"value": 1, "label": "Small"},
+                              {"value": 2, "label": "Medium"}, {"value": 3, "label": "Large"}]},
+                      "nativePrerequisiteIds": ["terraria-windows"]}
+    assert "private-marker" not in str(report)
+    legacy = install / "Linux" / "Worlds" / "Friday.wld"
+    legacy.parent.mkdir(parents=True)
+    legacy.write_bytes(b"operator world")
+    report = payload(cli, "first-start", "inspect", "profile")
+    assert (report["worldState"], report["canCreateWorld"], report["legacyWorldDetected"]) == ("unknown", False, True)
+    canonical = install / "Worlds" / "Friday.wld"
+    canonical.parent.mkdir()
+    canonical.write_bytes(b"current")
+    report = payload(cli, "first-start", "inspect", "profile")
+    assert (report["worldState"], report["canCreateWorld"], report["legacyWorldDetected"]) == ("present", False, False)
+    assert definition.read_text() == before
+    assert set(servers.iterdir()) == {definition}
+    assert canonical.read_bytes() == b"current" and legacy.read_bytes() == b"operator world"
+
+
+def test_first_world_obeys_running_state_and_module_metadata(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    from core.desktop import first_start
+    from server import runtime
+    monkeypatch.setattr(runtime, "get_runtime", lambda _s: SimpleNamespace(inspect_running=lambda _s: True))
+    data = {"module": "terraria.tshock", "dir": str(tmp_path), "world": "Friday.wld"}
+    report = first_start.inspect_definition("fixture", data)
+    assert (report["worldState"], report["canCreateWorld"], report["nativePrerequisiteIds"]) == ("unknown", False, [])
+    data["module"] = "minecraft"
+    report = first_start.inspect_definition("fixture", data)
+    assert (report["worldState"], report["canCreateWorld"], report["options"]["worldSizes"]) == ("unknown", False, [])
+
+
+def test_first_world_invalid_or_missing_profile_does_not_create_files(cli, tmp_path):
+    for name in ("../outside", "missing"):
+        assert cli("desktop", "first-start", "inspect", name).returncode == 1
+    assert not (tmp_path / "servers").exists()
+
+
+def test_unavailable_docker_does_not_offer_first_world(monkeypatch, tmp_path):
+    from core.desktop import first_start
+    from server import runtime
+    backend = runtime.ContainerRuntime()
+    monkeypatch.setattr(runtime, "get_runtime", lambda _s: backend)
+    def unavailable(*_args, **_kwargs):
+        raise runtime.RuntimeError("private connection details")
+    monkeypatch.setattr(backend, "_run_check_output", unavailable)
+    report = first_start.inspect_definition("friday", {"module": "terraria", "dir": str(tmp_path), "world": "Friday.wld"})
+    assert (report["worldState"], report["canCreateWorld"]) == ("unknown", False)
+    assert "private connection details" not in str(report)
+
+
+
+@pytest.mark.parametrize(("names", "expected"), [
+    ("", ("missing", True)), ("alphagsm-friday-alt", ("missing", True)), ("alphagsm-friday", ("unknown", False)),
+])
+def test_docker_first_world_checks_exact_running_name(monkeypatch, tmp_path, names, expected):
+    from core.desktop import first_start
+    from server import runtime
+    backend = runtime.ContainerRuntime()
+    monkeypatch.setattr(runtime, "get_runtime", lambda _s: backend)
+    calls = []
+    def list_matching_names(command, *, text):
+        calls.append((command, text))
+        return names
+    monkeypatch.setattr(backend, "_run_check_output", list_matching_names)
+    report = first_start.inspect_definition("friday", {"module": "terraria", "dir": str(tmp_path), "world": "World.wld"})
+    assert (report["worldState"], report["canCreateWorld"]) == expected
+    assert calls == [(["docker", "ps", "--filter", "name=alphagsm-friday", "--format", "{{.Names}}"], True)]

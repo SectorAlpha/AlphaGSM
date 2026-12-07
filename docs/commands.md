@@ -199,8 +199,9 @@ to standard output.
 | Arguments following `alphagsm desktop` | Result |
 | --- | --- |
 | `catalog` | Canonical module IDs, alias targets, disabled reasons and known installer platform restrictions |
-| `game-requirements MODULE` | Guided setup fields, publisher and runtime declarations, and agreement requirements |
+| `game-requirements MODULE` | Guided setup fields, publisher and runtime declarations, agreement requirements and nativePrerequisiteIds |
 | `first-start MODULE` | Canonical module ID and support for guided world creation |
+| `first-start inspect SERVER` | Check a registered server’s existing world, eligible first-world action, name and size choices, and native prerequisite IDs |
 | `connection SERVER` | Observed running state and selected runtime |
 | `settings read SERVER` | Registered server settings, their schemas and current values |
 | `settings write SERVER KEY VALUE` | Result of applying a single setting |
@@ -210,7 +211,9 @@ to standard output.
 | `mod-state SERVER remove SOURCE INDEX` | Updated mod state after removal of one desired entry |
 | `first-start run ROOT SYSTEM_CONFIG USER_CONFIG SERVER OPTIONS_JSON` | Prepare and start the first Terraria world, stream progress, and verify a nonempty saved world while the game is running |
 
-The first-start operation accepts explicit config paths. Its first positional
+First-world inspection reports `worldState` as `missing`, `present` or `unknown`. Clients can offer creation when `canCreateWorld` is true and render the limits and choices from `options`. An executable-relative world from a previous installation sets `legacyWorldDetected` and requires operator review. Native prerequisite IDs identify checks a host client can perform for its operating system and runtime.
+
+The first-start run operation accepts explicit config paths. Its first positional
 argument preserves the desktop runtime-root field from the original helper.
 Code and module resources come from the invoked AlphaGSM installation.
 `OPTIONS_JSON` carries `worldName` and `worldSize` (1, 2 or 3).

@@ -229,5 +229,6 @@ def inspect(module_id):
         ) else None
     return {"moduleId": canonical, "requirementsKnown": False, "fields": fields,
             "declarations": read_declarations(root, canonical),
+            "nativePrerequisiteIds": list(getattr(module, "native_prerequisite_ids", ())),
             "unsupportedInputs": unsupported, "requiresManualSetup": manual, "agreement": agreement,
             "directoryRequiresPort": any(field["key"] == "port" for field in fields)}
