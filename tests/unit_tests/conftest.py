@@ -99,7 +99,11 @@ def desktop_cli_responses():
     import json
     from subprocess import CompletedProcess
 
-    def run(*args):
+    def run(*args, check=True):
+        if args[1:3] == ("module-commands", "stream"):
+            if args[4] == "update" and not check:
+                return CompletedProcess(args, 2, "", "Invalid arguments")
+            return CompletedProcess(args, 0, "Mod configuration", "")
         if args in (("--version",), ("--help",)):
             return CompletedProcess(args, 0, "AlphaGSM test", "")
         assert args[0] == "desktop"
@@ -109,7 +113,7 @@ def desktop_cli_responses():
             if args[2] == "resource0":
                 sources.extend(["curated", "gamebanana", "moddb"])
                 families.append({"id": "metamod", "channels": ["stable"], "defaultChannel": "stable"})
-            state = {"serverId": args[2], "supportsMod": True, "desired": {"workshop": []},
+            state = {"serverId": args[2], "supportsMod": True, "desired": {"workshop": [], "curated": []},
                      "capabilities": {"addSources": [{"id": source} for source in sources],
                                       "actions": ["list", "add", "removeDesired", "apply", "cleanup"],
                                       "curatedManifests": families}}

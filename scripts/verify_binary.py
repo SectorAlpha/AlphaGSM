@@ -290,6 +290,11 @@ def verify_desktop_protocol(runner, version):
     invalid = read("module-commands", "run", "resource0", "update", '["--validate","--unknown"]')
     assert invalid["success"] is False and invalid["exitCode"] == 2
     assert read("module-commands", "run", "resource0", "mod", '["list"]')["success"] is True
+    assert runner.run("desktop", "module-commands", "stream", "resource0", "mod", '["list"]').stdout.strip()
+    rejected = runner.run("desktop", "module-commands", "stream", "resource0", "update", '["--unknown"]', check=False)
+    assert rejected.returncode == 2 and not rejected.stdout and rejected.stderr.strip()
+    removed = read("mod-state", "resource0", "remove", "curated", "0")
+    assert not removed["desired"]["curated"]
 
 
 def verify_windows_updater(runner):

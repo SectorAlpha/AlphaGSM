@@ -28,6 +28,8 @@ def dispatch(arguments):
         if operation == "first-start":
             from .first_start import main
             return main(args)
+        if operation == "module-commands" and args[:1] == ["stream"]:
+            return _server_operation(operation, args)
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             if operation == "catalog" and not args:
                 from .catalog import describe_catalog

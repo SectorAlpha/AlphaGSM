@@ -207,6 +207,7 @@ to standard output.
 | `settings write SERVER KEY VALUE` | Result of applying a single setting |
 | `module-commands read SERVER` | Game-specific commands and argument declarations |
 | `module-commands run SERVER COMMAND ARGS_JSON` | Execution result including `success`, `exitCode`, `stdout` and `stderr`. Pass an array of arguments as JSON |
+| `module-commands stream SERVER COMMAND ARGS_JSON` | Stream a declared game command's stdout and stderr and return its exit status. Invalid arguments exit with code 2 |
 | `mod-state SERVER [read]` | Desired and installed mods plus the latest application status |
 | `mod-state SERVER remove SOURCE INDEX` | Updated mod state after removal of one desired entry |
 | `first-start run ROOT SYSTEM_CONFIG USER_CONFIG SERVER OPTIONS_JSON` | Prepare and start the first Terraria world, stream progress, and verify a nonempty saved world while the game is running |

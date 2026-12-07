@@ -351,3 +351,20 @@ def test_module_command_dispatches_native_arguments_and_rejects_before_handler(m
         assert result["success"] is False and result["exitCode"] == 2
         assert "private-bad" not in result["stderr"]
     assert len(calls) == 2
+
+
+def test_streaming_module_command_uses_native_status_and_plain_logs(cli):
+    assert cli("probe", "create", "tf2").returncode == 0
+    def stream(command, args):
+        return cli("desktop", "module-commands", "stream", "probe", command, json.dumps(args))
+    result = stream("mod", ["list"])
+    assert result.returncode == 0 and result.stdout.strip()
+    assert '"exitCode"' not in result.stdout and not result.stderr
+    invalid = stream("update", ["--unknown"])
+    assert invalid.returncode == 2 and not invalid.stdout and "arguments" in invalid.stderr
+    forbidden = stream("status", [])
+    assert forbidden.returncode and not forbidden.stdout
+    assert stream("mod", ["add", "curated", "metamod"]).returncode == 0
+    assert payload(cli, "mod-state", "probe")["desired"]["curated"]
+    removed = payload(cli, "mod-state", "probe", "remove", "curated", "0")
+    assert removed["desired"]["curated"] == []

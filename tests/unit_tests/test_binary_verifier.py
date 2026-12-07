@@ -345,9 +345,9 @@ def test_resource_acceptance_exercises_bulk_worker_commands(tmp_path):
 
 def test_desktop_protocol_acceptance_exercises_all_operations(desktop_cli_responses):
     calls = []
-    def run(*args):
+    def run(*args, **kwargs):
         calls.append(args)
-        return desktop_cli_responses(*args)
+        return desktop_cli_responses(*args, **kwargs)
     verify_binary.verify_desktop_protocol(SimpleNamespace(run=run), "AlphaGSM test")
     assert ("desktop", "mod-state", "nativeworkshop", "read") in calls
     assert {args[1] for args in calls} == {"capabilities", "catalog", "connection", "first-start", "game-requirements",

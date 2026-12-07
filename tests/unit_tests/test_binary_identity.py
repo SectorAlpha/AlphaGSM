@@ -65,7 +65,7 @@ def test_main_records_verified_artifact_identity_without_claiming_a_game_lifecyc
     work = tmp_path / "evidence-work"
     monkeypatch.setattr(verify_binary.sys, "argv", ["verify_binary.py", str(binary), "--resources-only",
                         "--expected-platform", "windows", "--expected-architecture", "ARM64", "--work-dir", str(work)])
-    monkeypatch.setattr(verify_binary.BinaryRunner, "run", lambda _runner, *args: desktop_cli_responses(*args))
+    monkeypatch.setattr(verify_binary.BinaryRunner, "run", lambda _runner, *args, **kwargs: desktop_cli_responses(*args, **kwargs))
     monkeypatch.setattr(verify_binary, "verify_resources", lambda runner: None)
     monkeypatch.setattr(verify_binary, "verify_windows_updater", lambda runner: None)
     verify_binary.main()

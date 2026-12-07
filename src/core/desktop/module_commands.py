@@ -56,48 +56,47 @@ def read_module_commands(server_id: str):
     }
 
 
-def run_module_command(server_id: str, command_name: str, args: list[str]):
+def _load_declared_command(server_id, command_name):
     from server.server import Server
-
     server = Server(server_id)
-    default_commands = set(getattr(server, "default_commands", ()))
-    if command_name not in server.module.commands or command_name in default_commands:
-        raise RuntimeError(f"Unsupported module command: {command_name}")
+    if command_name not in server.module.commands or command_name in server.default_commands:
+        raise ValueError("Unsupported module command")
+    return server
 
-    stdout_buffer = io.StringIO()
-    stderr_buffer = io.StringIO()
-    success = True
-    exit_code = 0
 
+def _execute(server, command_name, args):
+    try:
+        spec = server.get_command_args(command_name)
+        if spec is None:
+            raise cmdparse.OptionError("Missing command declaration")
+        positional, options = cmdparse.parse(args, spec)
+    except cmdparse.OptionError:
+        print("The arguments do not match this game command's declaration.", file=sys.stderr)
+        return 2
+    try:
+        server.run_command(command_name, *positional, **options)
+    except Exception:
+        print("The game module command failed. Check its server logs.", file=sys.stderr)
+        return 1
+    return 0
+
+
+def run_module_command(server_id: str, command_name: str, args: list[str], *, stream=False):
+    # Old profile migrations and module loading can print private diagnostics.
+    # Only the selected game operation's output belongs in the job.
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        server = _load_declared_command(server_id, command_name)
+    if stream:
+        for output in (sys.stdout, sys.stderr):
+            if hasattr(output, "reconfigure"):
+                output.reconfigure(line_buffering=True)
+        return _execute(server, command_name, args)
+    stdout_buffer, stderr_buffer = io.StringIO(), io.StringIO()
     with contextlib.redirect_stdout(stdout_buffer), contextlib.redirect_stderr(stderr_buffer):
-        try:
-            spec = server.get_command_args(command_name)
-            if spec is None:
-                raise cmdparse.OptionError("Missing command declaration")
-            positional, options = cmdparse.parse(args, spec)
-        except cmdparse.OptionError:
-            # Parser errors can echo operator input. Use the same exit status
-            # as the CLI with a fixed message suitable for a desktop job.
-            success = False
-            exit_code = 2
-            print("The arguments do not match this game command's declaration.", file=sys.stderr)
-        else:
-            try:
-                server.run_command(command_name, *positional, **options)
-            except Exception:
-                success = False
-                exit_code = 1
-                print("The game module command failed. Check its server logs.", file=sys.stderr)
-
-    return {
-        "serverId": server.name,
-        "command": command_name,
-        "args": list(args),
-        "success": success,
-        "exitCode": exit_code,
-        "stdout": stdout_buffer.getvalue(),
-        "stderr": stderr_buffer.getvalue(),
-    }
+        code = _execute(server, command_name, args)
+    return {"serverId": server.name, "command": command_name, "args": list(args),
+            "success": code == 0, "exitCode": code,
+            "stdout": stdout_buffer.getvalue(), "stderr": stderr_buffer.getvalue()}
 
 
 def main(argv: list[str]):
@@ -110,12 +109,12 @@ def main(argv: list[str]):
     server_id = argv[1]
     if command == "read":
         return read_module_commands(server_id)
-    if command == "run":
+    if command in ("run", "stream"):
         if len(argv) < 4:
             raise RuntimeError("run requires <command> and <args-json>")
         args = json.loads(argv[3])
         if not isinstance(args, list):
             raise RuntimeError("args-json must decode to a JSON array")
-        return run_module_command(server_id, argv[2], [str(value) for value in args])
+        return run_module_command(server_id, argv[2], [str(value) for value in args], stream=command == "stream")
 
     raise RuntimeError(f"Unsupported helper command: {command}")
