@@ -342,25 +342,11 @@ def test_resource_acceptance_exercises_bulk_worker_commands(tmp_path):
     assert ('2', 'resource0', 'resource1', 'status') in calls
 
 
-def test_desktop_protocol_acceptance_exercises_all_operations():
+def test_desktop_protocol_acceptance_exercises_all_operations(desktop_cli_responses):
     calls = []
     def run(*args):
         calls.append(args)
-        assert args[0] == "desktop"
-        result = {
-            "capabilities": {"protocolVersion": 1, "alphaGsmVersion": "test", "operations": [
-                "catalog", "connection", "first-start", "game-requirements", "mod-state", "module-commands", "settings"]},
-            "catalog": {"modules": ["terraria.vanilla"], "installPlatforms": {"teamfortress2": ["linux"]},
-                        "aliases": {"tf2": "teamfortress2"}, "disabled": {"abfserver": "disabled"}},
-            "game-requirements": {"moduleId":"minecraft.vanilla", "agreement":"minecraftEula",
-                                  "declarations":[{"id":"java"}]},
-            "first-start": {"moduleId":"terraria.vanilla","worldSettingsSupported":True,"supportsAutocreate":True},
-            "connection": {"running":False,"runtime":"process"},
-            "settings": {"serverId":"resource0","settings":[]},
-            "module-commands": {"serverId":"resource0","moduleId":"teamfortress2","commands":[]},
-            "mod-state": {"serverId":"resource0","supportsMod":True,"desired":{}},
-        }[args[1]]
-        return SimpleNamespace(stdout=json.dumps(result))
+        return desktop_cli_responses(*args)
     verify_binary.verify_desktop_protocol(SimpleNamespace(run=run), "AlphaGSM test")
     assert {args[1] for args in calls} == {"capabilities", "catalog", "connection", "first-start", "game-requirements",
                                          "mod-state", "module-commands", "settings"}

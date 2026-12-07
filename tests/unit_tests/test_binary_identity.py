@@ -2,7 +2,6 @@
 import struct
 import hashlib
 import json
-import subprocess
 
 import pytest
 
@@ -60,14 +59,13 @@ def test_rejects_truncated_and_non_native_artifacts(tmp_path, header):
         verify_binary.verify_binary_identity(binary, "windows", "ARM64")
 
 
-def test_main_records_verified_artifact_identity_without_claiming_a_game_lifecycle(tmp_path, monkeypatch):
+def test_main_records_verified_artifact_identity_without_claiming_a_game_lifecycle(tmp_path, monkeypatch, desktop_cli_responses):
     binary = tmp_path / "alphagsm.exe"
     binary.write_bytes(image("windows", "ARM64"))
     work = tmp_path / "evidence-work"
     monkeypatch.setattr(verify_binary.sys, "argv", ["verify_binary.py", str(binary), "--resources-only",
                         "--expected-platform", "windows", "--expected-architecture", "ARM64", "--work-dir", str(work)])
-    monkeypatch.setattr(verify_binary.BinaryRunner, "run", lambda *args, **kwargs:
-                        subprocess.CompletedProcess([], 0, "AlphaGSM test", ""))
+    monkeypatch.setattr(verify_binary.BinaryRunner, "run", lambda _runner, *args: desktop_cli_responses(*args))
     monkeypatch.setattr(verify_binary, "verify_resources", lambda runner: None)
     monkeypatch.setattr(verify_binary, "verify_windows_updater", lambda runner: None)
     verify_binary.main()
@@ -77,6 +75,7 @@ def test_main_records_verified_artifact_identity_without_claiming_a_game_lifecyc
                                 "sha256": hashlib.sha256(binary.read_bytes()).hexdigest()}
     assert report["lifecycle"] is None
     assert report["mode"] == "resources-only"
+    assert report["desktopProtocolVersion"] == 1
 
 
 def test_main_rejects_wrong_cpu_before_executing_and_records_failed_stage(tmp_path, monkeypatch):

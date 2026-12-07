@@ -91,3 +91,30 @@ def _block_network(monkeypatch):
         )
     except ImportError:
         pass
+
+
+@pytest.fixture
+def desktop_cli_responses():
+    """Structured responses from an isolated resource-only verification profile."""
+    import json
+    from subprocess import CompletedProcess
+
+    def run(*args):
+        if args in (("--version",), ("--help",)):
+            return CompletedProcess(args, 0, "AlphaGSM test", "")
+        assert args[0] == "desktop"
+        result = {
+            "capabilities": {"protocolVersion": 1, "alphaGsmVersion": "test", "operations": [
+                "catalog", "connection", "first-start", "game-requirements", "mod-state", "module-commands", "settings"]},
+            "catalog": {"modules": ["terraria.vanilla"], "installPlatforms": {"teamfortress2": ["linux"]},
+                        "aliases": {"tf2": "teamfortress2"}, "disabled": {"abfserver": "disabled"}},
+            "game-requirements": {"moduleId":"minecraft.vanilla", "agreement":"minecraftEula",
+                                  "declarations":[{"id":"java"}]},
+            "first-start": {"moduleId":"terraria.vanilla","worldSettingsSupported":True,"supportsAutocreate":True},
+            "connection": {"running":False,"runtime":"process"},
+            "settings": {"serverId":"resource0","settings":[]},
+            "module-commands": {"serverId":"resource0","moduleId":"teamfortress2","commands":[]},
+            "mod-state": {"serverId":"resource0","supportsMod":True,"desired":{}},
+        }[args[1]]
+        return CompletedProcess(args, 0, json.dumps(result), "")
+    return run
