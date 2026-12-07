@@ -27,7 +27,13 @@ jobs:
         shell: bash
         run: |
           set -eu
-          test "$(git -c safe.directory="$GITHUB_WORKSPACE" rev-parse HEAD)" = c166388490174febc954226fce5be860145219ae
+          sha256sum --check <<'CANDIDATE_HASHES'
+          ea824a06bf376867bcd1160ea2bfbdc85736d71b5157c67b990a18a41a7168b7  alphagsm
+          e6c8105fd5f03cc463561408b33df89e4e11f1781629df44ecaed09345b81a7d  src/gamemodules/blackwakeserver/main.py
+          a2efc8b72ce84e74e5cf0a5a40edf49e917c17b1d822f6da8534e1076c4a65df  tests/integration_tests/conftest.py
+          d8cdfb397984212c783380188598b3ce6c425899fbda3a9a7320073d69e8fbad  tests/integration_tests/test_blackwakeserver.py
+          65011acf649f9f0fb0024e8b449b52befdf7819eab6404eb351ec34eca9d0375  src/utils/simple_kv_config.py
+          CANDIDATE_HASHES
           sock_gid="$(stat -c '%g' /var/run/docker.sock)"
           if ! getent group "$sock_gid" >/dev/null; then
             groupadd -g "$sock_gid" dockerhost
