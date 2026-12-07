@@ -35,7 +35,12 @@ class BinaryTf2WorkflowTests(unittest.TestCase):
         job = self.job()
         download = next(item for item in job["steps"]
                         if item.get("uses", "").startswith("actions/download-artifact@"))
-        self.assertEqual(download["with"]["name"], "${{ inputs.release && 'release' || 'binary' }}-linux-X64")
+        workflow = yaml.load((REPO / ".github/workflows/binary.yml").read_text(), Loader=yaml.BaseLoader)
+        producer = next(step for step in workflow["jobs"]["binary"]["steps"]
+                        if step.get("uses", "").startswith("actions/upload-artifact@"))
+        linux_artifact = producer["with"]["name"].replace("${{ matrix.platform }}", "linux").replace(
+            "${{ matrix.arch }}", "X64")
+        self.assertEqual(download["with"]["name"], linux_artifact)
         self.assertEqual(download["with"]["path"], "binary-tf2-artifacts")
         for option in ("run-id", "repository", "pattern", "github-token"):
             self.assertNotIn(option, download["with"])
@@ -76,6 +81,15 @@ class BinaryTf2WorkflowTests(unittest.TestCase):
             "${{ runner.temp }}/alphagsm-binary-tf2/evidence/", "binary-tf2-storage.json"])
         self.assertNotIn("include-hidden-files", upload["with"])
         self.assertFalse(any(item.get("uses", "").startswith("actions/cache@") for item in job["steps"]))
+
+    def test_all_binary_uploads_are_scoped_to_the_requested_build_version(self):
+        # Manual releases run both PR validation and a release-candidate build in one run.
+        workflow = yaml.load((REPO / ".github/workflows/binary.yml").read_text(), Loader=yaml.BaseLoader)
+        for job in workflow["jobs"].values():
+            for step in job["steps"]:
+                if step.get("uses", "").startswith("actions/upload-artifact@"):
+                    with self.subTest(name=step["with"]["name"]):
+                        self.assertIn("${{ inputs.version }}", step["with"]["name"])
 
     def test_existing_pr_and_release_callers_require_the_reusable_binary_workflow(self):
         self.job()

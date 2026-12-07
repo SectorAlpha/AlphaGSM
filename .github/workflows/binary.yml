@@ -157,14 +157,14 @@ jobs:
         run: python -m pip freeze > "release-artifacts/$ARTIFACT_NAME.dependencies.txt"
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ inputs.release && 'release' || 'binary' }}-${{ matrix.platform }}-${{ matrix.arch }}
+          name: ${{ inputs.release && 'release' || 'binary' }}-${{ inputs.version }}-${{ matrix.platform }}-${{ matrix.arch }}
           path: release-artifacts/*
           if-no-files-found: error
       - name: Retain acceptance diagnostics
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: binary-evidence-${{ inputs.release && 'release' || 'ci' }}-${{ matrix.platform }}-${{ matrix.arch }}
+          name: binary-evidence-${{ inputs.release && 'release' || 'ci' }}-${{ inputs.version }}-${{ matrix.platform }}-${{ matrix.arch }}
           path: |
             binary-evidence/evidence/
             binary-docker-evidence/evidence/
@@ -199,7 +199,7 @@ jobs:
       - name: Download the already-validated Linux x64 executable
         uses: actions/download-artifact@v4
         with:
-          name: ${{ inputs.release && 'release' || 'binary' }}-linux-X64
+          name: ${{ inputs.release && 'release' || 'binary' }}-${{ inputs.version }}-linux-X64
           path: binary-tf2-artifacts
       - name: Verify real TF2 through the built executable
         shell: bash
@@ -213,7 +213,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: binary-tf2-evidence-${{ inputs.release && 'release' || 'ci' }}-linux-X64
+          name: binary-tf2-evidence-${{ inputs.release && 'release' || 'ci' }}-${{ inputs.version }}-linux-X64
           path: |
             ${{ runner.temp }}/alphagsm-binary-tf2/evidence/
             binary-tf2-storage.json

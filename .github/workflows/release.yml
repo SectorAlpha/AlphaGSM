@@ -54,7 +54,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          pattern: release-*
+          pattern: release-${{ needs.version.outputs.value }}-*
           path: release-artifacts
           merge-multiple: true
       - name: Attest validated release artifacts

@@ -8,6 +8,7 @@ Historical detail lives in git history. Keep this file focused on release-facing
 
 2026-12-07
 - Package tested native executables with their release identity and redistribution notices for desktop consumers.
+- Keep CI and release-candidate binaries and their acceptance evidence separately available in a manual release run.
 - Server creation preserves existing definitions. ZIP downloads extract in the
   managed cache using Python and preserve executable permissions on retries.
 - Native Terraria selects the Windows or Linux x64 server, reopens saved worlds
