@@ -6,8 +6,9 @@ This guide covers the `terraria.vanilla` module in AlphaGSM.
 
 ## Requirements
 
-- `screen`
-- Python packages from `requirements.txt`
+- Windows x64 or Linux x64 for native hosting, or the Linux Docker runtime
+- The managed subprocess backend on Windows. Linux also supports `screen` and `tmux`.
+- Python dependencies from `requirements-runtime.txt` for source installations
 
 ## Quick Start
 
@@ -54,8 +55,8 @@ Setup configures:
 ## World Selection and Reset
 
 `start --autocreate` creates the configured world only when it is missing.
-If the world already exists, the option does nothing and startup behaves like
-plain `start`. Use `alphagsm myvanilla connect` to answer the native console prompts.
+Plain `start` reopens the configured world if its save exists. Use
+`alphagsm myvanilla connect` to answer any remaining native console prompts.
 
 To start over, stop the server and run `alphagsm myvanilla reset-world`.
 It lists the world data to delete and asks for confirmation; `-Y` bypasses

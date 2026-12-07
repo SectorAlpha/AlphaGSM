@@ -140,10 +140,12 @@ get_runtime_requirements = gamemodule_common.make_runtime_requirements_builder(
 def get_container_spec(server, *, autocreate=False):
     """Build the Docker command with the same explicit creation option."""
 
+    mounts = get_runtime_requirements(server)["mounts"]
     return runtime_module.build_container_spec(
         server,
         family='steamcmd-linux',
-        get_start_command=lambda current: get_start_command(current, autocreate=autocreate),
+        mounts=mounts,
+        get_start_command=lambda current: get_tshock_start_command(current, autocreate=autocreate, mounts=mounts),
         port_definitions=({'key': 'port', 'protocol': 'udp'}, {'key': 'port', 'protocol': 'tcp'}),
         stdin_open=True,
     )

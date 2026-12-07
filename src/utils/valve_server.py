@@ -302,15 +302,14 @@ def _ensure_steamclient_link():
     ):
         steamclient_src = os.path.join(steamcmd.STEAMCMD_DIR, src_subdir, "steamclient.so")
         steamclient_dir = os.path.dirname(dst_path)
-        if not os.path.isfile(steamclient_src):
+        if not os.path.isfile(steamclient_src) or os.path.lexists(dst_path):
             continue
-        if not os.path.isdir(steamclient_dir):
-            os.makedirs(steamclient_dir)
-        if os.path.lexists(dst_path):
-            if os.path.islink(dst_path) and os.readlink(dst_path) == steamclient_src:
-                continue
-            os.remove(dst_path)
-        os.symlink(steamclient_src, dst_path)
+        os.makedirs(steamclient_dir, exist_ok=True)
+        try:
+            os.symlink(steamclient_src, dst_path)
+        except FileExistsError:
+            # Another Steam client or server setup may have created it meanwhile.
+            continue
 
 
 def _write_runtime_steam_appid(server, app_id):
@@ -948,6 +947,10 @@ def define_valve_server_module(
     caller_globals["setting_schema"] = setting_schema
     caller_globals["list_setting_values"] = list_setting_values
     if engine == "source":
+        def get_process_start_command(server):
+            return import_module("utils.source_console").build_source_process_start_command(server, get_start_command)
+        exported_namespace.get_process_start_command = get_process_start_command
+        caller_globals["get_process_start_command"] = get_process_start_command
         caller_globals["wake_a2s_query"] = wake_source_server_for_a2s
         caller_globals["get_query_address"] = source_query_address
         caller_globals["get_info_address"] = source_query_address

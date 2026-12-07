@@ -230,6 +230,10 @@ def _run_one_unlocked(name, server, cmd, args):
             #  Try making a new AlphaGSM game server object.
             #  This makes the game server directory and appends the information
             #  to the data directory
+            definition = os.path.join(servermodule.DATAPATH, tag + ".json")
+            if os.path.lexists(definition):
+                print("Can't create server: this instance is already registered. Open it to continue setup.", file=stderr)
+                return 1
             try:
                 server = Server(tag, args[0])
             except ServerError as ex:

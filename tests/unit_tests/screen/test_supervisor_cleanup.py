@@ -71,3 +71,16 @@ def test_native_windows_endpoint_reader_can_finish_during_cleanup(tmp_path, monk
     assert delays == [0.05]
     assert not endpoint.exists()
     assert json.loads((tmp_path / "stopped.json").read_text()) == {"stopped": True}
+
+
+def test_relative_windows_executable_uses_game_directory_and_preserves_arguments(monkeypatch):
+    import ntpath
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(supervisor, "os", SimpleNamespace(name="nt", path=ntpath))
+    working = r"C:\My Server"
+    arguments = ["-world", "World with spaces.wld"]
+    assert supervisor._process_command(["./Windows/TerrariaServer.exe", *arguments], working) == [
+        r"C:\My Server\Windows\TerrariaServer.exe", *arguments]
+    for command in ("server", r"D:\server.exe", r"D:relative.exe", r"\\server\share\game.exe"):
+        assert supervisor._process_command([command, *arguments], working) == [command, *arguments]

@@ -1,5 +1,4 @@
 AlphaGSM changelog
-==================
 
 Current release notes should be updated in every PR that changes user-facing behaviour,
 server support, CI, packaging, or workflow defaults.
@@ -9,6 +8,14 @@ Historical detail lives in git history. Keep this file focused on release-facing
 
 2026-12-07
 - Package tested native executables with their release identity and redistribution notices for desktop consumers.
+- Server creation preserves existing definitions. ZIP downloads extract in the
+  managed cache using Python and preserve executable permissions on retries.
+- Native Terraria selects the Windows or Linux x64 server, reopens saved worlds
+  and disables automatic router port forwarding. Docker maps world paths to
+  their mounted locations. Windows Terraria receives native UTF-16LE input.
+- Managed Linux Source consoles relay terminal input and honor requested quits.
+  Valve server setup preserves existing Steam SDK clients. Managed subprocess
+  restarts wait for the previous supervisor to release ownership.
 - CI: isolate Insurgency Workshop SDK links so cleanup preserves the batch
   Steam clients used by Just Cause 3 and other process servers.
 

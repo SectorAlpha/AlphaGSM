@@ -975,3 +975,36 @@ def test_hibernating_source_console_info_falls_back_to_status_heuristic_when_pro
     )
 
     assert valve_server.hibernating_source_console_info(server)["name"] == "AlphaGSM CSS Server"
+
+
+def test_prestart_preserves_user_steam_sdk_clients(tmp_path, monkeypatch):
+    import utils.valve_server as valve
+
+    steamcmd = tmp_path / "steamcmd"
+    monkeypatch.setattr(valve.steamcmd, "STEAMCMD_DIR", str(steamcmd))
+    for arch, key in (("32", "STEAMCLIENT_32_DST"), ("64", "STEAMCLIENT_DST")):
+        library = steamcmd / f"linux{arch}/steamclient.so"
+        library.parent.mkdir(parents=True)
+        library.write_text("downloaded")
+        target = tmp_path / f"sdk{arch}/steamclient.so"
+        target.parent.mkdir()
+        target.write_text("existing")
+        monkeypatch.setattr(valve, key, str(target))
+    valve._ensure_steamclient_link()
+    assert [(tmp_path / f"sdk{arch}/steamclient.so").read_text() for arch in ("32", "64")] == ["existing"] * 2
+
+
+def test_source_managed_process_gets_terminal_and_owns_requested_shutdown(tmp_path, monkeypatch):
+    import shlex
+    from utils import source_console
+    module = importlib.import_module("gamemodules.cssserver")
+    server = SimpleNamespace(name="source", data={}, module=module)
+    module.configure(server, False, 28015, str(tmp_path))
+    (tmp_path / "srcds_run").write_text("#!/bin/sh\n")
+    monkeypatch.setattr(source_console, "PLATFORM", "linux", raising=False)
+    monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/script")
+    raw, _ = module.get_start_command(server)
+    wrapped, directory = module.get_process_start_command(server)
+    assert directory == server.data["dir"]
+    assert wrapped[0] == "/usr/bin/script"
+    assert shlex.split(wrapped[wrapped.index("--command") + 1]) == [*raw, "-norestart"]

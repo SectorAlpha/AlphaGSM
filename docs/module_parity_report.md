@@ -225,7 +225,7 @@ Native declarations remain separate from process launch requirements and the req
 | teamfortress2 | tf2, tf2server | PASSED | yes | yes | - | steamcmd-linux | unknown | unknown |  | linux | unknown | unknown |
 | terraria.tmodloader | - | PASSED | yes | yes | - | steamcmd-linux | unknown | unknown |  | unknown | unknown | unknown |
 | terraria.tshock | - | PASSED | yes | yes | - | steamcmd-linux | unknown | unknown |  | unknown | unknown | unknown |
-| terraria.vanilla | terrariaserver | PASSED | yes | yes | - | steamcmd-linux | unknown | unknown |  | unknown | unknown | unknown |
+| terraria.vanilla | terrariaserver | PASSED | yes | yes | - | steamcmd-linux | unknown | unknown |  | linux, windows | x86_64 | unknown |
 | terratechworldsserver | - | PASSED | no | yes | status | wine-proton | unknown | unknown |  | unknown | unknown | unknown |
 | tf2cserver | tf2c, tf2classified, tf2classifiedserver | UNKNOWN | yes | no | - | steamcmd-linux | unknown | unknown |  | unknown | unknown | unknown |
 | tfcserver | - | PASSED | yes | yes | - | steamcmd-linux | unknown | unknown |  | unknown | unknown | unknown |
