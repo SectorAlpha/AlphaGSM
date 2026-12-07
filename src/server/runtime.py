@@ -3629,6 +3629,20 @@ class ContainerRuntime(BaseRuntime):
             text=True,
         )
 
+    def prepare_setup_spec(self, server):
+        """Resolve a module's selected image and trusted mounts for a one-shot setup task."""
+        snapshot = _MountTranslationSnapshot()
+        spec = get_container_spec(server, _mount_snapshot=snapshot)
+        token = _ACTIVE_MOUNT_TRANSLATION_SNAPSHOT.set(snapshot)
+        try:
+            reject_steam_auth_profile_mounts(spec.get("mounts"))
+            self._validate_mount_path_identity(spec)
+        finally:
+            _ACTIVE_MOUNT_TRANSLATION_SNAPSHOT.reset(token)
+        self.assert_platform_compatible(server, spec)
+        self._ensure_runtime_image_available(spec)
+        return spec
+
     def start(self, server, *args, **kwargs):
         identity = None
         module_requirements = _get_module_runtime_requirements(server)

@@ -171,22 +171,6 @@ def test_sync_server_config_updates_server_cfg(tmp_path):
     ]
 
 
-def test_prestart_seeds_fresh_installed_server_cfg(tmp_path):
-    server = DummyServer(name="blackwake-first")
-    mod.configure(server, ask=False, port=23112, dir=str(tmp_path))
-    (tmp_path / server.data["exe_name"]).touch()
-
-    mod.prestart(server)
-
-    values = dict(line.split("=", 1) for line in
-                  (tmp_path / "Server.cfg").read_text(encoding="utf-8").splitlines())
-    assert values == {
-        "serverName": "blackwake-first", "port": "23112", "sport": "27015",
-        "password": mod.DEFAULT_SERVER_PASSWORD, "gamemode": mod.DEFAULT_GAMEMODE,
-        "useBots": "0",
-    }
-
-
 @pytest.mark.parametrize("missing", ["directory", "executable", "unset"])
 def test_config_sync_waits_for_install_on_fresh_servers(tmp_path, missing):
     server = DummyServer()

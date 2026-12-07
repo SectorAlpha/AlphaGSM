@@ -6,7 +6,7 @@ import shutil
 import utils.proton as proton
 import utils.steamcmd as steamcmd
 from server import ServerError
-from utils.simple_kv_config import rewrite_equals_config
+from gamemodules.blackwakeserver.bootstrap import ensure_native_config
 
 from utils.platform_info import IS_LINUX
 
@@ -25,6 +25,9 @@ _CONTAINER_ENV = {
     "SDL_VIDEODRIVER": "x11",
     "SDL_AUDIODRIVER": "dummy",
     "WINEDLLOVERRIDES": "",
+    # The dedicated executable carries an old OpenSSL development build.
+    # Its Windows SHA-extension path exits 5 on affected Intel processors.
+    "OPENSSL_ia32cap": ":~0x20000000",
 }
 
 commands = ("update", "restart")
@@ -81,27 +84,10 @@ def configure(server, ask, port=None, dir=None, *, exe_name="BlackwakeServer.exe
     return gamemodule_common.finalize_configure(server)
 
 
-def _server_cfg_path(server):
-    """Return the dedicated server config path."""
-
-    return os.path.join(server.data["dir"], "Server.cfg")
-
-
-def sync_server_config(server):
-    """Keep the managed Blackwake server config aligned with AlphaGSM data."""
-
-    install_dir = server.data.get("dir")
-    if not install_dir or not os.path.isdir(install_dir):
-        return
-    config_path = _server_cfg_path(server)
-    if not os.path.isfile(config_path):
-        # Steam ships the executable without Server.cfg. Seed the managed
-        # settings before Unity can launch with vendor defaults and exit.
-        executable = os.path.join(install_dir, server.data.get("exe_name") or "BlackwakeServer.exe")
-        if os.path.lexists(config_path) or not os.path.isfile(executable):
-            return
-    rewrite_equals_config(
-        config_path,
+def _prepare_server_config(server):
+    """Prepare the native files and synchronize settings before the public launch."""
+    ensure_native_config(
+        server,
         {
             "serverName": server.data.get("servername", server.name),
             "port": int(server.data.get("port", 7777)),
@@ -114,6 +100,13 @@ def sync_server_config(server):
             "useBots": 0 if server.data.get("serverpassword") else 1,
         },
     )
+
+
+def sync_server_config(server):
+    """Apply datastore edits to an existing native config."""
+    directory = server.data.get("dir")
+    if directory and os.path.isfile(os.path.join(directory, "Server.cfg")):
+        _prepare_server_config(server)
 
 
 _base_install = gamemodule_common.make_steamcmd_install_hook(
@@ -129,7 +122,7 @@ def install(server):
     """Download the Blackwake server files via SteamCMD."""
 
     _base_install(server)
-    sync_server_config(server)
+    _prepare_server_config(server)
 
 
 update = gamemodule_common.make_steamcmd_update_hook(
@@ -137,7 +130,7 @@ update = gamemodule_common.make_steamcmd_update_hook(
     steam_app_id=steam_app_id,
     steam_anonymous_login_possible=steam_anonymous_login_possible,
     download_kwargs={"force_windows": IS_LINUX},
-    sync_server_config=sync_server_config,
+    sync_server_config=_prepare_server_config,
 )
 update.__doc__ = "Update the Blackwake server files and optionally restart the server."
 
@@ -198,7 +191,7 @@ def get_start_command(server):
 def prestart(server):
     """Refresh the dedicated server config before each launch."""
 
-    sync_server_config(server)
+    _prepare_server_config(server)
 
 
 def get_query_address(server):

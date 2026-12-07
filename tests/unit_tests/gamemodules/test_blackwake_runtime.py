@@ -51,6 +51,7 @@ def test_docker_hooks_keep_blackwake_x11_environment(blackwake, monkeypatch, hoo
     # The image entrypoint preserves an explicit empty override; omitting it
     # restores winex11.drv= and disables X11 despite the running Xvfb server.
     assert result["env"]["WINEDLLOVERRIDES"] == ""
+    assert result["env"]["OPENSSL_ia32cap"] == ":~0x20000000"
     assert result["env"]["ALPHAGSM_WINEPREFIX"] == "/srv/server/prefix"
     assert result["env"]["ALPHAGSM_PREFER_PROTON"] == "0"
     assert result["ports"] == [

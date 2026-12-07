@@ -56,6 +56,8 @@ Setup configures:
 - the install directory
 - SteamCMD downloads the server files
 
+For a process runtime, prepare the upstream native configuration and companion files in an isolated environment before serving. Docker performs this initialization automatically.
+
 ## Useful Commands
 
 ```bash
@@ -102,7 +104,7 @@ create is still the live source of truth.
 
 ### Server Configuration
 
-- **Config file**: `Server.cfg` in the install directory. After SteamCMD installs the server executable, AlphaGSM writes its managed settings before the first Start. On later runs it preserves other entries in the existing file.
+- **Config file**: `Server.cfg` in the install directory. On a fresh Docker installation AlphaGSM runs the installed executable privately to generate this file and its native companions. The initializer uses the selected image, read-only game assets, an isolated network and no published ports. AlphaGSM then applies its managed settings before Start. Existing operator configuration is preserved.
 - **Max players**: `54`
 - **Upstream flow**: the bundled `SERVER GUIDE.txt` says the first `BlackwakeServer.exe -batchmode -nographics` launch generates `Server.cfg` and exits, and that alternate configs can be selected with `-configFile <name>`.
 - **Managed defaults**: AlphaGSM syncs `serverName`, `port`, `sport`, `gamemode=7`, and a default `serverpassword` into `Server.cfg` before launch. On the validated headless Linux path it also forces `useBots=0`, because the current dedicated runtime is stable when bot crews are not spawned automatically.
