@@ -1,4 +1,5 @@
 AlphaGSM changelog
+==================
 
 Current release notes should be updated in every PR that changes user-facing behaviour,
 server support, CI, packaging, or workflow defaults.
@@ -8,6 +9,8 @@ Historical detail lives in git history. Keep this file focused on release-facing
 
 2026-12-07
 - Resume partially downloaded Half-Life Dedicated Server installs when SteamCMD stalls during reconfiguration with app 90 state 0x206.
+- Managed Source process launches keep each game's native command options,
+  including Insurgency's Workshop enablement flags.
 - ZIP downloads materialize relative links to packaged files and directories,
   including Xonotic’s dedicated launcher and bundled framework aliases.
 - Package tested native executables with their release identity and redistribution notices for desktop consumers. Include a native library inventory and platform library notices.

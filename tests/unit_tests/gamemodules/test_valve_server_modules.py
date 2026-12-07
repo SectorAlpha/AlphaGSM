@@ -994,17 +994,39 @@ def test_prestart_preserves_user_steam_sdk_clients(tmp_path, monkeypatch):
     assert [(tmp_path / f"sdk{arch}/steamclient.so").read_text() for arch in ("32", "64")] == ["existing"] * 2
 
 
-def test_source_managed_process_gets_terminal_and_owns_requested_shutdown(tmp_path, monkeypatch):
+@pytest.mark.parametrize("module_id", ["cssserver", "ahl2server"])
+def test_source_managed_process_gets_terminal_and_owns_requested_shutdown(tmp_path, monkeypatch, module_id):
     import shlex
     from utils import source_console
-    module = importlib.import_module("gamemodules.cssserver")
+    module = importlib.import_module("gamemodules." + module_id)
     server = SimpleNamespace(name="source", data={}, module=module)
     module.configure(server, False, 28015, str(tmp_path))
     (tmp_path / "srcds_run").write_text("#!/bin/sh\n")
     monkeypatch.setattr(source_console, "PLATFORM", "linux", raising=False)
     monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/script")
     raw, _ = module.get_start_command(server)
+    if module_id == "ahl2server":
+        assert raw[1:3] == ["-console", "-steam"]
     wrapped, directory = module.get_process_start_command(server)
     assert directory == server.data["dir"]
     assert wrapped[0] == "/usr/bin/script"
     assert shlex.split(wrapped[wrapped.index("--command") + 1]) == [*raw, "-norestart"]
+
+
+def test_insurgency_process_command_includes_the_modules_native_workshop_flags(tmp_path, monkeypatch):
+    import shlex
+    from utils import source_console
+
+    module = importlib.import_module("gamemodules.insserver")
+    server = SimpleNamespace(name="insurgency", data={}, module=module)
+    module.configure(server, False, 28015, str(tmp_path))
+    (tmp_path / "srcds_run").write_text("#!/bin/sh\n")
+    server.data["mods"]["desired"]["workshop"] = [{"workshop_id": "498253639"}]
+    monkeypatch.setattr(source_console, "PLATFORM", "linux")
+    monkeypatch.setattr(source_console.shutil, "which", lambda _: "/usr/bin/script")
+
+    native, native_directory = module.get_start_command(server)
+    assert native[-3:] == ["-workshop", "+sv_workshop_enabled", "1"]
+    wrapped, directory = module.get_process_start_command(server)
+    assert directory == native_directory
+    assert shlex.split(wrapped[wrapped.index("--command") + 1]) == [*native, "-norestart"]

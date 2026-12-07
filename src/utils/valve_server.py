@@ -948,7 +948,9 @@ def define_valve_server_module(
     caller_globals["list_setting_values"] = list_setting_values
     if engine == "source":
         def get_process_start_command(server):
-            return import_module("utils.source_console").build_source_process_start_command(server, get_start_command)
+            # Game modules can extend the generic command after this factory returns.
+            selected_command = getattr(getattr(server, "module", None), "get_start_command", get_start_command)
+            return import_module("utils.source_console").build_source_process_start_command(server, selected_command)
         exported_namespace.get_process_start_command = get_process_start_command
         caller_globals["get_process_start_command"] = get_process_start_command
         caller_globals["wake_a2s_query"] = wake_source_server_for_a2s
