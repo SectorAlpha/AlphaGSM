@@ -1030,3 +1030,32 @@ def test_insurgency_process_command_includes_the_modules_native_workshop_flags(t
     wrapped, directory = module.get_process_start_command(server)
     assert directory == native_directory
     assert shlex.split(wrapped[wrapped.index("--command") + 1]) == [*native, "-norestart"]
+
+
+def test_asrd_process_command_relays_wine_and_rejects_a_direct_windows_launch(tmp_path, monkeypatch):
+    import shlex
+    import shutil
+    from server import platform_support
+    from utils import proton, source_console
+
+    module = importlib.import_module("gamemodules.asrdserver")
+    server = SimpleNamespace(name="asrd", data={}, module=module)
+    module.configure(server, False, 28015, str(tmp_path))
+    (tmp_path / "srcds_console.exe").write_bytes(b"MZfixture")
+    monkeypatch.setattr(source_console, "PLATFORM", "linux")
+    monkeypatch.setattr(platform_support, "PLATFORM", "linux")
+    monkeypatch.setattr(proton, "find_wine", lambda: "/usr/bin/wine")
+    monkeypatch.setattr(proton, "find_proton", lambda: None)
+    which = shutil.which
+    monkeypatch.setattr(shutil, "which", lambda name, **kw: "/usr/bin/script" if name == "script" else which(name, **kw))
+
+    with pytest.raises(platform_support.PlatformCompatibilityError, match="Cannot launch PE/Windows"):
+        source_console.build_source_process_start_command(server, module.MODULE.get_start_command)
+
+    native, native_directory = module.get_start_command(server)
+    wrapped, directory = module.get_process_start_command(server)
+    assert wrapped[0] == "/usr/bin/script"
+    assert shlex.split(wrapped[wrapped.index("--command") + 1]) == native
+    assert native[native.index("/usr/bin/wine") + 1] == "./srcds_console.exe"
+    assert native[native.index("+exec") + 1] == server.data["server_cfg"]
+    assert directory == native_directory
