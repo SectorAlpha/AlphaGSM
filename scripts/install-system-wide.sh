@@ -106,7 +106,7 @@ fi
 # Initialize the index without truncating an existing shared cache.
 touch "$ALPHAGSM_HOME/downloads/downloads.txt"
 chown -R "$ALPHAGSM_USER:$ALPHAGSM_GROUP" "$ALPHAGSM_HOME"
-chmod o+x "$ALPHAGSM_HOME"
+chmod go+x "$ALPHAGSM_HOME"
 chmod 0755 "$ALPHAGSM_HOME/downloads"
 chmod 0644 "$ALPHAGSM_HOME/downloads/downloads.txt"
 

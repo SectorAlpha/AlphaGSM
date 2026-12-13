@@ -54,6 +54,7 @@ cp /home/alphagsm/downloads/downloads.txt /tmp/index-before
 test "$(stat -c %U /home/alphagsm/downloads/downloads.txt)" = alphagsm
 test -z "$(find /usr/local/lib/alphagsm -not -user root -print -quit)"
 gitalphagsm status --porcelain >/tmp/git-status
+chmod 0700 /home/alphagsm
 printf "\n# install-test-marker\n" >> /etc/alphagsm.conf
 bash ./scripts/install-system-wide.sh
 grep -q "install-test-marker" /etc/alphagsm.conf
