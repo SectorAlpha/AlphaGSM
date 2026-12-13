@@ -8,6 +8,7 @@ Historical detail lives in git history. Keep this file focused on release-facing
  high-level milestones.
 
 2026-12-13
+- BungeeCord setup resolves official GitHub release JARs after upstream retired its Jenkins download endpoint; explicit build selections remain pinned.
 - CI: authenticate Proton-GE metadata lookup in both Sons of the Forest smoke setup lanes.
 - CI: pass routing and recheck metadata between jobs as versioned file manifests, keeping required-job statuses compact so scheduled summaries avoid E2BIG failures.
 - Wreckfest Workshop evidence accepts the observed trailing native prompt after a complete registry row while retaining exact current-event matching and bounds.

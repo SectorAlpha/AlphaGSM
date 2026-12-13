@@ -48,7 +48,9 @@ Setup configures:
 
 - the game port (default 25565)
 - the install directory
-- downloads the BungeeCord proxy jar automatically
+- downloads the BungeeCord proxy jar from the latest [official GitHub release](https://github.com/SpigotMC/BungeeCord/releases) automatically
+
+Use `setup --version 2118` to select an available published build number. AlphaGSM checks that exact release and never substitutes the latest build. The upstream Jenkins download endpoint has been retired; use `--url` for an operator-supplied archived JAR when an older build has no published release.
 
 ## Useful Commands
 
