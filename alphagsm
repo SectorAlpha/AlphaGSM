@@ -20,6 +20,15 @@ if sys.argv[1:2] == ["--_agent-runtime"]:
     from agent.runtime_helper import main
     sys.exit(main(sys.argv[2:]))
 
+if sys.argv[1:2] == ["desktop"]:
+    from core.desktop import dispatch
+    desktop_result = dispatch(sys.argv[2:])
+    if desktop_result is not None:
+        sys.exit(desktop_result)
+    # The first argument can also be an existing server named desktop.
+    from core.main import main
+    sys.exit(main(sys.argv[0], sys.argv[1:]))
+
 import core as core  # pylint: disable=wrong-import-position
 
 if len(sys.argv) >= 5 and sys.argv[1] == "--_run-command":

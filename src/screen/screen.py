@@ -4,6 +4,8 @@ import subprocess as sp
 import os
 import re
 from utils.settings import settings
+from .backend import ProcessError
+from .screen_backend import escape_screenrc_log_directory
 
 SESSIONTAG = settings.system.getsection("screen").get("sessiontag", "AlphaGSM#")
 LOGPATH = os.path.expanduser(
@@ -197,9 +199,10 @@ def write_screenrc(force=False):
             "r",
         ).read()
         # adds the game server logpath directory to the screenrc_text
-        screenrc_text = screenrc_text % os.path.join(
-            LOGPATH, ""
-        )  # appends trailing slash if none exists.
+        try:
+            screenrc_text = screenrc_text % escape_screenrc_log_directory(LOGPATH)
+        except ProcessError as ex:
+            raise ScreenError(str(ex)) from ex
         f = open(file_name, "w")
         f.write(screenrc_text)
         f.close()

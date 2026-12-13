@@ -5099,8 +5099,13 @@
         "operating_system": null
       },
       "process": {
-        "architectures": null,
-        "platforms": null
+        "architectures": [
+          "x86_64"
+        ],
+        "platforms": [
+          "linux",
+          "windows"
+        ]
       }
     },
     "platforms": null,

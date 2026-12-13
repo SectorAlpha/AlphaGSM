@@ -29,7 +29,7 @@ env:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout AlphaGSM code
         uses: actions/checkout@v4
@@ -43,7 +43,7 @@ jobs:
           pip install -r requirements.txt
 
   lint:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: build
     env:
       PYTHONPATH: .:src
@@ -64,7 +64,7 @@ jobs:
           bash ./lint.sh
 
   unit-test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: build
     env:
       PYTHONPATH: .:src
@@ -92,7 +92,7 @@ jobs:
         run: pytest tests/unit_tests -n auto -m "not native_windows"
 
   coverage:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: build
     env:
       PYTHONPATH: .:src
@@ -125,14 +125,14 @@ jobs:
     needs: build
     uses: ./.github/workflows/binary.yml
     with:
-      version: ci-${{ github.sha }}
+      version: 0.0.0-ci.${{ github.sha }}
 
   windows-native-unit:
     needs: build
     uses: ./.github/workflows/windows-native-unit.yaml
 
   classify-changes:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     outputs:
       game_test_mode: ${{ steps.classify.outputs.game_test_mode }}
       has_smoke_standard_tests: ${{ steps.classify.outputs.has_smoke_standard_tests }}
@@ -158,18 +158,25 @@ jobs:
           ALPHAGSM_CI_GAME_TEST_PATHS: ${{ github.event_name == 'workflow_dispatch' && inputs.game_test_paths || '' }}
         run: |
           python3 scripts/ci_game_test_routing.py \
+            --manifest ci-routing.json \
             --event-name "$GITHUB_EVENT_NAME" \
             --base-sha "${{ github.event.pull_request.base.sha }}" \
             --head-sha "${{ github.event.pull_request.head.sha }}"
 
+      - name: Upload routing manifest
+        uses: ./.github/actions/upload-test-artifact
+        with:
+          name: ci-routing-manifest
+          path: ci-routing.json
+
   discover-smoke-tests:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: [unit-test, lint, coverage, classify-changes]
     outputs:
-      standard_matrix: ${{ steps.forward.outputs.standard_matrix }}
-      heavy_matrix: ${{ steps.forward.outputs.heavy_matrix }}
-      has_standard_tests: ${{ steps.forward.outputs.has_standard_tests }}
-      has_heavy_tests: ${{ steps.forward.outputs.has_heavy_tests }}
+      standard_matrix: ${{ needs.classify-changes.outputs.smoke_standard_matrix }}
+      heavy_matrix: ${{ needs.classify-changes.outputs.smoke_heavy_matrix }}
+      has_standard_tests: ${{ needs.classify-changes.outputs.has_smoke_standard_tests }}
+      has_heavy_tests: ${{ needs.classify-changes.outputs.has_smoke_heavy_tests }}
     steps:
       - id: forward
         name: Forward Linux game smoke matrix
@@ -177,13 +184,9 @@ jobs:
           echo "Linux game smoke mode: ${{ needs.classify-changes.outputs.game_test_mode }}"
           echo "Standard smoke tests selected: ${{ needs.classify-changes.outputs.has_smoke_standard_tests }}"
           echo "Heavy smoke tests selected: ${{ needs.classify-changes.outputs.has_smoke_heavy_tests }}"
-          echo 'standard_matrix=${{ needs.classify-changes.outputs.smoke_standard_matrix }}' >> "$GITHUB_OUTPUT"
-          echo 'heavy_matrix=${{ needs.classify-changes.outputs.smoke_heavy_matrix }}' >> "$GITHUB_OUTPUT"
-          echo 'has_standard_tests=${{ needs.classify-changes.outputs.has_smoke_standard_tests }}' >> "$GITHUB_OUTPUT"
-          echo 'has_heavy_tests=${{ needs.classify-changes.outputs.has_smoke_heavy_tests }}' >> "$GITHUB_OUTPUT"
 
   smoke-test-standard:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     if: needs.discover-smoke-tests.outputs.has_standard_tests == 'true'
     needs: [discover-smoke-tests, build-quake-linux-runtime, build-simple-tcp-runtime, build-steamcmd-linux-runtime, build-wine-proton-runtime]
     strategy:
@@ -238,15 +241,19 @@ jobs:
           rm -f /tmp/alphagsm-libssl1.1.deb
       - name: Install .NET 10 runtime for SS14 smoke coverage
         if: contains(matrix.scripts, 'tests/smoke_tests/run_ss14server.sh')
-        run: |
-          wget -q https://packages.microsoft.com/config/ubuntu/24.04/packages-microsoft-prod.deb \
-            -O /tmp/packages-microsoft-prod.deb
-          sudo dpkg -i /tmp/packages-microsoft-prod.deb
-          rm -f /tmp/packages-microsoft-prod.deb
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends dotnet-runtime-10.0
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+          dotnet-quality: ga
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/alphagsm-dotnet10
+      - name: Verify .NET 10 runtime for SS14
+        if: contains(matrix.scripts, 'tests/smoke_tests/run_ss14server.sh')
+        run: dotnet --list-runtimes | grep -E '^Microsoft\.NETCore\.App 10\.0\.'
       - name: Install Proton-GE for Sons Of The Forest smoke coverage
         if: contains(matrix.scripts, 'tests/smoke_tests/run_sonsoftheforestserver.sh')
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           bash scripts/install_proton.sh proton
       - name: Set up Java
@@ -303,7 +310,7 @@ jobs:
           if-no-files-found: error
 
   smoke-test-heavy:
-    runs-on: ${{ fromJson(vars.ALPHAGSM_HEAVY_RUNNER_LABELS_JSON || '["ubuntu-latest"]') }}
+    runs-on: ${{ fromJson(vars.ALPHAGSM_HEAVY_RUNNER_LABELS_JSON || '["ubuntu-24.04"]') }}
     if: needs.discover-smoke-tests.outputs.has_heavy_tests == 'true'
     needs: [discover-smoke-tests, build-quake-linux-runtime, build-simple-tcp-runtime, build-steamcmd-linux-runtime, build-wine-proton-runtime]
     strategy:
@@ -355,15 +362,19 @@ jobs:
           rm -f /tmp/alphagsm-libssl1.1.deb
       - name: Install .NET 10 runtime for SS14 smoke coverage
         if: contains(matrix.scripts, 'tests/smoke_tests/run_ss14server.sh')
-        run: |
-          wget -q https://packages.microsoft.com/config/ubuntu/24.04/packages-microsoft-prod.deb \
-            -O /tmp/packages-microsoft-prod.deb
-          sudo dpkg -i /tmp/packages-microsoft-prod.deb
-          rm -f /tmp/packages-microsoft-prod.deb
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends dotnet-runtime-10.0
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+          dotnet-quality: ga
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/alphagsm-dotnet10
+      - name: Verify .NET 10 runtime for SS14
+        if: contains(matrix.scripts, 'tests/smoke_tests/run_ss14server.sh')
+        run: dotnet --list-runtimes | grep -E '^Microsoft\.NETCore\.App 10\.0\.'
       - name: Install Proton-GE for Sons Of The Forest smoke coverage
         if: contains(matrix.scripts, 'tests/smoke_tests/run_sonsoftheforestserver.sh')
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           bash scripts/install_proton.sh proton
       - name: Set up Java
@@ -420,13 +431,13 @@ jobs:
           if-no-files-found: error
 
   discover-integration-tests:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: [unit-test, lint, coverage, classify-changes]
     outputs:
-      standard_matrix: ${{ steps.forward.outputs.standard_matrix }}
-      heavy_matrix: ${{ steps.forward.outputs.heavy_matrix }}
-      has_standard_tests: ${{ steps.forward.outputs.has_standard_tests }}
-      has_heavy_tests: ${{ steps.forward.outputs.has_heavy_tests }}
+      standard_matrix: ${{ needs.classify-changes.outputs.integration_standard_matrix }}
+      heavy_matrix: ${{ needs.classify-changes.outputs.integration_heavy_matrix }}
+      has_standard_tests: ${{ needs.classify-changes.outputs.has_integration_standard_tests }}
+      has_heavy_tests: ${{ needs.classify-changes.outputs.has_integration_heavy_tests }}
     steps:
       - id: forward
         name: Forward Linux game integration matrix
@@ -434,13 +445,9 @@ jobs:
           echo "Linux game integration mode: ${{ needs.classify-changes.outputs.game_test_mode }}"
           echo "Standard integration tests selected: ${{ needs.classify-changes.outputs.has_integration_standard_tests }}"
           echo "Heavy integration tests selected: ${{ needs.classify-changes.outputs.has_integration_heavy_tests }}"
-          echo 'standard_matrix=${{ needs.classify-changes.outputs.integration_standard_matrix }}' >> "$GITHUB_OUTPUT"
-          echo 'heavy_matrix=${{ needs.classify-changes.outputs.integration_heavy_matrix }}' >> "$GITHUB_OUTPUT"
-          echo 'has_standard_tests=${{ needs.classify-changes.outputs.has_integration_standard_tests }}' >> "$GITHUB_OUTPUT"
-          echo 'has_heavy_tests=${{ needs.classify-changes.outputs.has_integration_heavy_tests }}' >> "$GITHUB_OUTPUT"
 
   build-integration-image:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: [unit-test, lint, coverage, build-wine-proton-runtime]
     permissions:
       contents: read
@@ -492,7 +499,7 @@ jobs:
             ${{ steps.meta.outputs.latest }}
 
   build-steamcmd-linux-runtime:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: [unit-test, lint, coverage]
     permissions:
       contents: read
@@ -536,7 +543,7 @@ jobs:
             ${{ steps.meta.outputs.latest }}
 
   build-simple-tcp-runtime:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: [unit-test, lint, coverage]
     permissions:
       contents: read
@@ -580,7 +587,7 @@ jobs:
             ${{ steps.meta.outputs.latest }}
 
   build-quake-linux-runtime:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: [unit-test, lint, coverage]
     permissions:
       contents: read
@@ -624,7 +631,7 @@ jobs:
             ${{ steps.meta.outputs.latest }}
 
   build-java-runtime:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: [unit-test, lint, coverage]
     permissions:
       contents: read
@@ -673,7 +680,7 @@ jobs:
             ${{ steps.meta.outputs.latest }}
 
   build-wine-proton-runtime:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: [unit-test, lint, coverage]
     permissions:
       contents: read
@@ -727,7 +734,7 @@ jobs:
             gh_token=${{ secrets.GITHUB_TOKEN }}
 
   integration-test-standard:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     if: needs.discover-integration-tests.outputs.has_standard_tests == 'true'
     needs: [discover-integration-tests, build-integration-image, build-java-runtime, build-quake-linux-runtime, build-simple-tcp-runtime, build-steamcmd-linux-runtime, build-wine-proton-runtime]
     strategy:
@@ -827,7 +834,7 @@ jobs:
           if-no-files-found: ignore
 
   integration-test-heavy:
-    runs-on: ${{ fromJson(vars.ALPHAGSM_HEAVY_RUNNER_LABELS_JSON || '["ubuntu-latest"]') }}
+    runs-on: ${{ fromJson(vars.ALPHAGSM_HEAVY_RUNNER_LABELS_JSON || '["ubuntu-24.04"]') }}
     if: needs.discover-integration-tests.outputs.has_heavy_tests == 'true'
     needs: [discover-integration-tests, build-integration-image, build-java-runtime, build-quake-linux-runtime, build-simple-tcp-runtime, build-steamcmd-linux-runtime, build-wine-proton-runtime]
     strategy:
@@ -922,7 +929,7 @@ jobs:
           if-no-files-found: ignore
 
   backend-smoke-test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: [unit-test, lint, coverage, build-java-runtime]
     env:
       PYTHONPATH: .:src
@@ -978,7 +985,7 @@ jobs:
           fi
 
   backend-integration-test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: [unit-test, lint, coverage, build-integration-image, build-java-runtime, build-quake-linux-runtime, build-simple-tcp-runtime, build-steamcmd-linux-runtime, build-wine-proton-runtime]
     env:
       ALPHAGSM_DIAGNOSTICS_DIR: ${{ github.workspace }}/diagnostics
@@ -1124,7 +1131,7 @@ jobs:
         run: pytest tests/backend_integration_tests/test_minecraft_macos.py -v
 
   collect-integration-rechecks:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: [classify-changes, smoke-test-standard, smoke-test-heavy, integration-test-standard, integration-test-heavy, backend-integration-test]
     if: ${{ !cancelled() }}
     outputs:
@@ -1139,14 +1146,24 @@ jobs:
           pattern: "integration-results-*"
           path: artifacts
           merge-multiple: false
+      - name: Download routing manifest
+        uses: actions/download-artifact@v4
+        with:
+          name: ci-routing-manifest
+          path: ci-metadata
       - name: Collect failed integration cases
         id: collect
-        env:
-          CI_ROUTING_JSON: ${{ toJson(needs.classify-changes.outputs) }}
-        run: python3 scripts/collect_integration_rechecks.py artifacts --github-output "$GITHUB_OUTPUT"
+        run: >-
+          python3 scripts/collect_integration_rechecks.py artifacts --github-output "$GITHUB_OUTPUT"
+          --routing-manifest ci-metadata/ci-routing.json --manifest ci-rechecks.json
+      - name: Upload recheck manifest
+        uses: ./.github/actions/upload-test-artifact
+        with:
+          name: ci-rechecks-manifest
+          path: ci-rechecks.json
 
   integration-flake-recheck:
-    runs-on: ${{ fromJson(matrix.runner_class == 'heavy' && (vars.ALPHAGSM_HEAVY_RUNNER_LABELS_JSON || '["ubuntu-latest"]') || '["ubuntu-latest"]') }}
+    runs-on: ${{ fromJson(matrix.runner_class == 'heavy' && (vars.ALPHAGSM_HEAVY_RUNNER_LABELS_JSON || '["ubuntu-24.04"]') || '["ubuntu-24.04"]') }}
     needs: [collect-integration-rechecks, build-integration-image, build-java-runtime, build-quake-linux-runtime, build-simple-tcp-runtime, build-steamcmd-linux-runtime, build-wine-proton-runtime]
     if: ${{ !cancelled() && needs.collect-integration-rechecks.outputs.has_rechecks == 'true' }}
     strategy:
@@ -1234,7 +1251,7 @@ jobs:
           if-no-files-found: ignore
 
   summarize-tests:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: [build, lint, unit-test, windows-native-unit, coverage, binary-build-smoke, classify-changes, discover-smoke-tests, discover-integration-tests, build-integration-image, build-java-runtime, build-quake-linux-runtime, build-simple-tcp-runtime, build-steamcmd-linux-runtime, build-wine-proton-runtime, smoke-test-standard, smoke-test-heavy, integration-test-standard, integration-test-heavy, backend-smoke-test, backend-integration-test, windows-minecraft-integration, macos-minecraft-integration, collect-integration-rechecks, integration-flake-recheck]
     if: always()
     steps:
@@ -1246,7 +1263,48 @@ jobs:
           pattern: "*-results-*"
           path: artifacts
           merge-multiple: false
+      - name: Download routing manifest
+        uses: actions/download-artifact@v4
+        with:
+          name: ci-routing-manifest
+          path: ci-metadata
+      - name: Download recheck manifest
+        uses: actions/download-artifact@v4
+        with:
+          name: ci-rechecks-manifest
+          path: ci-metadata
       - name: Validate required jobs and summarize test results
+        if: always()
         env:
-          CI_NEEDS_JSON: ${{ toJson(needs) }}
-        run: python3 scripts/summarize_tests.py artifacts
+          CI_JOB_RESULTS_JSON: >-
+            {
+              "build": "${{ needs.build.result }}",
+              "lint": "${{ needs.lint.result }}",
+              "unit-test": "${{ needs.unit-test.result }}",
+              "windows-native-unit": "${{ needs.windows-native-unit.result }}",
+              "coverage": "${{ needs.coverage.result }}",
+              "binary-build-smoke": "${{ needs.binary-build-smoke.result }}",
+              "classify-changes": "${{ needs.classify-changes.result }}",
+              "discover-smoke-tests": "${{ needs.discover-smoke-tests.result }}",
+              "discover-integration-tests": "${{ needs.discover-integration-tests.result }}",
+              "build-integration-image": "${{ needs.build-integration-image.result }}",
+              "build-java-runtime": "${{ needs.build-java-runtime.result }}",
+              "build-quake-linux-runtime": "${{ needs.build-quake-linux-runtime.result }}",
+              "build-simple-tcp-runtime": "${{ needs.build-simple-tcp-runtime.result }}",
+              "build-steamcmd-linux-runtime": "${{ needs.build-steamcmd-linux-runtime.result }}",
+              "build-wine-proton-runtime": "${{ needs.build-wine-proton-runtime.result }}",
+              "smoke-test-standard": "${{ needs.smoke-test-standard.result }}",
+              "smoke-test-heavy": "${{ needs.smoke-test-heavy.result }}",
+              "integration-test-standard": "${{ needs.integration-test-standard.result }}",
+              "integration-test-heavy": "${{ needs.integration-test-heavy.result }}",
+              "backend-smoke-test": "${{ needs.backend-smoke-test.result }}",
+              "backend-integration-test": "${{ needs.backend-integration-test.result }}",
+              "windows-minecraft-integration": "${{ needs.windows-minecraft-integration.result }}",
+              "macos-minecraft-integration": "${{ needs.macos-minecraft-integration.result }}",
+              "collect-integration-rechecks": "${{ needs.collect-integration-rechecks.result }}",
+              "integration-flake-recheck": "${{ needs.integration-flake-recheck.result }}"
+            }
+        run: >-
+          python3 scripts/summarize_tests.py artifacts
+          --routing-manifest ci-metadata/ci-routing.json
+          --recheck-manifest ci-metadata/ci-rechecks.json

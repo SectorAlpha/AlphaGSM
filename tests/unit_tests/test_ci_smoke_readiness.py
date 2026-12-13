@@ -19,7 +19,7 @@ SOURCE = ("bb2server", "bmdmserver", "ccserver", "counterstrike2", "cssserver",
 @pytest.mark.parametrize("module", GOLDSRC + SOURCE + (
     "argoserver", "lifeisfeudalserver", "groundbranchserver", "solserver", "pcarserver",
     "notdserver", "noonesurvivedserver", "icarusserver", "soulmask", "codwawserver",
-    "arksurvivalascended", "onsetserver", "exfilserver",
+    "arksurvivalascended", "onsetserver", "exfilserver", "terraria_vanilla",
     ))
 @pytest.mark.parametrize("query_rc", [0, 1])
 def test_smoke_readiness_requires_protocol_response(tmp_path, module, query_rc):
@@ -87,6 +87,7 @@ wait_for_codwaw_stopped() { echo closed >> "$COMMANDS"; }
         "onsetserver": "tcp",
         "groundbranchserver": "udp",
         "exfilserver": "a2s",
+        "terraria_vanilla": "terraria",
     }.get(module, "a2s")
     protocol_call = f"protocol {protocol}"
     assert protocol_call in calls

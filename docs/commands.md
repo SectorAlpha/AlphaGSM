@@ -187,3 +187,42 @@ container, run `./alphagsm-docker steam-auth login owned your_steam_username`
 from a terminal. A non-terminal login is rejected. See
 [SteamCMD session profiles](steamcmd-auth.md). Live auth and BYO tests run
 locally with `./run_local_tests.sh`.
+
+## Desktop protocol
+
+The desktop client invokes the local AlphaGSM executable directly. Query
+`alphagsm desktop capabilities` for `protocolVersion`, `alphaGsmVersion` and
+the supported `operations`. Protocol version 1 supports the following commands.
+Pass each argument separately. A successful read writes one UTF-8 JSON object
+to standard output.
+
+| Arguments following `alphagsm desktop` | Result |
+| --- | --- |
+| `catalog` | Canonical module IDs, alias targets, disabled reasons and known installer platform restrictions |
+| `game-requirements MODULE` | Guided setup fields, publisher and runtime declarations, agreement requirements and nativePrerequisiteIds |
+| `first-start MODULE` | Canonical module ID and support for guided world creation |
+| `first-start inspect SERVER` | Check a registered server’s existing world, eligible first-world action, name and size choices, and native prerequisite IDs |
+| `connection SERVER` | Observed running state and selected runtime |
+| `settings read SERVER` | Registered server settings, their schemas and current values |
+| `settings write SERVER KEY VALUE` | Result of applying a single setting |
+| `module-commands read SERVER` | Game-specific commands and argument declarations |
+| `module-commands run SERVER COMMAND ARGS_JSON` | Execution result including `success`, `exitCode`, `stdout` and `stderr`. Pass an array of arguments as JSON |
+| `module-commands stream SERVER COMMAND ARGS_JSON` | Stream a declared game command's stdout and stderr and return its exit status. Invalid arguments exit with code 2 |
+| `mod-state SERVER [read]` | Desired and installed mods plus the latest application status |
+| `mod-state SERVER remove SOURCE INDEX` | Updated mod state after removal of one desired entry |
+| `first-start run ROOT SYSTEM_CONFIG USER_CONFIG SERVER OPTIONS_JSON` | Prepare and start the first Terraria world, stream progress, and verify a nonempty saved world while the game is running |
+
+First-world inspection reports `worldState` as `missing`, `present` or `unknown`. Clients can offer creation when `canCreateWorld` is true and render the limits and choices from `options`. An executable-relative world from a previous installation sets `legacyWorldDetected` and requires operator review. Native prerequisite IDs identify checks a host client can perform for its operating system and runtime.
+
+The first-start run operation accepts explicit config paths. Its first positional
+argument preserves the desktop runtime-root field from the original helper.
+Code and module resources come from the invoked AlphaGSM installation.
+`OPTIONS_JSON` carries `worldName` and `worldSize` (1, 2 or 3).
+Use the exit status before consuming a result. A successfully dispatched
+module command also reports the outcome of the game command in its JSON.
+Command descriptors include `repeatable` for the final positional argument
+and `options` with `shortForms`, `longForms`, `description` and `valueName`.
+Send a flag including its dash prefix and, when `valueName` is present, its
+value as the following token. Invalid arguments return `success: false` and
+`exitCode: 2` before the game command runs.
+Server settings and game command output are private local data.

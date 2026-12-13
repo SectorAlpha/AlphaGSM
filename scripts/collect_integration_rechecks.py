@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -14,7 +13,8 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("artifacts_dir", type=Path)
     parser.add_argument("--github-output", type=Path)
-    parser.add_argument("--routing-json", default=os.environ.get("CI_ROUTING_JSON"))
+    parser.add_argument("--routing-manifest", type=Path, required=True)
+    parser.add_argument("--manifest", type=Path, required=True)
     return parser.parse_args()
 
 
@@ -114,13 +114,25 @@ def partition_integration_failures(
     return recovered, unrecovered
 
 
+def read_manifest(path: Path) -> dict:
+    """Read versioned CI metadata directly from disk, never from an environment entry."""
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    if (not isinstance(manifest, dict) or manifest.get("schema_version") != 1
+            or not isinstance(manifest.get("outputs"), dict)):
+        raise ValueError(f"Invalid CI manifest: {path}")
+    return manifest["outputs"]
+
+
 def main() -> int:
     args = parse_args()
     matrix = {"include": collect_failed_rechecks(
-        args.artifacts_dir, json.loads(args.routing_json) if args.routing_json else None
+        args.artifacts_dir, read_manifest(args.routing_manifest)
     )}
     payload = json.dumps(matrix, separators=(",", ":"))
-    print(payload)
+    args.manifest.write_text(json.dumps({"schema_version": 1, "outputs": {
+        "matrix": payload, "has_rechecks": str(bool(matrix["include"])).lower(),
+    }}) + "\n", encoding="utf-8")
+    print(f"Collected {len(matrix['include'])} integration rechecks")
     if args.github_output:
         with args.github_output.open("a", encoding="utf-8") as output:
             output.write("matrix=" + payload + "\n")

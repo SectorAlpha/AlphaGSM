@@ -11,8 +11,8 @@ def test_import_accepts_unmapped_posix_uid(monkeypatch):
         "pwd.getpwuid",
         lambda _uid: (_ for _ in ()).throw(KeyError("uid is not in passwd")),
     )
-    sys.modules.pop("downloader.downloader", None)
-    sys.modules.pop("downloader", None)
+    monkeypatch.delitem(sys.modules, "downloader.downloader", raising=False)
+    monkeypatch.delitem(sys.modules, "downloader", raising=False)
 
     module = importlib.import_module("downloader.downloader")
 
@@ -22,8 +22,8 @@ def test_import_accepts_unmapped_posix_uid(monkeypatch):
 @pytest.fixture
 def downloader_module(monkeypatch, tmp_path):
     monkeypatch.setenv("ALPHAGSM_CONFIG_LOCATION", "./tests/alphagsm-test.conf")
-    sys.modules.pop("downloader.downloader", None)
-    sys.modules.pop("downloader", None)
+    monkeypatch.delitem(sys.modules, "downloader.downloader", raising=False)
+    monkeypatch.delitem(sys.modules, "downloader", raising=False)
     module = importlib.import_module("downloader.downloader")
     module.DB_PATH = str(tmp_path / "downloads.txt")
     module.LOCK_PATH = module.DB_PATH + module.LOCK_SUFFIX

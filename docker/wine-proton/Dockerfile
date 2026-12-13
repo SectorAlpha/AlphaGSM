@@ -80,7 +80,8 @@ RUN wget -q \
 
 COPY scripts/install_proton.sh /tmp/install_proton.sh
 COPY scripts/select_proton_asset.py /tmp/select_proton_asset.py
-RUN GITHUB_TOKEN=${GITHUB_TOKEN:-} \
+RUN --mount=type=secret,id=gh_token \
+    GITHUB_TOKEN="$(cat /run/secrets/gh_token 2>/dev/null || true)" \
     PROTON_GE_DIR=/opt/proton-ge \
     bash /tmp/install_proton.sh proton \
     && ln -s /opt/proton-ge /opt/proton \

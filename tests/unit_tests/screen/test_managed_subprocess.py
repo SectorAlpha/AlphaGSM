@@ -237,3 +237,27 @@ def test_windows_console_break_reaches_server(tmp_path):
     finally:
         if backend.is_running("console"):
             backend.kill("console")
+
+
+def test_utf16_input_survives_detached_supervisor_and_restart(tmp_path):
+    """Use the real supervisor control channel and inspect the game's raw stdin."""
+    backend = ManagedSubprocessBackend("Test#", str(tmp_path / "logs"), 2)
+    text = "say café\nexit\n"
+    expected = text.encode("utf-16-le")
+    result = tmp_path / "received.bin"
+    command = [sys.executable, "-c",
+               "import pathlib,sys; pathlib.Path(sys.argv[1]).write_bytes(sys.stdin.buffer.read(int(sys.argv[2])))",
+               str(result), str(len(expected))]
+    try:
+        for _ in range(2):
+            backend.start("encoded", command, input_encoding="utf-16-le")
+            backend.send_input("encoded", text)
+            deadline = time.monotonic() + 10
+            while backend.is_running("encoded") and time.monotonic() < deadline:
+                time.sleep(0.05)
+            assert not backend.is_running("encoded")
+            assert result.read_bytes() == expected
+            result.unlink()
+    finally:
+        if backend.is_running("encoded"):
+            backend.kill("encoded")

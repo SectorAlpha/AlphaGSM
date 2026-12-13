@@ -207,10 +207,23 @@ def _steamcmd_state_2_flake(output, app_id):
     return state_2 in output
 
 
+def _hlds_partial_update_stalled(output, app_id):
+    """Recognize app 90's partial download followed by a stalled reconfigure."""
+    if str(app_id) != "90" or "ERROR!" in output:
+        return False
+    progress, _, final_state = output.rpartition(_ZERO_PROGRESS_RECONFIGURE)
+    if "Error! App '90' state is 0x206 after update job." not in final_state:
+        return False
+    return re.search(
+        r"Update state \(0x61\) downloading, progress: \d{1,2}\.\d+ \([1-9]\d* / [1-9]\d*\)", progress
+    ) is not None
+
+
 def _steamcmd_retry_delay(output, app_id):
     """Return the retry delay for known transient SteamCMD states."""
 
-    if _steamcmd_state_202_flake(output, app_id) or _steamcmd_state_2_flake(output, app_id):
+    if (_steamcmd_state_202_flake(output, app_id) or _steamcmd_state_2_flake(output, app_id)
+            or _hlds_partial_update_stalled(output, app_id)):
         return STEAMCMD_RETRY_DELAY_RECONFIG_SECONDS
     return STEAMCMD_RETRY_DELAY_SECONDS
 
@@ -220,12 +233,16 @@ def _steamcmd_should_retry(output, app_id, returncode):
 
     Permanent errors stop on the attempt that produced them. The allowlist is
     the state 0x202 flake, state 0x2 while the app is still Update Required,
-    Missing configuration for this app, and a first-run bootstrap that exits
+    an interrupted HLDS app 90 download, Missing configuration for this app,
+    and a first-run bootstrap that exits
     0 without an ERROR! line.
     """
 
     output = "" if output is None else str(output)
     if _steamcmd_state_202_flake(output, app_id) or _steamcmd_state_2_flake(output, app_id):
+        return True
+
+    if returncode == 8 and _hlds_partial_update_stalled(output, app_id):
         return True
 
     if app_id not in (None, ""):

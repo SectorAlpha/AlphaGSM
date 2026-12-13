@@ -27,22 +27,20 @@ def test_tshock_autocreate_selects_world_without_interactive_prompt(tmp_path, ex
 
     command, cwd = tshock.get_start_command(server, autocreate=True)
 
+    assert command[command.index("-world") + 1] == str(worlds / "my world.wld")
     if existing_world:
         assert "-autocreate" not in command
         assert "-worldname" not in command
     else:
-        assert command[command.index("-world") + 1] == "Worlds/my world.wld"
         assert command[command.index("-autocreate") + 1] == "1"
         assert command[command.index("-worldname") + 1] == "My World"
     assert command[command.index("-maxplayers") + 1] == "8"
     assert command[command.index("-password") + 1] == "private"
     assert Path(cwd) == tmp_path
     spec = tshock.get_container_spec(server, autocreate=True)
+    assert spec["command"][spec["command"].index("-world") + 1] == "/srv/server/Worlds/my world.wld"
     if existing_world:
-        assert "-world" not in spec["command"]
         assert spec == tshock.get_container_spec(server)
-    else:
-        assert spec["command"][spec["command"].index("-world") + 1] == "Worlds/my world.wld"
 
 
 @pytest.mark.parametrize("wrapper", ["srcds_run", "srcds_run_64"])

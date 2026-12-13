@@ -97,3 +97,6 @@ def tf2_mod_command(server, action, source=None, identifier=None, extra=None, **
     if action == 'cleanup':
         return cleanup_configured_mods(server)
     return MOD_SUPPORT.command_functions['mod'](server, action, source, identifier, extra, **kwargs)
+
+
+tf2_mod_command.curated_mod_registry = MOD_SUPPORT.command_functions["mod"].curated_mod_registry

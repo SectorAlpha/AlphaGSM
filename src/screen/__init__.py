@@ -98,9 +98,17 @@ def get_backend():
 # ── backward-compatible public API ──────────────────────────────────────────
 
 
-def start_screen(name, command, cwd=None):
-    """Start a detached server process."""
-    return _get_backend().start(name, command, cwd=cwd)
+def start_screen(name, command, cwd=None, *, input_encoding="utf-8"):
+    """Start a detached process with optional supported stdin encoding."""
+    if input_encoding not in ("utf-8", "utf-16-le"):
+        raise ProcessError("Unsupported process input encoding")
+    backend = _get_backend()
+    if input_encoding == "utf-8":
+        return backend.start(name, command, cwd=cwd)
+    if getattr(backend, "supports_input_encoding", False) is not True:
+        raise ProcessError("Process backend does not support this input encoding")
+    # Only backends advertising support accept this extension to start().
+    return backend.start(name, command, cwd=cwd, input_encoding=input_encoding)  # pylint: disable=unexpected-keyword-arg
 
 
 def send_to_screen(name, command):

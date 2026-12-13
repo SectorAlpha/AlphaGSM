@@ -3,6 +3,8 @@
 import configparser
 import importlib.util
 import json
+import shutil
+import subprocess
 from pathlib import Path
 import sys
 from types import SimpleNamespace
@@ -63,6 +65,63 @@ def test_source_workshop_lifecycles_reach_create_with_one_steamcmd_section(
     monkeypatch.setattr(module, 'run_and_assert_ok', inspect)
     with pytest.raises(BeforeCreate):
         getattr(module, entrypoint)(tmp_path, 'workshop', '123', backend)
+
+
+def test_insurgency_workshop_teardown_keeps_shared_process_steam_clients(tmp_path, monkeypatch):
+    from tests.integration_tests import conftest as helpers
+
+    batch_home = tmp_path / "batch-user"
+    batch_home.mkdir()
+    monkeypatch.setenv("HOME", str(batch_home))
+    work_root = tmp_path / "work"
+    monkeypatch.setenv("ALPHAGSM_WORK_DIR", str(work_root))
+    monkeypatch.delenv("ALPHAGSM_INSSERVER_STEAMCMD_PATH", raising=False)
+    private = tmp_path / "workshop"
+    private.mkdir()
+    for client in (work_root / "steamcmd", private / "steamcmd"):
+        for arch in ("32", "64"):
+            library = client / f"linux{arch}/steamclient.so"
+            library.parent.mkdir(parents=True)
+            library.write_text(f"{client.name} {arch}")
+
+    # Exercise the real setup and Valve prestart helpers in fresh CLI processes.
+    def prepare(env, *, valve):
+        code = "from utils.steamcmd import _ensure_steamclient_symlinks; _ensure_steamclient_symlinks()"
+        if valve:
+            code += "; from utils.valve_server import _ensure_steamclient_link; _ensure_steamclient_link()"
+        subprocess.run([sys.executable, "-c", code], env=env, check=True)
+
+    config = tmp_path / "alpha.conf"
+    helpers.write_config(config, batch_home, session_tag="AlphaGSM-IT#", runtime_backend="process")
+    shared_env = helpers.alphagsm_env(config)
+    prepare(shared_env, valve=True)  # stock Insurgency
+
+    module = integration_module("insserver", monkeypatch)
+    for hook in ("require_integration_opt_in", "require_steamcmd_opt_in", "require_command_for_runtime"):
+        monkeypatch.setattr(module, hook, lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(module, "pick_free_tcp_port_group", lambda _count: 17000)
+
+    class FixturePrepared(Exception):
+        pass
+
+    def replay_workshop(env, _server, action, *_args):
+        assert action == "create"
+        prepare(env, valve=True)
+        for arch in ("32", "64"):
+            installed = Path(env["HOME"]) / f".steam/sdk{arch}/steamclient.so"
+            assert installed.samefile(private / f"steamcmd/linux{arch}/steamclient.so")
+        raise FixturePrepared
+
+    monkeypatch.setattr(module, "run_and_assert_ok", replay_workshop)
+    with pytest.raises(FixturePrepared):
+        module.test_insserver_lifecycle(private, "workshop", "498253639", "process")
+    shutil.rmtree(private)
+    prepare(shared_env, valve=False)  # Sandstorm and JC3 use the common downloader
+    clients = {arch: batch_home / f".steam/sdk{arch}/steamclient.so" for arch in ("32", "64")}
+    dangling = [name for name, link in clients.items() if not link.is_file()]
+    assert not dangling, f"Workshop teardown left dangling shared SDK clients: {dangling}"
+    for arch, link in clients.items():
+        assert link.samefile(work_root / f"steamcmd/linux{arch}/steamclient.so")
 
 
 @pytest.mark.parametrize('name', ['asrdserver'])

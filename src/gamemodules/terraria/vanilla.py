@@ -20,6 +20,31 @@ from .common import (
     status,
 )
 from utils.gamemodules import common as gamemodule_common
+from utils.settings import settings
+from utils.platform_info import PLATFORM
+from server import ServerError
+
+# The bundled official dedicated-server archive contains these native builds.
+# Docker retains its Linux payload even when the manager runs on Windows.
+process_platforms = ("linux", "windows")
+process_architectures = ("x86_64",)
+# A native Windows install can request the desktop host's prerequisite check.
+native_prerequisite_ids = ("terraria-windows",)
+
+
+def get_process_input_encoding(server):
+    """Match the native game console encoding without changing output."""
+    return "utf-16-le" if PLATFORM == "windows" else "utf-8"
+
+
+def _default_executable():
+    backend = str(settings.user.getsection("runtime").get("backend", "process")).strip().lower()
+    target = "linux" if backend == "docker" else PLATFORM
+    if target == "windows":
+        return "Windows/TerrariaServer.exe"
+    if target == "linux":
+        return "Linux/TerrariaServer.bin.x86_64"
+    raise ServerError("Terraria process hosting is supported on Windows x64 or Linux x64. Select a supported computer or a compatible Linux Docker engine.")
 
 
 def configure(
@@ -30,11 +55,13 @@ def configure(
     *,
     version=None,
     url=None,
-    exe_name="Linux/TerrariaServer.bin.x86_64",
+    exe_name=None,
     download_name="terraria-server.zip"
 ):
     """Collect and store configuration values for a Terraria vanilla server."""
 
+    if exe_name is None:
+        exe_name = server.data.get("exe_name") or _default_executable()
     if url is None:
         version, url = resolve_terraria_download(version=version)
     return configure_base(
@@ -89,10 +116,12 @@ get_runtime_requirements = gamemodule_common.make_runtime_requirements_builder(
 def get_container_spec(server, *, autocreate=False):
     """Build the Docker command with the same explicit creation option."""
 
+    mounts = get_runtime_requirements(server)["mounts"]
     return runtime_module.build_container_spec(
         server,
         family='steamcmd-linux',
-        get_start_command=lambda current: get_start_command(current, autocreate=autocreate),
+        mounts=mounts,
+        get_start_command=lambda current: get_vanilla_start_command(current, autocreate=autocreate, mounts=mounts),
         port_definitions=({'key': 'port', 'protocol': 'udp'}, {'key': 'port', 'protocol': 'tcp'}),
         stdin_open=True,
     )

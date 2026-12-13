@@ -2,8 +2,7 @@
 
 import os
 from pathlib import Path
-import urllib.request
-import json
+import urllib.parse
 import time
 import datetime
 import subprocess as sp
@@ -17,6 +16,7 @@ from server.modsupport.plugin_jars import build_plugin_jar_mod_support
 from server.modsupport.providers import resolve_direct_url_entry, resolve_moddb_entry
 from server.modsupport.registry import CuratedRegistryLoader
 import utils.updatefs
+from utils import github_releases
 from utils.cmdparse.cmdspec import CmdSpec, OptSpec, ArgSpec
 from utils.gamemodules import common as gamemodule_common
 from utils.gamemodules.minecraft.jardownload import install_downloaded_jar
@@ -31,11 +31,8 @@ command_args = {
 }
 command_descriptions = {}
 command_functions = {}
-BUNGEECORD_JENKINS_API = "https://hub.spigotmc.org/jenkins/job/BungeeCord/api/json"
-BUNGEECORD_DOWNLOAD_TEMPLATE = (
-    "https://hub.spigotmc.org/jenkins/job/BungeeCord/%s/artifact/bootstrap/target/BungeeCord.jar"
-)
-BUNGEECORD_USER_AGENT = "AlphaGSM/1.0 (+https://github.com/SectorAlpha/AlphaGSM)"
+BUNGEECORD_RELEASES_API = "https://api.github.com/repos/SpigotMC/BungeeCord/releases"
+BUNGEECORD_RELEASE_DOWNLOADS = "https://github.com/SpigotMC/BungeeCord/releases/download"
 
 command_args["setup"] = command_args["setup"].combine(
     CmdSpec(
@@ -43,7 +40,7 @@ command_args["setup"] = command_args["setup"].combine(
             OptSpec(
                 "v",
                 ["version"],
-                "BungeeCord Jenkins build number to download. Uses the latest successful build by default.",
+                "BungeeCord release build number to download. Uses the latest published build by default.",
                 "version",
                 "VERSION",
                 str,
@@ -71,21 +68,28 @@ VELOCITY_PROXY_MOD_CACHE_DIRNAME = "minecraft-velocity"
 
 
 def _read_json(url):
-    request = urllib.request.Request(url, headers={"User-Agent": BUNGEECORD_USER_AGENT})
-    with urllib.request.urlopen(request) as response:
-        return json.loads(response.read().decode("utf-8"))
+    return github_releases.read_json(url)
 
 
 def resolve_download(version=None):
-    if version not in (None, "", "latest"):
-        build_number = str(version)
-    else:
-        job_data = _read_json(BUNGEECORD_JENKINS_API)
-        last_successful = job_data.get("lastSuccessfulBuild") or {}
-        build_number = str(last_successful.get("number", "")).strip()
-        if build_number == "":
-            raise ServerError("Unable to locate the latest successful BungeeCord build")
-    return build_number, BUNGEECORD_DOWNLOAD_TEMPLATE % (build_number,)
+    """Resolve the official release JAR, preserving explicit build selection."""
+    requested = None if version in (None, "", "latest") else str(version)
+    if requested is not None and not re.fullmatch(r"[0-9]+", requested):
+        raise ServerError("BungeeCord version must be a published build number")
+    api = BUNGEECORD_RELEASES_API + (
+        "/latest" if requested is None else "/tags/" + urllib.parse.quote("build/b" + requested, safe="")
+    )
+    release = _read_json(api)
+    match = re.fullmatch(r"build/b([0-9]+)", release.get("tag_name", ""))
+    if match is None or (requested is not None and match.group(1) != requested):
+        raise ServerError("Unable to locate the requested BungeeCord release build")
+    build_number = match.group(1)
+    expected = BUNGEECORD_RELEASE_DOWNLOADS + "/build/b" + build_number + "/BungeeCord.jar"
+    jars = [asset for asset in release.get("assets", [])
+            if asset.get("name") == "BungeeCord.jar" and asset.get("browser_download_url") == expected]
+    if len(jars) != 1:
+        raise ServerError("Unable to locate the official BungeeCord release JAR")
+    return build_number, jars[0]["browser_download_url"]
 
 
 def _default_proxy_curated_registry_path(server=None):

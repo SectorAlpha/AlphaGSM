@@ -100,6 +100,7 @@ def test_native_tracks_section_accepts_ansi_terminal_formatting():
 
 @pytest.mark.parametrize('header,stock', [
     ('>Tracks:', '    stock_event (STOCK EVENT)'),
+    ('Trac>ks:', '    stock_event (STOCK EVENT)'),
     ('Tracks:', '>    stock_event (STOCK EVENT)'),
     ('Tracks:', '    stock_event (STOCK > EVENT)'),
     ('Tracks:', '    bigstadium_figure_8 (MADMAN STADIUM - FIGURE 8>)'),
@@ -108,6 +109,21 @@ def test_native_tracks_section_accepts_ansi_terminal_formatting():
 ])
 def test_native_prompt_redraw_does_not_hide_later_exact_registry_row(header, stock):
     assert_workshop_loaded(f' tracks\n{header}\n{stock}\n    crazy_2000_classic (CRAZY 2000)\n')
+
+
+@pytest.mark.parametrize('header', ['T>racks:', 'Tr>acks:', 'Tra>cks:', 'Track>s:', 'Tracks>:'])
+def test_single_prompt_redraw_inside_exact_header_keeps_native_event_proof(header):
+    assert_workshop_loaded(f'{header}\n    crazy_2000_classic (CRAZY 2000)\n')
+    with pytest.raises(AssertionError, match='exact Workshop event'):
+        assert_workshop_loaded(f'{header}\n    crazy_>2000_classic (CRAZY 2000)\n')
+
+
+@pytest.mark.parametrize('header', ['Trac>>ks:', '>Trac>ks:', 'trac>ks:',
+                                  'Trac>k:', 'prefix Trac>ks:', 'Trac>ks: suffix',
+                                  'Trac>\nks:', 'Tracks:>'])
+def test_prompt_tolerance_requires_one_exact_complete_native_header(header):
+    with pytest.raises(AssertionError, match='Tracks: registry section is missing'):
+        assert_workshop_loaded(f'{header}\n    crazy_2000_classic (CRAZY 2000)\n')
 
 
 def test_prompted_stock_registry_still_requires_the_actual_workshop_event():
@@ -297,3 +313,34 @@ def test_cli_plain_log_mode_retains_parser_without_fetching(tmp_path, monkeypatc
 
     monkeypatch.setattr(module.subprocess, "run", unexpected_fetch)
     module.main()
+
+
+def test_original_native_registry_with_trailing_prompt_reaches_later_workshop_row():
+    capture = (Path(__file__).parent / 'fixtures/wreckfest-native-registry.txt').read_text()
+    assert len(capture.splitlines()) == 120
+    assert capture.splitlines()[5].endswith(')>')
+    assert 'crazy_2000_classic' in capture.splitlines()[117]
+    assert_workshop_loaded(capture)
+    assert_workshop_loaded(capture.replace(')>', ')'))
+
+
+@pytest.mark.parametrize('replacement', ['', '    crazy_2000_classic_extra (CRAZY 2000)',
+                                         '    crazy_>2000_classic (CRAZY 2000)'])
+def test_original_native_capture_still_requires_exact_current_workshop_row(replacement):
+    capture = (Path(__file__).parent / 'fixtures/wreckfest-native-registry.txt').read_text()
+    lines = capture.splitlines()
+    lines[117] = replacement
+    damaged = '\n'.join(lines)
+    with pytest.raises(AssertionError, match='exact Workshop event'):
+        assert_workshop_loaded(damaged)
+    with pytest.raises(AssertionError, match='exact Workshop event'):
+        assert_workshop_loaded(damaged.replace(')>', ')'))
+    with pytest.raises(AssertionError, match='exact Workshop event'):
+        assert_workshop_loaded('Tracks:\n    crazy_2000_classic (STALE)\n' + damaged)
+
+
+@pytest.mark.parametrize('suffix', ['>>', '> echo', '> >'])
+def test_trailing_prompt_tolerance_does_not_cross_arbitrary_row_suffix(suffix):
+    with pytest.raises(AssertionError, match='exact Workshop event'):
+        assert_workshop_loaded('Tracks:\n    stock (STOCK)' + suffix +
+                               '\n    crazy_2000_classic (CRAZY 2000)\n')

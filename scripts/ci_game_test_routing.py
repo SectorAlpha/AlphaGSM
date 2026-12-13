@@ -276,6 +276,7 @@ SOURCE_FAMILY_BACKLOG = set()
 DOCKER_DEFAULT_RUNTIME_TESTS = {
     # Runtime-independent CLI coverage belongs in the default lane, not the game backlog.
     "tests/integration_tests/test_first_run_tour.py",
+    "tests/integration_tests/test_backup_recovery.py",
     "tests/integration_tests/test_archive_backed_installs.py",
     "tests/integration_tests/test_arksurvivalascended.py",
     "tests/integration_tests/test_astroneerserver.py",
@@ -756,6 +757,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--base-sha", default="")
     parser.add_argument("--head-sha", default="")
     parser.add_argument("--event-name", default=os.environ.get("GITHUB_EVENT_NAME", "pull_request"))
+    parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--github-output", default=os.environ.get("GITHUB_OUTPUT"))
     parser.add_argument("--game-test-paths", default=os.environ.get("ALPHAGSM_CI_GAME_TEST_PATHS", ""))
     return parser.parse_args()
@@ -765,6 +767,7 @@ def main() -> int:
     args = parse_args()
     outputs = build_outputs_for_event(args.event_name, args.base_sha, args.head_sha,
                                      repo_root=REPO_ROOT, target_paths=args.game_test_paths.split())
+    args.manifest.write_text(json.dumps({"schema_version": 1, "outputs": outputs}) + "\n", encoding="utf-8")
     if args.github_output:
         write_github_outputs(outputs, args.github_output)
     else:
