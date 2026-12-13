@@ -59,7 +59,8 @@ tar -C "$REPO_ROOT" \
   --exclude=env \
   --exclude=.venv \
   --exclude=__pycache__ \
-  -cf - . | tar -C "$INSTALL_ROOT" -xf -
+  -cf - . | tar -C "$INSTALL_ROOT" --no-same-owner -xf -
+chown -R root:root "$INSTALL_ROOT"
 
 if [[ ! -f "$CONFIG_PATH" ]]; then
   cp "$INSTALL_ROOT/alphagsm.conf-template" "$CONFIG_PATH"
@@ -102,7 +103,12 @@ if command -v visudo >/dev/null 2>&1; then
   visudo -cf "$SUDOERS_PATH"
 fi
 
+# Initialize the index without truncating an existing shared cache.
+touch "$ALPHAGSM_HOME/downloads/downloads.txt"
 chown -R "$ALPHAGSM_USER:$ALPHAGSM_GROUP" "$ALPHAGSM_HOME"
+chmod o+x "$ALPHAGSM_HOME"
+chmod 0755 "$ALPHAGSM_HOME/downloads"
+chmod 0644 "$ALPHAGSM_HOME/downloads/downloads.txt"
 
 cat <<EOF
 AlphaGSM system-wide install complete.

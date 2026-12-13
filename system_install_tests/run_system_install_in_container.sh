@@ -23,6 +23,9 @@ tar -C /src -cf - . | tar -C /tmp/src -xf -
 
 python3 -m pip install --break-system-packages -r /tmp/src/requirements-runtime.txt
 
+useradd --create-home checkoutowner
+useradd --create-home gsmoperator
+chown -R checkoutowner:checkoutowner /tmp/src
 cd /tmp/src
 bash ./scripts/install-system-wide.sh
 
@@ -43,9 +46,20 @@ grep -Fx "%alphagsm ALL = (alphagsm) NOPASSWD:/usr/local/lib/alphagsm/alphagsm-d
 visudo -cf /etc/sudoers.d/gameservers
 test "$(stat -c %U /home/alphagsm/downloads)" = alphagsm
 
+# The service user must own the index before the gsmoperator first reads it.
+usermod -aG alphagsm gsmoperator
+printf "system-install fixture\n" > /tmp/install-payload.txt
+runuser -u gsmoperator -- python3 /tmp/src/system_install_tests/check_gsmoperator_download.py > /tmp/download-before
+cp /home/alphagsm/downloads/downloads.txt /tmp/index-before
+test "$(stat -c %U /home/alphagsm/downloads/downloads.txt)" = alphagsm
+test -z "$(find /usr/local/lib/alphagsm -not -user root -print -quit)"
+gitalphagsm status --porcelain >/tmp/git-status
 printf "\n# install-test-marker\n" >> /etc/alphagsm.conf
 bash ./scripts/install-system-wide.sh
 grep -q "install-test-marker" /etc/alphagsm.conf
+cmp /home/alphagsm/downloads/downloads.txt /tmp/index-before
+runuser -u gsmoperator -- python3 /tmp/src/system_install_tests/check_gsmoperator_download.py > /tmp/download-after
+cmp /tmp/download-before /tmp/download-after
 
 python3 /usr/local/bin/alphagsm --help >/tmp/alphagsm-help.txt
 test -s /tmp/alphagsm-help.txt

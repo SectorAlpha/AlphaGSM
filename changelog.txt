@@ -1,3 +1,6 @@
+2026-12-13
+Fix fresh shared download initialization and root ownership of system installations.
+
 AlphaGSM changelog
 ==================
 
