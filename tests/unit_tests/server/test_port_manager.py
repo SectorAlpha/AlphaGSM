@@ -84,7 +84,67 @@ def test_collect_claim_set_uses_overrides_when_calling_hooks():
     )
 
 
-def test_collect_claim_set_rebuilds_runtime_ports_from_overrides():
+def test_collect_claim_set_ignores_module_declared_port_keys():
+    module = SimpleNamespace(
+        ignored_port_keys=("queryport",),
+        get_query_address=lambda server: ("127.0.0.1", server.data["port"], "udp"),
+    )
+    server = make_server(
+        "alpha",
+        {"port": 27015, "queryport": 27016},
+        module=module,
+    )
+
+    claim_set = port_manager.collect_claim_set(server)
+
+    ports_by_source = {
+        (endpoint.source_key, endpoint.port)
+        for endpoint in claim_set.endpoints
+        if endpoint.scope == "internal"
+    }
+    assert ("port", 27015) in ports_by_source
+    assert ("queryport", 27016) not in ports_by_source
+
+
+def test_collect_claim_set_includes_module_derived_port_definitions_for_process_runtime():
+    module = SimpleNamespace(
+        port_claim_definitions=(
+            {"key": "port", "protocol": "tcp"},
+            {"key": "port", "protocol": "udp"},
+            {"key": "port", "protocol": "udp", "offset": 1},
+            {"key": "port", "protocol": "udp", "offset": 2},
+            {"key": "port", "protocol": "udp", "offset": 3},
+        ),
+    )
+    server = make_server(
+        "alpha",
+        {
+            "module": "sevendaystodie",
+            "port": 26900,
+            "runtime": "process",
+        },
+        module=module,
+    )
+
+    claim_set = port_manager.collect_claim_set(server)
+    shifted_claim_set = port_manager.collect_claim_set(
+        server,
+        overrides={"port": 27000},
+    )
+
+    assert {
+        endpoint.port
+        for endpoint in claim_set.endpoints
+        if endpoint.scope == "internal"
+    } == {26900, 26901, 26902, 26903}
+    assert {
+        endpoint.port
+        for endpoint in shifted_claim_set.endpoints
+        if endpoint.scope == "internal"
+    } == {27000, 27001, 27002, 27003}
+
+
+def test_collect_claim_set_rebuilds_runtime_ports_from_overrides(monkeypatch):
     module = SimpleNamespace(
         get_container_spec=lambda server: {
             "ports": [
@@ -105,6 +165,11 @@ def test_collect_claim_set_rebuilds_runtime_ports_from_overrides():
         },
         module=module,
     )
+    monkeypatch.setattr(
+        runtime_module,
+        "resolve_runtime_metadata",
+        lambda _server, requirements=None: {"runtime": "docker"},
+    )
 
     claim_set = port_manager.collect_claim_set(server, overrides={"port": 27030})
 
@@ -116,6 +181,52 @@ def test_collect_claim_set_rebuilds_runtime_ports_from_overrides():
 
     assert runtime_ports == [27031]
     assert 27016 not in runtime_ports
+
+
+def test_runtime_port_endpoints_skip_container_spec_for_process_runtime(monkeypatch):
+    module = SimpleNamespace(
+        get_runtime_requirements=lambda _server: {
+            "engine": "docker",
+            "family": "steamcmd-linux",
+        },
+    )
+    server = make_server(
+        "alpha",
+        {
+            "module": "palworld",
+            "port": 8211,
+            "ports": [{"host": 8212, "container": 8212, "protocol": "udp"}],
+        },
+        module=module,
+    )
+
+    monkeypatch.setattr(
+        runtime_module,
+        "resolve_runtime_metadata",
+        lambda _server: {"runtime": "process"},
+    )
+
+    def _unexpected_container_spec(_server):
+        raise AssertionError("process runtime must not build a Docker container spec")
+
+    monkeypatch.setattr(
+        runtime_module,
+        "get_container_spec",
+        _unexpected_container_spec,
+    )
+
+    endpoints = port_manager._runtime_port_endpoints(
+        server,
+        module,
+        {
+            "external_ip": "0.0.0.0",
+            "port": 8211,
+            "ports": [{"host": 8212, "container": 8212, "protocol": "udp"}],
+        },
+        allow_stale_saved_ports=True,
+    )
+
+    assert endpoints == []
 
 
 def test_runtime_port_endpoints_ignores_preinstall_server_errors(monkeypatch):
@@ -187,6 +298,29 @@ def test_resolve_module_name_propagates_unexpected_resolution_errors(monkeypatch
         raise AssertionError("ValueError should not be swallowed")
 
 
+def test_resolve_module_name_fallback_uses_catalog(monkeypatch):
+    fake_module = SimpleNamespace(__file__="/tmp/teamfortress2.py")
+
+    class FakeCatalog:
+        def resolve(self, name):
+            assert name == "tf2server"
+            return "teamfortress2"
+
+    def fake_import(name):
+        if name != "gamemodules.teamfortress2":
+            raise ImportError(name)
+        return fake_module
+
+    monkeypatch.setattr(port_manager, "MODULE_CATALOG", FakeCatalog(), raising=False)
+    monkeypatch.setattr(port_manager, "import_module", fake_import)
+    monkeypatch.setattr(port_manager, "SERVERMODULEPACKAGE", "gamemodules.")
+    monkeypatch.setattr(port_manager.runtime_module, "ensure_runtime_hooks", lambda module: None)
+
+    resolved = port_manager._resolve_module_name_fallback("tf2server")
+
+    assert resolved is fake_module
+
+
 def test_detect_conflicts_requires_matching_scope(monkeypatch):
     current = make_server(
         "alpha",
@@ -247,6 +381,9 @@ def test_probe_live_listener_treats_eaddrnotavail_as_unclaimed(monkeypatch):
     class FakeSocket:
         def __init__(self, *args):
             self.bound = None
+
+        def setsockopt(self, *args):
+            pass
 
         def bind(self, sockaddr):
             raise OSError(errno.EADDRNOTAVAIL, "Cannot assign requested address")
@@ -329,3 +466,36 @@ def test_iter_managed_servers_uses_alpha_resolution_path_and_skips_missing_modul
     assert len(managed) == 2
     assert managed[0].module is resolved
     assert managed[1].module is None
+
+
+def test_live_probe_ignores_closed_tcp_connections_but_detects_listeners():
+    import socket
+
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    listener.bind(("127.0.0.1", 0))
+    port = listener.getsockname()[1]
+    listener.listen(1)
+    client = socket.create_connection(("127.0.0.1", port))
+    accepted, _ = listener.accept()
+    assert port_manager.probe_live_listener("127.0.0.1", port) is True
+    accepted.close()  # The server side enters TIME_WAIT after this exchange.
+    assert client.recv(1) == b""
+    client.close()
+    listener.close()
+    assert port_manager.probe_live_listener("127.0.0.1", port) is False
+
+
+def test_windows_live_probe_keeps_exclusive_tcp_binding(monkeypatch):
+    class Socket:
+        def setsockopt(self, *args):
+            raise AssertionError("Windows reuse can hide an active listener")
+        def bind(self, address):
+            raise OSError(errno.EADDRINUSE, "busy")
+        def close(self):
+            pass
+    monkeypatch.setattr(port_manager.os, "name", "nt")
+    monkeypatch.setattr(port_manager.socket, "getaddrinfo", lambda *a: [
+        (port_manager.socket.AF_INET, port_manager.socket.SOCK_STREAM, 0, "", ("127.0.0.1", 12345))])
+    monkeypatch.setattr(port_manager.socket, "socket", lambda *a: Socket())
+    assert port_manager.probe_live_listener("127.0.0.1", 12345) is True

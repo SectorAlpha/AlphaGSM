@@ -2,6 +2,15 @@
 
 This guide covers the `reignofkingsserver` module in AlphaGSM.
 
+Install the pinned Oxide/uMod framework with `mod add manifest oxide` and `mod apply`. `mod cleanup` restores the game files Oxide replaced.
+
+## Status
+
+`reignofkingsserver` is currently `ENABLED (AUTH)`.
+
+Before `setup`, authenticate Steam or SteamCMD with an account entitled to
+Reign of Kings dedicated server app `381690`.
+
 ## Requirements
 
 - `screen`
@@ -59,6 +68,23 @@ alphagsm myreignofk backup
 
 - Module name: `reignofkingsserver`
 - Default port: 27015
+
+<!-- alphagsm-server-variables:start -->
+
+## Server variables
+
+After `create reignofkingsserver`, inspect or change these with `set`:
+
+```bash
+alphagsm myserver set --list
+alphagsm myserver set KEY --describe
+alphagsm myserver set KEY VALUE
+```
+
+This module does not declare schema-backed keys. `set --list` after
+create is still the live source of truth.
+
+<!-- alphagsm-server-variables:end -->
 
 ## Developer Notes
 

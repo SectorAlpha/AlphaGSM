@@ -1,7 +1,7 @@
-"""Grouped Arma 3 game modules.
+"""Canonical package import surface for this game module."""
 
-This package defaults to the vanilla Arma 3 dedicated server module while also
-exposing the existing Arma 3 variant modules under a namespaced layout.
-"""
+from server.package_loader import load_package_surface
 
-from .vanilla import *  # noqa: F401,F403
+
+load_package_surface(globals())
+del load_package_surface

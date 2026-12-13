@@ -1,77 +1,41 @@
 """Integration test for l4d2server."""
 
 import json
+import os
+from pathlib import Path
+import shutil
 import time
+from uuid import uuid4
 
 import pytest
 
 from conftest import (
+    workshop_runtime_backends,
+    default_runtime_backend,
+    effective_runtime_backend,
+    resolve_steamcmd_linux_runtime_image,
     require_integration_opt_in,
     require_steamcmd_opt_in,
-    require_command,
-    pick_free_udp_port,
+    require_command_for_runtime,
+    pick_free_tcp_port_group,
     write_config,
     alphagsm_env,
     run_and_assert_ok,
     run_alphagsm,
     log_command_result,
     skip_for_known_steamcmd_issue,
-    wait_for_log_marker,
-    wait_for_a2s_ready,
+    wait_for_info_protocol,
+    set_source_hibernation,
     wait_for_tcp_closed,
     wait_for_udp_closed,
 )
 from gamemodules.l4d2server import steam_app_id
-from utils.valve_server import detect_query_host
+from tests.smoke_tests.l4d2_workshop import BEGIN_MARKER, END_MARKER, assert_workshop_mounts
 
 pytestmark = [pytest.mark.integration]
 
 START_TIMEOUT = 600
 STOP_TIMEOUT = 90
-
-
-def _wait_for_info_protocol(env, server_name, expected_protocol, timeout_seconds):
-    deadline = time.time() + timeout_seconds
-    last_result = None
-    last_data = None
-    while time.time() < deadline:
-        result = run_alphagsm(env, server_name, "info", "--json", timeout=120)
-        last_result = result
-        if result.returncode == 0:
-            try:
-                data = json.loads(result.stdout.strip())
-            except json.JSONDecodeError:
-                data = None
-            else:
-                last_data = data
-                if data.get("protocol") == expected_protocol:
-                    return data
-        time.sleep(5)
-
-    log_command_result(
-        "alphagsm " + " ".join((server_name, "info", "--json")),
-        last_result,
-    )
-    pytest.fail(
-        f"l4d2server info --json never returned protocol {expected_protocol!r} within {timeout_seconds}s: "
-        f"last payload={last_data!r}"
-    )
-
-
-def _set_source_hibernation(server_cfg_path, enabled):
-    cfg_text = server_cfg_path.read_text(encoding="utf-8")
-    target = "sv_hibernate_when_empty 0"
-    replacement = "sv_hibernate_when_empty 1" if enabled else target
-    if enabled:
-        if target in cfg_text:
-            cfg_text = cfg_text.replace(target, replacement)
-        elif replacement not in cfg_text:
-            cfg_text += "\nsv_hibernate_when_empty 1\n"
-    else:
-        cfg_text = cfg_text.replace("sv_hibernate_when_empty 1", target)
-        if target not in cfg_text:
-            cfg_text += "\nsv_hibernate_when_empty 0\n"
-    server_cfg_path.write_text(cfg_text, encoding="utf-8")
 
 
 def _assert_common_l4d2_info(data):
@@ -81,61 +45,90 @@ def _assert_common_l4d2_info(data):
     assert data.get("name") == "AlphaGSM Left 4 Dead 2", f"Unexpected L4D2 name: {data!r}"
 
 
-def test_l4d2server_lifecycle(tmp_path):
+def test_l4d2server_lifecycle(tmp_path, collection_id=None, runtime_backend=None, item_id=None):
     require_integration_opt_in()
     require_steamcmd_opt_in()
-    require_command("screen")
+    runtime_backend = runtime_backend or os.environ.get("ALPHAGSM_TEST_RUNTIME_BACKEND", default_runtime_backend())
+    module_name = "l4d2server"
+    require_command_for_runtime(
+        "screen",
+        runtime_backend=runtime_backend,
+        module_name=module_name,
+    )
 
     home_dir = tmp_path / "home"
     home_dir.mkdir()
     install_dir = tmp_path / "server"
+    depot_cache = os.environ.get("ALPHAGSM_L4D2_TEST_CACHE")
+    if depot_cache:
+        # Preserve stock engine configs such as valve.rc; recreate server.cfg and addon state.
+        shutil.copytree(Path(depot_cache), install_dir,
+                        ignore=shutil.ignore_patterns(".alphagsm", "addons", "server.cfg"))
     config_path = tmp_path / "alphagsm.conf"
     server_name = "itl4d2server"
 
-    write_config(config_path, home_dir, session_tag="AlphaGSM-IT#")
+    write_config(
+        config_path,
+        home_dir,
+        session_tag="AlphaGSM-IT#",
+        runtime_backend=runtime_backend,
+        module_name=module_name,
+    )
     env = alphagsm_env(config_path)
-    port = pick_free_udp_port()
-    query_host = detect_query_host()
+    port = pick_free_tcp_port_group(2)
 
     # create
-    run_and_assert_ok(env, server_name, "create", "l4d2server")
+    run_and_assert_ok(env, server_name, "create", module_name)
+    run_and_assert_ok(env, server_name, "set", "clientport", str(port + 1))
+    run_and_assert_ok(env, server_name, "workshop", "list")
+
+    workshop_ids = []
+    if item_id:
+        run_and_assert_ok(env, server_name, "mod", "add", "workshop", item_id)
+    if collection_id:
+        # Validate public collection metadata before downloading the server depots.
+        run_and_assert_ok(env, server_name, "mod", "add", "workshop-collection", collection_id)
+    if collection_id or item_id:
+        store = json.loads((home_dir / "conf" / f"{server_name}.json").read_text())
+        workshop_ids = [entry["workshop_id"] for entry in store["mods"]["desired"]["workshop"]]
+        assert workshop_ids, "Collection must contain downloadable L4D2 items"
 
     # setup
-    result = run_and_assert_ok(env, server_name, "setup", "-n", str(port), str(install_dir))
+    result = run_alphagsm(env, server_name, "setup", "-n", str(port), str(install_dir))
+    log_command_result(
+        "alphagsm " + " ".join((server_name, "setup", "-n", str(port), str(install_dir))),
+        result,
+    )
     if result.returncode != 0:
         skip_for_known_steamcmd_issue(result, app_id=steam_app_id)
+    assert result.returncode == 0, f"setup failed: {result.stderr or result.stdout}"
+    if effective_runtime_backend(runtime_backend, module_name=module_name) == "docker":
+        run_and_assert_ok(env, server_name, "set", "image", resolve_steamcmd_linux_runtime_image())
 
     server_cfg_path = install_dir / "left4dead2" / "cfg" / "server.cfg"
     assert server_cfg_path.exists()
-    _set_source_hibernation(server_cfg_path, enabled=True)
+    set_source_hibernation(server_cfg_path, enabled=False)
+
+    if collection_id or item_id:
+        run_and_assert_ok(env, server_name, "mod", "apply", timeout=1800)
+        for item_id in workshop_ids:
+            addon = install_dir / "left4dead2" / "addons" / "workshop" / f"{item_id}.vpk"
+            assert addon.is_file() and addon.stat().st_size > 0, f"Missing installed addon {addon}"
 
     # start
     run_and_assert_ok(env, server_name, "start")
 
     try:
         # wait for readiness
-        log_path = home_dir / "logs" / f"AlphaGSM-IT#{server_name}.log"
-        wait_for_log_marker(
-            log_path,
-            ["SV_ActivateServer", "Connection to Steam servers successful", "VAC secure mode"],
-            START_TIMEOUT,
+        info_data = wait_for_info_protocol(
+            env, server_name, "a2s", START_TIMEOUT, expected_port=port
         )
+        _assert_common_l4d2_info(info_data)
+        if collection_id or item_id:
+            _verify_workshop_loaded(env, server_name, workshop_ids)
 
         # status
         run_and_assert_ok(env, server_name, "status")
-
-        info_json_result = run_and_assert_ok(env, server_name, "info", "--json")
-        hibernating_info = json.loads(info_json_result.stdout.strip())
-        assert hibernating_info["protocol"] in {"console", "a2s"}, (
-            f"Expected console or a2s info after startup: {hibernating_info!r}"
-        )
-        _assert_common_l4d2_info(hibernating_info)
-
-        if hibernating_info["protocol"] != "a2s":
-            awake_info = _wait_for_info_protocol(env, server_name, "a2s", START_TIMEOUT)
-            _assert_common_l4d2_info(awake_info)
-
-        wait_for_a2s_ready(query_host, port, 600, log_path=log_path)
 
         # query
         query_result = run_and_assert_ok(env, server_name, "query")
@@ -155,10 +148,54 @@ def test_l4d2server_lifecycle(tmp_path):
         assert _info_data["protocol"] == "a2s", (
             f"Expected a2s protocol in info JSON: {_info_data!r}"
         )
+        assert _info_data["port"] == port, (
+            f"Expected A2S query port {port}: {_info_data!r}"
+        )
         _assert_common_l4d2_info(_info_data)
     finally:
         # stop
-        log_command_result("alphagsm stop", run_alphagsm(env, server_name, "stop"))
+        stop_result = run_alphagsm(env, server_name, "stop")
+        log_command_result("alphagsm stop", stop_result)
 
+    assert stop_result.returncode == 0, stop_result.stderr or stop_result.stdout
     # verify stopped
-    wait_for_udp_closed(query_host, port, STOP_TIMEOUT)
+    wait_for_udp_closed("127.0.0.1", port, STOP_TIMEOUT)
+
+
+@pytest.mark.parametrize("runtime_backend", workshop_runtime_backends())
+def test_l4d2server_workshop_collection_loads(tmp_path, runtime_backend):
+    """Load a popular public campaign collection and independent server addon."""
+    require_integration_opt_in()
+    if os.environ.get("ALPHAGSM_RUN_L4D2_WORKSHOP") != "1":
+        pytest.skip("Set ALPHAGSM_RUN_L4D2_WORKSHOP=1 for the external Workshop collection load test")
+    collection_id = os.environ.get(
+        "ALPHAGSM_L4D2_WORKSHOP_COLLECTION",
+        "https://steamcommunity.com/sharedfiles/filedetails/?id=121115793",
+    )
+    item_id = os.environ.get(
+        "ALPHAGSM_L4D2_WORKSHOP_ITEM",
+        "https://steamcommunity.com/sharedfiles/filedetails/?id=214630948",
+    )
+    test_l4d2server_lifecycle(tmp_path, collection_id=collection_id,
+                            runtime_backend=runtime_backend, item_id=item_id)
+
+
+def _verify_workshop_loaded(env, server_name, item_ids):
+    """Probe the running server through AlphaGSM console commands and console logs."""
+    nonce = uuid4().hex
+    begin_marker, end_marker = f"{BEGIN_MARKER}-{nonce}", f"{END_MARKER}-{nonce}"
+    run_and_assert_ok(env, server_name, "send", f"echo {begin_marker}")
+    run_and_assert_ok(env, server_name, "send", "show_addon_load_order")
+    run_and_assert_ok(env, server_name, "send", f"echo {end_marker}")
+    deadline = time.monotonic() + 60
+    last_output = ""
+    last_error = None
+    while time.monotonic() < deadline:
+        last_output = run_and_assert_ok(env, server_name, "logs", "-n", "20000").stdout
+        try:
+            assert_workshop_mounts(last_output, item_ids, begin_marker=begin_marker, end_marker=end_marker)
+            return
+        except AssertionError as exc:
+            last_error = exc
+        time.sleep(1)
+    pytest.fail(f"L4D2 Workshop load verification failed: {last_error}\n{last_output[-20000:]}")

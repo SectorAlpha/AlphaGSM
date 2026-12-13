@@ -5,40 +5,82 @@ import sys
 from unittest.mock import patch, MagicMock
 
 import pytest
+from tests.unit_tests.gamemodules.helpers import DummyServer
 
 sys.modules.pop('gamemodules.foundryserver', None)
 with patch.dict('sys.modules', {'screen': MagicMock(), 'utils.backups': MagicMock(), 'utils.backups.backups': MagicMock(), 'utils.steamcmd': MagicMock()}):
     import gamemodules.foundryserver as mod
     from server import ServerError
-
-
-class DummyData(dict):
-    def save(self):
-        pass
-    def setdefault(self, key, value=None):
-        if key not in self:
-            self[key] = value
-        return self[key]
-    def get(self, key, default=None):
-        return super().get(key, default)
-
-
-class DummyServer:
-    def __init__(self, name="testserver"):
-        self.name = name
-        self.data = DummyData()
-        self._stopped = False
-        self._started = False
-    def stop(self):
-        self._stopped = True
-    def start(self):
-        self._started = True
+    mod.runtime_module.send_to_server = MagicMock()
 
 
 def test_configure_basic(tmp_path):
     server = DummyServer()
     mod.configure(server, ask=False, port=37200, dir=str(tmp_path))
     assert server.data['port'] == 37200
+
+
+def test_configure_sets_documented_query_port(tmp_path, monkeypatch):
+    monkeypatch.setattr(mod, "_port_is_bindable", lambda port: True)
+    server = DummyServer()
+    mod.configure(server, ask=False, port=37200, dir=str(tmp_path))
+    assert int(server.data["queryport"]) == 27015
+
+
+def test_configure_moves_query_port_when_default_is_busy(tmp_path, monkeypatch):
+    monkeypatch.setattr(mod, "_port_is_bindable", lambda port: int(port) != 27015)
+    server = DummyServer()
+    mod.configure(server, ask=False, port=37200, dir=str(tmp_path))
+    assert int(server.data["queryport"]) == 27016
+    assert int(server.data["queryport"]) != int(server.data["port"])
+
+
+def test_sync_server_config_enables_public_a2s_query(tmp_path):
+    server = DummyServer("foundry")
+    server.data.update({
+        "dir": str(tmp_path) + "/",
+        "port": 37200,
+        "queryport": 27015,
+        "servername": "AlphaGSM foundry",
+        "worldname": "foundry",
+    })
+    (tmp_path / "app.cfg").write_text(
+        "# keep me\nserver_password=only_friends\nserver_is_public=false\n",
+        encoding="utf-8",
+    )
+
+    mod.sync_server_config(server)
+
+    text = (tmp_path / "app.cfg").read_text(encoding="utf-8")
+    assert text.startswith("# keep me\n")
+    values = {}
+    for line in text.splitlines():
+        if not line.strip() or line.lstrip().startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        values[key] = value
+    assert values["server_is_public"] == "true"
+    assert values["server_query_port"] == "27015"
+    assert values["server_port"] == "37200"
+    assert values["server_name"] == "AlphaGSM foundry"
+    assert values["server_world_name"] == "foundry"
+    assert values["server_password"] == "only_friends"
+    assert "queryport" in mod.config_sync_keys
+
+
+def test_prestart_writes_public_query_config(tmp_path):
+    server = DummyServer("foundry")
+    server.data.update({
+        "dir": str(tmp_path) + "/",
+        "port": 3724,
+        "queryport": 27016,
+        "servername": "AlphaGSM foundry",
+        "worldname": "world",
+    })
+    mod.prestart(server)
+    text = (tmp_path / "app.cfg").read_text(encoding="utf-8")
+    assert "server_is_public=true" in text
+    assert "server_query_port=27016" in text
 
 
 def test_configure_ask_defaults(tmp_path, monkeypatch):
@@ -66,7 +108,18 @@ def test_install(tmp_path):
     server.data["exe_name"] = "FoundryDedicatedServer"
     server.data["Steam_AppID"] = 2915550
     server.data["Steam_anonymous_login_possible"] = True
+    (tmp_path / "FoundryDedicatedServer").write_text("")
     mod.install(server)
+
+
+def test_install_without_staged_tree_requires_byo(tmp_path):
+    server = DummyServer()
+    server.data["dir"] = str(tmp_path) + "/"
+    server.data["exe_name"] = "FoundryDedicatedServer"
+    server.data["Steam_AppID"] = 2915550
+    server.data["Steam_anonymous_login_possible"] = True
+    with pytest.raises(ServerError, match="ENABLED \\(BYO\\): foundryserver"):
+        mod.install(server)
 
 
 def test_update_with_restart(tmp_path):
@@ -105,6 +158,15 @@ def test_restart():
     assert server._started
 
 
+def test_get_query_address_uses_query_port_not_game_port(monkeypatch):
+    server = DummyServer()
+    server.data["port"] = 37200
+    server.data["queryport"] = 27015
+    monkeypatch.setattr(mod.runtime_module, "resolve_query_host", lambda current: "10.0.0.8")
+    assert mod.get_query_address(server) == ("10.0.0.8", 27015, "a2s")
+    assert mod.get_info_address(server) == ("10.0.0.8", 27015, "a2s")
+
+
 def test_get_start_command(tmp_path):
     server = DummyServer()
     server.data["dir"] = str(tmp_path) + "/"
@@ -117,6 +179,31 @@ def test_get_start_command(tmp_path):
     assert isinstance(cmd, list)
 
 
+def test_linux_windows_exe_starts_under_wine(tmp_path, monkeypatch):
+    if not mod.IS_LINUX:
+        pytest.skip("Wine wrap is Linux-only")
+    server = DummyServer()
+    server.data["dir"] = str(tmp_path) + "/"
+    server.data["exe_name"] = "FoundryDedicatedServer.exe"
+    server.data["wineprefix"] = str(tmp_path / "wineprefix")
+    server.data["port"] = 37200
+    server.data["servername"] = "AlphaGSM foundry"
+    server.data["worldname"] = "foundry"
+    (tmp_path / "FoundryDedicatedServer.exe").write_text("")
+    monkeypatch.setattr(
+        mod.proton,
+        "wrap_xvfb_command",
+        lambda command, wineprefix=None, prefer_proton=False: ["xvfb-run", *command],
+    )
+    cmd, cwd = mod.get_start_command(server)
+    assert cmd[0] == "env"
+    assert "SteamAppId=983870" in cmd
+    assert "xvfb-run" in cmd
+    assert "./FoundryDedicatedServer.exe" in cmd
+    assert "--port" in cmd
+    assert cwd == server.data["dir"]
+
+
 def test_get_start_command_missing_exe(tmp_path):
     server = DummyServer()
     server.data["dir"] = str(tmp_path) + "/"
@@ -124,14 +211,14 @@ def test_get_start_command_missing_exe(tmp_path):
     server.data["port"] = 27015
     server.data["servername"] = "test"
     server.data["worldname"] = "test"
-    with pytest.raises(ServerError):
+    with pytest.raises(ServerError, match="ENABLED \\(BYO\\): foundryserver"):
         mod.get_start_command(server)
 
 
 def test_do_stop():
     server = DummyServer()
     mod.do_stop(server, 0)
-    mod.screen.send_to_server.assert_called()
+    mod.runtime_module.send_to_server.assert_called()
 
 
 def test_status():
@@ -203,4 +290,3 @@ def test_checkvalue_backup():
     server = DummyServer()
     server.data["backup"] = {"profiles": {"default": {"targets": ["saves"]}}, "schedule": [("default", 0, "days")]}
     mod.checkvalue(server, ("backup", "profiles", "default", "targets"), "newsave")
-

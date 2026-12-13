@@ -2,6 +2,14 @@
 
 This guide covers the `vsserver` module in AlphaGSM.
 
+`vsserver` is currently `ENABLED (BYO)` on the documented Ubuntu 24.04 Linux
+baseline. The current GitHub integration lane still exercises both process and
+Docker runtime selection around that owned-mod-content prerequisite, while
+local runs remain process-backed by default unless you opt into the Docker
+backend.
+
+`query` and `info` use A2S.
+
 ## Requirements
 
 - `screen`
@@ -21,6 +29,12 @@ Run setup:
 ```bash
 alphagsm myvsserver setup
 ```
+
+`vsserver` is supported in `ENABLED (BYO)` mode. AlphaGSM can install the base
+HLDS runtime through SteamCMD, but Steam app `90` does not provide the Vampire
+Slayer mod payload. Before `start`, copy a complete owned Vampire Slayer
+content tree into `<install_dir>/vs/` so
+`<install_dir>/vs/maps/vs_frost.bsp` exists.
 
 Start it:
 
@@ -50,6 +64,15 @@ Setup configures:
 - SteamCMD downloads the server files
 - default configuration and backup settings
 
+Suggested flow:
+
+```bash
+alphagsm myvsserver create vsserver
+alphagsm myvsserver setup -n 27015 /path/to/vsserver
+# copy the full Vampire Slayer mod tree into /path/to/vsserver/vs/
+alphagsm myvsserver start
+```
+
 ## Useful Commands
 
 ```bash
@@ -61,6 +84,29 @@ alphagsm myvsserver backup
 
 - Module name: `vsserver`
 - Default port: 27015
+
+<!-- alphagsm-server-variables:start -->
+
+## Server variables
+
+After `create vsserver`, inspect or change these with `set`:
+
+```bash
+alphagsm myserver set --list
+alphagsm myserver set KEY --describe
+alphagsm myserver set KEY VALUE
+```
+
+| Key | Aliases | Type | What it does |
+| --- | --- | --- | --- |
+| `map` | gamemap, startmap, level, worldname | string | The currently selected map or level. Example: `vs_frost`. |
+| `maxplayers` | users | integer | Maximum number of player slots. Example: `16`. |
+| `port` | gameport | integer | The primary game port. Example: `27015`. |
+| `rconpassword` | rconpass, querypassword, query_administrator_password | string | Remote console password for administrative access. Stored as a secret. |
+| `servername` | hostname, name | string | The server's public name shown to players. Example: `AlphaGSM Vampire Slayer`. |
+| `serverpassword` | sv_password, password | string | Password required for players to join the server. Stored as a secret. |
+
+<!-- alphagsm-server-variables:end -->
 
 ## Developer Notes
 
@@ -94,3 +140,12 @@ alphagsm myvsserver backup
 - **Workshop support**: No
 - **Map install**: Copy `.bsp` files into `vs/maps/` and add to `vs/mapcycle.txt`.
 - **Mod install**: Use Metamod in `vs/dlls/` or AMX Mod X in `vs/addons/amxmodx/`.
+
+## BYO file helper
+
+Inspect this game's required files, source instructions and destinations with
+`alphagsm <server-name> assets requirements`; check the declared files with
+`alphagsm <server-name> assets check`. File checks do not establish game readiness.
+This helper checks known sentinels only and directs you to stage the complete
+compatible distribution manually; managed import is unavailable for this recipe.
+See [BYO files and private SteamCMD acquisition](../byo-files.md).

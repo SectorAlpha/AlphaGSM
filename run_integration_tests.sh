@@ -11,6 +11,16 @@ IT_DIR="${SCRIPT_DIR}/tests/integration_tests"
 PYTHON_BIN="${PYTHON_BIN:-python3}"
 export PYTHONPATH=".:src${PYTHONPATH:+:$PYTHONPATH}"
 
+if [[ -z "${ALPHAGSM_WORK_DIR:-}" && -d "${DEFAULT_INTEGRATION_WORK_DIR}" ]]; then
+    export ALPHAGSM_WORK_DIR="${DEFAULT_INTEGRATION_WORK_DIR}"
+fi
+
+if [[ -n "${ALPHAGSM_WORK_DIR:-}" ]]; then
+    mkdir -p "${ALPHAGSM_WORK_DIR}"
+    export TMPDIR="${ALPHAGSM_WORK_DIR}"
+    echo "=== Using integration work dir: ${ALPHAGSM_WORK_DIR} ==="
+fi
+
 echo "=== Running lint and unit coverage preflight ==="
 bash "${SCRIPT_DIR}/lint.sh"
 "${PYTHON_BIN}" -m pytest "${SCRIPT_DIR}/tests/unit_tests" \
@@ -60,10 +70,10 @@ FAIL_LIST=()
 cleanup_tmp() {
     # Remove pytest tmp dirs to free disk space after each test
     rm -rf /tmp/pytest-of-"$(whoami)"/pytest-*/
-    # Kill any leftover integration-test screen sessions
+    # Kill leftover integration sessions. An empty screen/grep result is normal.
     screen -ls 2>/dev/null | grep -oP 'AlphaGSM-IT#\S+' | while read -r sess; do
         screen -S "$sess" -X quit 2>/dev/null || true
-    done
+    done || true
 }
 
 echo "=== Running ${TOTAL} integration test file(s) one by one ==="
