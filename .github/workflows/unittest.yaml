@@ -252,6 +252,8 @@ jobs:
         run: dotnet --list-runtimes | grep -E '^Microsoft\.NETCore\.App 10\.0\.'
       - name: Install Proton-GE for Sons Of The Forest smoke coverage
         if: contains(matrix.scripts, 'tests/smoke_tests/run_sonsoftheforestserver.sh')
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           bash scripts/install_proton.sh proton
       - name: Set up Java
@@ -371,6 +373,8 @@ jobs:
         run: dotnet --list-runtimes | grep -E '^Microsoft\.NETCore\.App 10\.0\.'
       - name: Install Proton-GE for Sons Of The Forest smoke coverage
         if: contains(matrix.scripts, 'tests/smoke_tests/run_sonsoftheforestserver.sh')
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           bash scripts/install_proton.sh proton
       - name: Set up Java

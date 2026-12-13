@@ -90,3 +90,12 @@ def test_linux_unit_lanes_deselect_cases_assigned_to_native_windows(jobs, job_na
     command = step(job, step_name)["run"]
     assert 'pytest tests/unit_tests -' in command
     assert '-m "not native_windows"' in command
+
+
+@pytest.mark.parametrize('runner_class', ['standard', 'heavy'])
+def test_smoke_proton_setup_authenticates_both_release_metadata_clients(jobs, runner_class):
+    setup = step(jobs[f'smoke-test-{runner_class}'],
+                 'Install Proton-GE for Sons Of The Forest smoke coverage')
+    assert setup['env']['GITHUB_TOKEN'] == '${{ secrets.GITHUB_TOKEN }}'
+    assert setup['run'].strip() == 'bash scripts/install_proton.sh proton'
+    assert 'run_sonsoftheforestserver.sh' in setup['if']
