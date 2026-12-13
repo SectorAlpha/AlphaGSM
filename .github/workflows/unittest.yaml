@@ -158,18 +158,25 @@ jobs:
           ALPHAGSM_CI_GAME_TEST_PATHS: ${{ github.event_name == 'workflow_dispatch' && inputs.game_test_paths || '' }}
         run: |
           python3 scripts/ci_game_test_routing.py \
+            --manifest ci-routing.json \
             --event-name "$GITHUB_EVENT_NAME" \
             --base-sha "${{ github.event.pull_request.base.sha }}" \
             --head-sha "${{ github.event.pull_request.head.sha }}"
+
+      - name: Upload routing manifest
+        uses: ./.github/actions/upload-test-artifact
+        with:
+          name: ci-routing-manifest
+          path: ci-routing.json
 
   discover-smoke-tests:
     runs-on: ubuntu-24.04
     needs: [unit-test, lint, coverage, classify-changes]
     outputs:
-      standard_matrix: ${{ steps.forward.outputs.standard_matrix }}
-      heavy_matrix: ${{ steps.forward.outputs.heavy_matrix }}
-      has_standard_tests: ${{ steps.forward.outputs.has_standard_tests }}
-      has_heavy_tests: ${{ steps.forward.outputs.has_heavy_tests }}
+      standard_matrix: ${{ needs.classify-changes.outputs.smoke_standard_matrix }}
+      heavy_matrix: ${{ needs.classify-changes.outputs.smoke_heavy_matrix }}
+      has_standard_tests: ${{ needs.classify-changes.outputs.has_smoke_standard_tests }}
+      has_heavy_tests: ${{ needs.classify-changes.outputs.has_smoke_heavy_tests }}
     steps:
       - id: forward
         name: Forward Linux game smoke matrix
@@ -177,10 +184,6 @@ jobs:
           echo "Linux game smoke mode: ${{ needs.classify-changes.outputs.game_test_mode }}"
           echo "Standard smoke tests selected: ${{ needs.classify-changes.outputs.has_smoke_standard_tests }}"
           echo "Heavy smoke tests selected: ${{ needs.classify-changes.outputs.has_smoke_heavy_tests }}"
-          echo 'standard_matrix=${{ needs.classify-changes.outputs.smoke_standard_matrix }}' >> "$GITHUB_OUTPUT"
-          echo 'heavy_matrix=${{ needs.classify-changes.outputs.smoke_heavy_matrix }}' >> "$GITHUB_OUTPUT"
-          echo 'has_standard_tests=${{ needs.classify-changes.outputs.has_smoke_standard_tests }}' >> "$GITHUB_OUTPUT"
-          echo 'has_heavy_tests=${{ needs.classify-changes.outputs.has_smoke_heavy_tests }}' >> "$GITHUB_OUTPUT"
 
   smoke-test-standard:
     runs-on: ubuntu-24.04
@@ -427,10 +430,10 @@ jobs:
     runs-on: ubuntu-24.04
     needs: [unit-test, lint, coverage, classify-changes]
     outputs:
-      standard_matrix: ${{ steps.forward.outputs.standard_matrix }}
-      heavy_matrix: ${{ steps.forward.outputs.heavy_matrix }}
-      has_standard_tests: ${{ steps.forward.outputs.has_standard_tests }}
-      has_heavy_tests: ${{ steps.forward.outputs.has_heavy_tests }}
+      standard_matrix: ${{ needs.classify-changes.outputs.integration_standard_matrix }}
+      heavy_matrix: ${{ needs.classify-changes.outputs.integration_heavy_matrix }}
+      has_standard_tests: ${{ needs.classify-changes.outputs.has_integration_standard_tests }}
+      has_heavy_tests: ${{ needs.classify-changes.outputs.has_integration_heavy_tests }}
     steps:
       - id: forward
         name: Forward Linux game integration matrix
@@ -438,10 +441,6 @@ jobs:
           echo "Linux game integration mode: ${{ needs.classify-changes.outputs.game_test_mode }}"
           echo "Standard integration tests selected: ${{ needs.classify-changes.outputs.has_integration_standard_tests }}"
           echo "Heavy integration tests selected: ${{ needs.classify-changes.outputs.has_integration_heavy_tests }}"
-          echo 'standard_matrix=${{ needs.classify-changes.outputs.integration_standard_matrix }}' >> "$GITHUB_OUTPUT"
-          echo 'heavy_matrix=${{ needs.classify-changes.outputs.integration_heavy_matrix }}' >> "$GITHUB_OUTPUT"
-          echo 'has_standard_tests=${{ needs.classify-changes.outputs.has_integration_standard_tests }}' >> "$GITHUB_OUTPUT"
-          echo 'has_heavy_tests=${{ needs.classify-changes.outputs.has_integration_heavy_tests }}' >> "$GITHUB_OUTPUT"
 
   build-integration-image:
     runs-on: ubuntu-24.04
@@ -1143,11 +1142,21 @@ jobs:
           pattern: "integration-results-*"
           path: artifacts
           merge-multiple: false
+      - name: Download routing manifest
+        uses: actions/download-artifact@v4
+        with:
+          name: ci-routing-manifest
+          path: ci-metadata
       - name: Collect failed integration cases
         id: collect
-        env:
-          CI_ROUTING_JSON: ${{ toJson(needs.classify-changes.outputs) }}
-        run: python3 scripts/collect_integration_rechecks.py artifacts --github-output "$GITHUB_OUTPUT"
+        run: >-
+          python3 scripts/collect_integration_rechecks.py artifacts --github-output "$GITHUB_OUTPUT"
+          --routing-manifest ci-metadata/ci-routing.json --manifest ci-rechecks.json
+      - name: Upload recheck manifest
+        uses: ./.github/actions/upload-test-artifact
+        with:
+          name: ci-rechecks-manifest
+          path: ci-rechecks.json
 
   integration-flake-recheck:
     runs-on: ${{ fromJson(matrix.runner_class == 'heavy' && (vars.ALPHAGSM_HEAVY_RUNNER_LABELS_JSON || '["ubuntu-24.04"]') || '["ubuntu-24.04"]') }}
@@ -1250,7 +1259,48 @@ jobs:
           pattern: "*-results-*"
           path: artifacts
           merge-multiple: false
+      - name: Download routing manifest
+        uses: actions/download-artifact@v4
+        with:
+          name: ci-routing-manifest
+          path: ci-metadata
+      - name: Download recheck manifest
+        uses: actions/download-artifact@v4
+        with:
+          name: ci-rechecks-manifest
+          path: ci-metadata
       - name: Validate required jobs and summarize test results
+        if: always()
         env:
-          CI_NEEDS_JSON: ${{ toJson(needs) }}
-        run: python3 scripts/summarize_tests.py artifacts
+          CI_JOB_RESULTS_JSON: >-
+            {
+              "build": "${{ needs.build.result }}",
+              "lint": "${{ needs.lint.result }}",
+              "unit-test": "${{ needs.unit-test.result }}",
+              "windows-native-unit": "${{ needs.windows-native-unit.result }}",
+              "coverage": "${{ needs.coverage.result }}",
+              "binary-build-smoke": "${{ needs.binary-build-smoke.result }}",
+              "classify-changes": "${{ needs.classify-changes.result }}",
+              "discover-smoke-tests": "${{ needs.discover-smoke-tests.result }}",
+              "discover-integration-tests": "${{ needs.discover-integration-tests.result }}",
+              "build-integration-image": "${{ needs.build-integration-image.result }}",
+              "build-java-runtime": "${{ needs.build-java-runtime.result }}",
+              "build-quake-linux-runtime": "${{ needs.build-quake-linux-runtime.result }}",
+              "build-simple-tcp-runtime": "${{ needs.build-simple-tcp-runtime.result }}",
+              "build-steamcmd-linux-runtime": "${{ needs.build-steamcmd-linux-runtime.result }}",
+              "build-wine-proton-runtime": "${{ needs.build-wine-proton-runtime.result }}",
+              "smoke-test-standard": "${{ needs.smoke-test-standard.result }}",
+              "smoke-test-heavy": "${{ needs.smoke-test-heavy.result }}",
+              "integration-test-standard": "${{ needs.integration-test-standard.result }}",
+              "integration-test-heavy": "${{ needs.integration-test-heavy.result }}",
+              "backend-smoke-test": "${{ needs.backend-smoke-test.result }}",
+              "backend-integration-test": "${{ needs.backend-integration-test.result }}",
+              "windows-minecraft-integration": "${{ needs.windows-minecraft-integration.result }}",
+              "macos-minecraft-integration": "${{ needs.macos-minecraft-integration.result }}",
+              "collect-integration-rechecks": "${{ needs.collect-integration-rechecks.result }}",
+              "integration-flake-recheck": "${{ needs.integration-flake-recheck.result }}"
+            }
+        run: >-
+          python3 scripts/summarize_tests.py artifacts
+          --routing-manifest ci-metadata/ci-routing.json
+          --recheck-manifest ci-metadata/ci-rechecks.json

@@ -76,7 +76,8 @@ def test_native_windows_lane_is_called_and_required_by_summary(jobs):
     assert download["with"]["pattern"] == "*-results-*"
     assert download["with"]["merge-multiple"] == "false"
     validate = step(summary, "Validate required jobs and summarize test results")
-    assert validate["env"]["CI_NEEDS_JSON"] == "${{ toJson(needs) }}"
+    assert '"windows-native-unit": "${{ needs.windows-native-unit.result }}"' in validate["env"]["CI_JOB_RESULTS_JSON"]
+    assert "toJson(needs)" not in validate["env"]["CI_JOB_RESULTS_JSON"]
 
 
 @pytest.mark.parametrize("job_name,step_name", [

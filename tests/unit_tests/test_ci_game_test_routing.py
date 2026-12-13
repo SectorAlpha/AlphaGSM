@@ -3374,3 +3374,31 @@ def test_required_workshop_servers_collect_both_native_runtime_lanes(test_name):
         (test_path, "process"), (test_path, "docker"),
     ]
     assert test_path not in routing.DOCKER_DEFAULT_RUNTIME_TESTS
+
+
+def test_routing_producer_writes_versioned_manifest_and_preserves_dispatch_outputs(tmp_path, monkeypatch):
+    routing = load_routing_module()
+    manifest = tmp_path / 'routing.json'
+    output = tmp_path / 'github-output'
+    monkeypatch.setattr('sys.argv', ['routing', '--event-name', 'schedule', '--manifest', str(manifest),
+                                   '--github-output', str(output)])
+    assert routing.main() == 0
+    saved = json.loads(manifest.read_text())
+    assert saved['schema_version'] == 1
+    expected = routing.build_outputs_for_event('schedule')
+    assert saved['outputs'] == expected
+    assert dict(line.split('=', 1) for line in output.read_text().splitlines()) == expected
+
+
+def test_workflow_only_transports_matrix_metadata_as_files_or_actions_outputs():
+    text = WORKFLOW_PATH.read_text()
+    assert 'CI_NEEDS_JSON' not in text
+    assert 'CI_ROUTING_JSON' not in text
+    assert 'toJson(needs)' not in text
+    assert 'name: ci-routing-manifest' in text
+    assert 'name: ci-rechecks-manifest' in text
+    assert '--manifest ci-routing.json' in text
+    assert '--manifest ci-rechecks.json' in text
+    for line in text.splitlines():
+        if 'echo ' in line:
+            assert '_matrix }}' not in line
