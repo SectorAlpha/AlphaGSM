@@ -195,3 +195,50 @@ def test_hard_wipe_removes_recovery_after_success_or_cancellation(
         monkeypatch.setattr(worlds.tempfile, "mkdtemp", lambda **kwargs: str(recovery))
         Server.wipe(world_server, yes=yes, mode="hard")
         assert not recovery.exists()
+
+
+@pytest.mark.parametrize("interrupt", [False, True])
+def test_hard_wipe_with_protected_install_parent_uses_external_recovery(
+        world_server, tmp_path, monkeypatch, capsys, interrupt):
+    import server.worlds as worlds
+    recovery = tmp_path.parent / (tmp_path.name + "-external-recovery")
+    mkdir = worlds.tempfile.mkdtemp
+    def stage_recovery(**kwargs):
+        if kwargs.get("dir") == tmp_path.parent:
+            raise PermissionError("shared install parent is read-only")
+        assert "dir" not in kwargs
+        return mkdir(dir=tmp_path.parent, prefix=recovery.name)
+    monkeypatch.setattr(worlds.tempfile, "mkdtemp", stage_recovery)
+    world_server.module.get_hard_wipe_preserve_paths = lambda server: ["server.properties"]
+    def install(server):
+        (tmp_path / "binary").write_bytes(b"new payload")
+        if interrupt:
+            raise KeyboardInterrupt
+    world_server.module.install = install
+    if interrupt:
+        with pytest.raises(KeyboardInterrupt):
+            Server.wipe(world_server, yes=True, mode="hard")
+        retained = list(tmp_path.parent.glob(recovery.name + "*"))
+        assert len(retained) == 1
+        assert (retained[0] / "server.properties").read_bytes() == b"configuration"
+        assert str(retained[0]) in capsys.readouterr().out
+    else:
+        Server.wipe(world_server, yes=True, mode="hard")
+        assert not list(tmp_path.parent.glob(recovery.name + "*"))
+    assert (tmp_path / "server.properties").read_bytes() == b"configuration"
+
+
+def test_hard_wipe_rejects_temporary_fallback_inside_the_installation(
+        world_server, tmp_path, monkeypatch):
+    import server.worlds as worlds
+    def stage_recovery(**kwargs):
+        if "dir" in kwargs:
+            raise PermissionError("shared install parent is read-only")
+        recovery = tmp_path / "unsafe-temporary"
+        recovery.mkdir()
+        return str(recovery)
+    monkeypatch.setattr(worlds.tempfile, "mkdtemp", stage_recovery)
+    world_server.module.install = lambda server: pytest.fail("must not delete or install")
+    with pytest.raises(ServerError, match="outside"):
+        Server.wipe(world_server, yes=True, mode="hard")
+    assert (tmp_path / "server.properties").read_bytes() == b"configuration"

@@ -163,6 +163,21 @@ def _clear_install_directory(root):
             shutil.rmtree(child)
 
 
+
+def _recovery_directory(root):
+    """Stage beside the install when permitted, otherwise use the user's temp root."""
+    try:
+        directory = tempfile.mkdtemp(prefix=".alphagsm-hard-wipe-", dir=root.parent)
+    except PermissionError:
+        # A user may own /srv/game while its shared /srv parent is protected.
+        directory = tempfile.mkdtemp(prefix=".alphagsm-hard-wipe-")
+    staged = Path(directory)
+    if staged.resolve().is_relative_to(root):
+        shutil.rmtree(staged)
+        raise ServerError("Hard-wipe recovery must be staged outside the installation directory.")
+    return staged
+
+
 def hard_wipe(server, *, yes=False):
     """Reinstall server files and put declared configuration back afterwards."""
 
@@ -171,7 +186,7 @@ def hard_wipe(server, *, yes=False):
     if not callable(install):
         raise ServerError("Hard wipe is not supported for this server type.")
     root = _install_root(server)
-    staged_root = Path(tempfile.mkdtemp(prefix=".alphagsm-hard-wipe-", dir=root.parent))
+    staged_root = _recovery_directory(root)
     destructive_started = False
     completed = False
     try:
