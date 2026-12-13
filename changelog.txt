@@ -7,6 +7,15 @@ server support, CI, packaging, or workflow defaults.
 Historical detail lives in git history. Keep this file focused on release-facing notes and
  high-level milestones.
 
+2026-12-13
+- CI: pass routing and recheck metadata between jobs as versioned file manifests, keeping required-job statuses compact so scheduled summaries avoid E2BIG failures.
+- Wreckfest Workshop evidence accepts the observed trailing native prompt after a complete registry row while retaining exact current-event matching and bounds.
+- Recovery: retain hard-wipe configuration copies after interruption or restoration failure and report their durable recovery location.
+- Backups: publish successful archives atomically, report archiver failures and retain prior backups until a new archive is available.
+- ZIP downloads accept harmless current-directory entries while still rejecting normalized collisions and unsafe paths.
+- Valve and TF2 setup repair dangling Steam SDK links after SteamCMD moves while preserving usable operator libraries.
+- TShock setup honors an exact release tag and rejects unavailable versions instead of silently installing latest.
+
 2026-12-07
 - Heat: disable the shipped legacy Steam OpenSSL SHA path in its Linux Wine runtime, restoring native Steam login on affected Intel CPUs.
 - CI: pass the supplied ephemeral GitHub token into Proton release discovery through its optional BuildKit secret mount.

@@ -41,6 +41,7 @@ import subprocess as sp
 import os
 import datetime
 import calendar
+import tempfile
 from utils.settings import settings
 
 BACKUPDIR = settings.user.getsection("backup").get("directory", "backup")
@@ -148,18 +149,10 @@ def backup(dir, config, profile=None):
     targetname = os.path.join(
         BACKUPDIR, profile + " " + now.strftime(TIMESTAMPFORMAT) + ".zip"
     )
-    cmd = (
-        ["zip", "-ry", targetname]
-        + data["targets"]
-        + ["-x", os.path.join(BACKUPDIR, "*")]
-    )
-    if "exclusions" in data and len(data["exclusions"]) > 0:
-        cmd += data["exclusions"]
-    try:
-        sp.check_call(cmd, cwd=dir)
-    except sp.CalledProcessError as ex:
-        print("Error backing up the server")
-        return
+    # Keep partial archives hidden and on the same filesystem as publication.
+    with tempfile.TemporaryDirectory(prefix=".alphagsm-backup-", dir=os.path.join(dir, BACKUPDIR)) as staging:
+        temporary = os.path.abspath(os.path.join(staging, "archive.zip"))
+        _create_archive(dir, data, temporary, targetname)
 
     for tag, files in backups.items():
         profile = getprofiledata(config, tag)
@@ -174,6 +167,22 @@ def backup(dir, config, profile=None):
             else:
                 # sorted by date so can't have "newer" ones be older
                 break
+
+
+def _create_archive(directory, data, temporary, targetname):
+    """Publish an archive only after the archiver exits successfully."""
+    cmd = (
+        ["zip", "-ry", temporary]
+        + data["targets"]
+        + ["-x", os.path.join(BACKUPDIR, "*")]
+    )
+    if "exclusions" in data and len(data["exclusions"]) > 0:
+        cmd += data["exclusions"]
+    try:
+        sp.check_call(cmd, cwd=directory)
+        os.replace(temporary, os.path.join(directory, targetname))
+    except (sp.CalledProcessError, OSError) as exc:
+        raise BackupError("Error backing up the server") from exc
 
 
 def checkdatavalue(data, key, *value):

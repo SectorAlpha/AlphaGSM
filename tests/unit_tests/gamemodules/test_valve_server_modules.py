@@ -1059,3 +1059,59 @@ def test_asrd_process_command_relays_wine_and_rejects_a_direct_windows_launch(tm
     assert native[native.index("/usr/bin/wine") + 1] == "./srcds_console.exe"
     assert native[native.index("+exec") + 1] == server.data["server_cfg"]
     assert directory == native_directory
+
+
+@pytest.mark.parametrize("module_id", ["shared", "teamfortress2"])
+@pytest.mark.parametrize("state", ["dangling", "file", "working-link", "missing-source"])
+def test_sdk_client_repair_preserves_usable_operator_libraries(tmp_path, monkeypatch, module_id, state):
+    import utils.valve_server as valve
+    import gamemodules.teamfortress2 as tf2
+    steamcmd_root = tmp_path / "moved-steamcmd"
+    monkeypatch.setattr(valve.steamcmd, "STEAMCMD_DIR", str(steamcmd_root))
+    targets = []
+    for arch, key in (("32", "STEAMCLIENT_32_DST"), ("64", "STEAMCLIENT_DST")):
+        source = steamcmd_root / f"linux{arch}/steamclient.so"
+        source.parent.mkdir(parents=True)
+        if state != "missing-source":
+            source.write_bytes(b"downloaded library")
+        target = tmp_path / f"sdk{arch}/steamclient.so"
+        target.parent.mkdir()
+        operator = tmp_path / f"operator-{arch}.so"
+        operator.write_bytes(b"operator library")
+        if state == "file":
+            target.write_bytes(b"operator library")
+        else:
+            target.symlink_to(operator if state == "working-link" else tmp_path / "old-steamcmd" / arch)
+        monkeypatch.setattr(valve, key, str(target))
+        if arch == "64":
+            monkeypatch.setattr(tf2, key, str(target))
+        targets.append(target)
+    if module_id == "shared":
+        valve._ensure_steamclient_link()
+    else:
+        tf2.prestart(SimpleNamespace(data={"mods": {"enabled": False}}))
+        targets = targets[1:]
+    for target in targets:
+        if state == "missing-source":
+            assert target.is_symlink() and not target.exists()
+        else:
+            expected = b"downloaded library" if state == "dangling" else b"operator library"
+            assert target.read_bytes() == expected
+
+
+@pytest.mark.parametrize("arch", ["32", "64"])
+def test_concurrent_sdk_setups_keep_a_valid_library(tmp_path, monkeypatch, arch):
+    from concurrent.futures import ThreadPoolExecutor
+    import utils.valve_server as valve
+    source = tmp_path / f"moved/linux{arch}/steamclient.so"
+    source.parent.mkdir(parents=True)
+    source.write_bytes(b"sdk")
+    target = tmp_path / f"sdk{arch}/steamclient.so"
+    target.parent.mkdir()
+    target.symlink_to(tmp_path / "previous-location")
+    monkeypatch.setattr(valve.steamcmd, "STEAMCMD_DIR", str(tmp_path / "moved"))
+    monkeypatch.setattr(valve, "STEAMCLIENT_DST", str(tmp_path / "sdk64/steamclient.so"))
+    monkeypatch.setattr(valve, "STEAMCLIENT_32_DST", str(tmp_path / "sdk32/steamclient.so"))
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(lambda _: valve._ensure_steamclient_link(), range(32)))
+    assert target.read_bytes() == b"sdk"

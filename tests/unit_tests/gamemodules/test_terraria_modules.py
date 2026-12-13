@@ -1,3 +1,5 @@
+import pytest
+from server import ServerError
 import tarfile
 
 import gamemodules.terraria.common as terraria_common
@@ -146,7 +148,7 @@ def test_terraria_vanilla_configure_sets_defaults(tmp_path, monkeypatch):
 def test_tshock_configure_sets_native_defaults(tmp_path, monkeypatch):
     server = DummyServer("shock")
     monkeypatch.setattr(
-        tshock, "resolve_tshock_download", lambda: ("v5.2.3", "http://example.com/tshock.zip")
+        tshock, "resolve_tshock_download", lambda version=None: ("v5.2.3", "http://example.com/tshock.zip")
     )
 
     tshock.configure(server, ask=False, port=7778, dir=str(tmp_path))
@@ -458,3 +460,38 @@ def test_windows_vanilla_config_selects_native_executable_and_input(tmp_path, mo
     vanilla.configure(server, False, 7777, str(tmp_path), url="https://example.invalid/terraria.zip")
     assert server.data["exe_name"] == "Windows/TerrariaServer.exe"
     assert vanilla.get_process_input_encoding(server) == "utf-16-le"
+
+
+@pytest.mark.parametrize("requested", [None, "latest", "v5.2.3"])
+def test_tshock_configure_resolves_the_selected_release(tmp_path, monkeypatch, requested):
+    calls = []
+    def release(url):
+        calls.append(url)
+        version = "v5.2.3" if "/tags/" in url else "v6.1.0"
+        return {"tag_name": version, "assets": [{"name": "TShock-linux-x64-release.zip",
+                "browser_download_url": "https://example.com/" + version + ".zip"}]}
+    monkeypatch.setattr(terraria_common_impl, "_read_json", release)
+    server = DummyServer("shock")
+    tshock.configure(server, False, port=7778, dir=str(tmp_path), version=requested)
+    expected = "v5.2.3" if requested == "v5.2.3" else "v6.1.0"
+    assert server.data["version"] == expected
+    assert server.data["url"] == "https://example.com/" + expected + ".zip"
+    assert calls == [terraria_common_impl.TSHOCK_LATEST_RELEASE_API.replace(
+        "/latest", "/tags/v5.2.3") if requested == "v5.2.3" else terraria_common_impl.TSHOCK_LATEST_RELEASE_API]
+
+
+@pytest.mark.parametrize("failure", ["not-found", "wrong-tag", "no-assets"])
+def test_tshock_unavailable_pinned_version_never_falls_back_to_latest(tmp_path, monkeypatch, failure):
+    calls = []
+    def release(url):
+        calls.append(url)
+        if failure == "not-found":
+            raise OSError("HTTP 404")
+        return {"tag_name": "v6.1.0" if failure == "wrong-tag" else "v5.2.3", "assets": []}
+    monkeypatch.setattr(terraria_common_impl, "_read_json", release)
+    server = DummyServer("shock")
+    with pytest.raises(ServerError):
+        tshock.configure(server, False, port=7778, dir=str(tmp_path), version="v5.2.3")
+    assert len(calls) == 1
+    assert calls[0].endswith("/tags/v5.2.3")
+    assert not server.data

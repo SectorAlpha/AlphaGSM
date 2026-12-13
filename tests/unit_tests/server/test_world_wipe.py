@@ -1,5 +1,6 @@
 """World deletion must preview, confirm, and stay within the installation."""
 
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -146,3 +147,51 @@ def test_wipe_empty_plan_needs_no_confirmation(world_server, monkeypatch, capsys
     monkeypatch.setattr("builtins.input", lambda prompt: pytest.fail("unexpected prompt"))
     Server.wipe(world_server)
     assert "No world" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("failure", ["clear", "install", "restore"])
+def test_hard_wipe_keeps_durable_recovery_after_destructive_failure(
+        world_server, tmp_path, monkeypatch, capsys, failure):
+    import server.worlds as worlds
+    recovery = tmp_path.parent / (tmp_path.name + "-recovery")
+    recovery.mkdir()
+    def stage_recovery(**kwargs):
+        assert kwargs["dir"] == tmp_path.parent
+        return str(recovery)
+    monkeypatch.setattr(worlds.tempfile, "mkdtemp", stage_recovery)
+    world_server.module.get_hard_wipe_preserve_paths = lambda server: ["server.properties"]
+    world_server.module.install = lambda server: None
+    if failure == "clear":
+        def interrupt_clear(root):
+            (root / "server.properties").unlink()
+            raise KeyboardInterrupt
+        monkeypatch.setattr(worlds, "_clear_install_directory", interrupt_clear)
+    elif failure == "install":
+        def interrupt_install(server):
+            raise KeyboardInterrupt
+        world_server.module.install = interrupt_install
+    else:
+        original_copy = worlds.shutil.copy2
+        def fail_restore(source, destination, *args, **kwargs):
+            if Path(source).is_relative_to(recovery):
+                raise OSError("restore disk full")
+            return original_copy(source, destination, *args, **kwargs)
+        monkeypatch.setattr(worlds.shutil, "copy2", fail_restore)
+    with pytest.raises((KeyboardInterrupt, OSError)):
+        Server.wipe(world_server, yes=True, mode="hard")
+    assert (recovery / "server.properties").read_bytes() == b"configuration"
+    assert str(recovery) in capsys.readouterr().out
+
+
+def test_hard_wipe_removes_recovery_after_success_or_cancellation(
+        world_server, tmp_path, monkeypatch):
+    import server.worlds as worlds
+    world_server.module.install = lambda server: None
+    world_server.module.get_hard_wipe_preserve_paths = lambda server: ["server.properties"]
+    monkeypatch.setattr("builtins.input", lambda prompt: "no")
+    for yes in (False, True):
+        recovery = tmp_path.parent / (tmp_path.name + "-recovery")
+        recovery.mkdir()
+        monkeypatch.setattr(worlds.tempfile, "mkdtemp", lambda **kwargs: str(recovery))
+        Server.wipe(world_server, yes=yes, mode="hard")
+        assert not recovery.exists()

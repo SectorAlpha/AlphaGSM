@@ -368,3 +368,10 @@ def test_streaming_module_command_uses_native_status_and_plain_logs(cli):
     assert payload(cli, "mod-state", "probe")["desired"]["curated"]
     removed = payload(cli, "mod-state", "probe", "remove", "curated", "0")
     assert removed["desired"]["curated"] == []
+
+
+def test_tshock_guided_version_describes_an_exact_release_tag(cli):
+    requirement = payload(cli, "game-requirements", "terraria.tshock")
+    version = next(field for field in requirement["fields"] if field["key"] == "version")
+    assert version["label"] == "TShock release tag"
+    assert "latest" in version["description"]

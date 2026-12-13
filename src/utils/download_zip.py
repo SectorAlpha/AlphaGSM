@@ -21,9 +21,12 @@ def _portable_parts(info):
     parts = info.orig_filename.removesuffix("/").split("/")
     if info.orig_filename != info.filename or "\\" in info.orig_filename:
         raise DownloaderError("Unsafe ZIP archive path")
+    parts = tuple(part for part in parts if part != ".")
     for part in parts:
         _check_component(part)
-    return tuple(parts)
+    if not parts and not info.is_dir():
+        raise DownloaderError("Unsafe ZIP archive path")
+    return parts
 
 
 def _check_component(part):

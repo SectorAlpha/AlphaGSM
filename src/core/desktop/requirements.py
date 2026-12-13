@@ -219,7 +219,10 @@ def inspect(module_id):
                     manual = manual or required
             for option in spec.options:
                 if option.keyword == "version" and "version" in option.longforms and option.argument is not None and option.conversion is str and "version" in parameters:
-                    fields.append({"key": "version", "label": "Game version", "description": option.description,
+                    label = "TShock release tag" if canonical == "terraria.tshock" else "Game version"
+                    description = ("Exact upstream release tag, or latest. Unavailable tags fail without installing another release."
+                                   if canonical == "terraria.tshock" else option.description)
+                    fields.append({"key": "version", "label": label, "description": description,
                                    "valueType": "string", "required": False})
                 elif option.keyword != "eula":
                     unsupported.append(str(option.keyword))

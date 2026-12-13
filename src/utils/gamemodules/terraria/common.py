@@ -10,6 +10,7 @@ import re
 import shutil
 import tarfile
 import urllib.request
+import urllib.parse
 
 import downloader
 from server import ServerError
@@ -108,8 +109,19 @@ def resolve_terraria_download(version=None):
     return version, TERRARIA_DOWNLOAD_TEMPLATE % (tag,)
 
 
-def resolve_tshock_download():
-    release_data = _read_json(TSHOCK_LATEST_RELEASE_API)
+def resolve_tshock_download(version=None):
+    """Resolve the selected release tag without silently substituting latest."""
+    pinned = version not in (None, "", "latest")
+    api = TSHOCK_LATEST_RELEASE_API
+    if pinned:
+        api = api.rsplit("/", 1)[0] + "/tags/" + urllib.parse.quote(str(version), safe="")
+    try:
+        release_data = _read_json(api)
+    except (OSError, ValueError, TypeError) as exc:
+        raise ServerError("Unable to resolve TShock release: " + str(version or "latest")) from exc
+    tag = release_data.get("tag_name")
+    if not tag or (pinned and tag != version):
+        raise ServerError("TShock release does not match selected version: " + str(version))
     assets = release_data.get("assets", [])
     zip_assets = []
     for asset in assets:

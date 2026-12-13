@@ -77,3 +77,22 @@ def test_external_cache_content_cannot_be_an_archive_link_target(tmp_path):
     with pytest.raises(download_zip.DownloaderError, match="target is missing"):
         download_zip.extract_release_zip(tmp_path / "game.zip", tmp_path)
     assert not (tmp_path / "alias").exists()
+
+
+@pytest.mark.parametrize("name", ["./server.cfg", "././server.cfg", "config/./server.cfg"])
+def test_current_directory_components_extract_normally(tmp_path, name):
+    with zipfile.ZipFile(tmp_path / "game.zip", "w") as archive:
+        write_member(archive, "./", b"", stat.S_IFDIR)
+        write_member(archive, name, b"configuration")
+    download_zip.extract_release_zip(tmp_path / "game.zip", tmp_path)
+    assert (tmp_path / name).read_bytes() == b"configuration"
+
+
+@pytest.mark.parametrize("second", ["server.cfg", "././server.cfg", "SERVER.cfg"])
+def test_normalized_current_directory_paths_still_reject_collisions(tmp_path, second):
+    with zipfile.ZipFile(tmp_path / "game.zip", "w") as archive:
+        write_member(archive, "./server.cfg", b"one")
+        write_member(archive, second, b"two")
+    with pytest.raises(download_zip.DownloaderError):
+        download_zip.extract_release_zip(tmp_path / "game.zip", tmp_path)
+    assert not (tmp_path / "server.cfg").exists()

@@ -171,7 +171,9 @@ def hard_wipe(server, *, yes=False):
     if not callable(install):
         raise ServerError("Hard wipe is not supported for this server type.")
     root = _install_root(server)
-    staged_root = Path(tempfile.mkdtemp(prefix="alphagsm-hard-wipe-"))
+    staged_root = Path(tempfile.mkdtemp(prefix=".alphagsm-hard-wipe-", dir=root.parent))
+    destructive_started = False
+    completed = False
     try:
         copied = _stage_preserved_paths(root, _preserve_paths(server), staged_root)
         print("Hard wipe for %s reinstalls server files." % server.name)
@@ -190,13 +192,17 @@ def hard_wipe(server, *, yes=False):
                 print("Hard wipe cancelled.")
                 return
         _require_stopped(server)
-        _clear_install_directory(root)
+        destructive_started = True
         try:
+            _clear_install_directory(root)
             install(server)
-        except Exception:
+        finally:
+            # Ctrl-C and partial clearing must restore configuration too.
             _restore_preserved_paths(staged_root, root, copied)
-            raise
-        _restore_preserved_paths(staged_root, root, copied)
+        completed = True
         print("Hard wipe complete.")
     finally:
-        shutil.rmtree(staged_root, ignore_errors=True)
+        if completed or not destructive_started:
+            shutil.rmtree(staged_root, ignore_errors=True)
+        else:
+            print("Hard wipe incomplete. Preserved configuration recovery directory: " + str(staged_root))

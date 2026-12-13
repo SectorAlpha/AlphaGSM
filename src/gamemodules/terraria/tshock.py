@@ -84,7 +84,7 @@ def configure(
     """Collect and store configuration values for a TShock server."""
 
     if url is None:
-        version, url = resolve_tshock_download()
+        version, url = resolve_tshock_download(version)
     result = configure_base(
         server,
         ask,

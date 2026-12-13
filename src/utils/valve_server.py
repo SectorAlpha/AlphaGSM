@@ -15,6 +15,7 @@ from server.settable_keys import KeyResolutionError, SettingSpec, resolve_reques
 import server.runtime as runtime_module
 from utils.backups import backups as backup_utils
 from utils.fileutils import make_empty_file
+from utils.state_io import state_lock
 from utils.simple_kv_config import rewrite_space_config, rewrite_single_token_space_config
 from utils.gamemodules import common as gamemodule_common
 from utils.settings import settings
@@ -301,15 +302,27 @@ def _ensure_steamclient_link():
         ("linux32", STEAMCLIENT_32_DST),
     ):
         steamclient_src = os.path.join(steamcmd.STEAMCMD_DIR, src_subdir, "steamclient.so")
-        steamclient_dir = os.path.dirname(dst_path)
-        if not os.path.isfile(steamclient_src) or os.path.lexists(dst_path):
-            continue
-        os.makedirs(steamclient_dir, exist_ok=True)
+        ensure_steamclient_link(steamclient_src, dst_path)
+
+
+def ensure_steamclient_link(source, destination):
+    """Repair missing SDK clients while preserving working operator libraries."""
+    if not os.path.isfile(source) or os.path.exists(destination):
+        return
+    directory = os.path.dirname(destination)
+    os.makedirs(directory, exist_ok=True)
+    # Lock a stable sibling path: resolving a dangling link would change its
+    # lock identity after repair. The OS releases this lock on interruption.
+    with state_lock(os.path.join(directory, ".alphagsm-sdk")):
+        if not os.path.isfile(source) or os.path.exists(destination):
+            return
+        if os.path.islink(destination):
+            os.unlink(destination)
         try:
-            os.symlink(steamclient_src, dst_path)
+            os.symlink(os.path.abspath(source), destination)
         except FileExistsError:
-            # Another Steam client or server setup may have created it meanwhile.
-            continue
+            # A non-AlphaGSM Steam client may have created it meanwhile.
+            pass
 
 
 def _write_runtime_steam_appid(server, app_id):

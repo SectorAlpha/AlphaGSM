@@ -11,6 +11,7 @@ import utils.steamcmd as steamcmd
 from server import ServerError
 from utils.simple_kv_config import rewrite_space_config as updateconfig
 from utils.valve_server import (
+    ensure_steamclient_link,
     send_console_command_and_collect_response,
     integration_source_server_config,
     source_console_status,
@@ -237,16 +238,7 @@ def prestart(server, *args, **kwargs):
         _package_override('apply_configured_mods', apply_configured_mods)(server)
     steamclient_src = os.path.join(steamcmd.STEAMCMD_DIR, "linux64", "steamclient.so")
     steamclient_dst = _package_override("STEAMCLIENT_DST", STEAMCLIENT_DST)
-    steamclient_dir = os.path.dirname(steamclient_dst)
-
-    if not os.path.isfile(steamclient_src) or os.path.lexists(steamclient_dst):
-        return
-    os.makedirs(steamclient_dir, exist_ok=True)
-    try:
-        os.symlink(steamclient_src, steamclient_dst)
-    except FileExistsError:
-        # Another Steam client or server setup may have created it meanwhile.
-        pass
+    ensure_steamclient_link(steamclient_src, steamclient_dst)
 
 
 _base_update = gamemodule_common.make_steamcmd_update_hook(
