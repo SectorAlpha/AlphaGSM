@@ -1031,6 +1031,11 @@ container's Wine, prefix, Mono, and Proton layers when AlphaGSM launches a
 Windows game-server container. Building those stacks independently can exhaust
 the hosted runner after large SteamCMD installs.
 
+The shared integration image installs both `zip` and `unzip` for the real CLI
+backup/restore fixture in `tests/integration_tests/test_backup_recovery.py`.
+Keep both tools in the image used by integration batches and isolated rechecks;
+the fixture runs without a game download and treats missing tools as failures.
+
 ## Documentation Contract
 
 Documentation is now deliberately split by audience:

@@ -7,6 +7,9 @@ server support, CI, packaging, or workflow defaults.
 Historical detail lives in git history. Keep this file focused on release-facing notes and
  high-level milestones.
 
+2026-12-20
+- CI: install zip alongside unzip in the shared integration image so backup/restore coverage runs in both integration batches and isolated rechecks.
+
 2026-12-13
 - BungeeCord setup resolves official GitHub release JARs after upstream retired its Jenkins download endpoint; explicit build selections remain pinned.
 - CI: authenticate Proton-GE metadata lookup in both Sons of the Forest smoke setup lanes.
