@@ -1529,6 +1529,20 @@ lifecycle before closing that row. Keep Docker wrappers/config-sync contracts
 and record probe scope so host-local success does not imply Docker or external
 reachability. Authenticated CI integration remains deferred.
 
+### Desktop installation folders
+
+`desktop installation-folder` is an optional additive operation advertised by
+`desktop capabilities`. Clients retain compatibility with the seven baseline
+operations and require this capability only for the chosen-folder workflow.
+The operation runs create/setup inside the same source or frozen interpreter,
+holds the per-server state lock, and persists the selected absolute folder.
+It refuses duplicate definitions, nonempty new folders, module mismatches and
+setup hooks that redirect installation elsewhere before any install hook runs.
+
+Frozen binary acceptance exercises a folder containing spaces and Unicode with
+an empty PATH, verifies create-only performs no game installation, and checks
+that a duplicate request leaves the existing definition unchanged.
+
 ### Desktop release archives
 
 Each native job also creates `alphagsm-VERSION-OS-CPU.zip` with the exact tested

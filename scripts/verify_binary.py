@@ -297,6 +297,30 @@ def verify_desktop_protocol(runner, version):
     assert not removed["desired"]["curated"]
 
 
+def verify_installation_folder(runner):
+    """Verify the native folder operation without a system Python or downloads."""
+    folder = runner.work / "game library with spaces é" / "Friday"
+    server_id = "desktopfolder"
+    definition = runner.userconf / "conf" / (server_id + ".json")
+    previous_path = runner.env.get("PATH")
+    runner.env["PATH"] = ""
+    try:
+        args = ("desktop", "installation-folder", "create", server_id,
+                "terraria.vanilla", str(folder), "null")
+        runner.run(*args)
+        before = definition.read_bytes()
+        assert json.loads(before)["dir"] == str(folder.resolve()), "Chosen folder was not persisted"
+        assert not folder.exists(), "Create-only unexpectedly installed server files"
+        rejected = runner.run(*args, check=False)
+        assert rejected.returncode != 0, "A duplicate server create was accepted"
+        assert definition.read_bytes() == before, "Duplicate create changed the existing definition"
+    finally:
+        if previous_path is None:
+            runner.env.pop("PATH", None)
+        else:
+            runner.env["PATH"] = previous_path
+
+
 def verify_windows_updater(runner):
     """Boot the native updater worker against an isolated, local replacement fixture."""
     fixture = runner.work / "updater-fixture"
@@ -460,6 +484,9 @@ def main():
             report["stage"] = "desktop-protocol"
             verify_desktop_protocol(runner, version)
             report["desktopProtocolVersion"] = 1
+            report["stage"] = "installation-folder"
+            verify_installation_folder(runner)
+            report["installationFolder"] = "passed"
             if not args.resources_only:
                 report["stage"] = "minecraft-lifecycle"
                 report["lifecycle"] = verify_lifecycle(runner, args.minecraft_jar.resolve(), args.java,

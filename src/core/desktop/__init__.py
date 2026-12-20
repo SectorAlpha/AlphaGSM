@@ -8,7 +8,7 @@ import sys
 
 
 OPERATIONS = ("catalog", "connection", "first-start", "game-requirements",
-              "mod-state", "module-commands", "settings")
+              "mod-state", "module-commands", "settings", "installation-folder")
 
 
 def dispatch(arguments):
@@ -25,6 +25,9 @@ def dispatch(arguments):
     if operation not in OPERATIONS:
         return None
     try:
+        if operation == "installation-folder":
+            from .installation_folder import main
+            return main(args)
         if operation == "first-start":
             from .first_start import main
             return main(args)

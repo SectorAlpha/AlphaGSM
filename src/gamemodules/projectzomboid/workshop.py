@@ -63,9 +63,12 @@ def installed_game_version(server):
     try:
         versions = _constructed_game_versions(raw)
     except ServerError:
-        versions = set()
-    if not versions:
+        if b"\x01\x00\x0bgameVersion" in raw:
+            raise
+        versions = None
+    if versions is None:
         # B41 stores its version as a Java UTF8 constant with a byte length.
+        versions = set()
         for match in re.finditer(rb"\x01\x00(.)(4[12]\.\d+(?:\.\d+)?)(?![\d.])", raw):
             if match.group(1)[0] == len(match.group(2)):
                 versions.add(_version(match.group(2).decode("ascii")))
@@ -108,13 +111,20 @@ def _class_constants(raw):
     return constants
 
 
+def _pushed_integer(instruction):
+    """Read Java iconst, bipush or sipush operands without running the class."""
+    if len(instruction) == 1:
+        return instruction[0] - 3
+    return int.from_bytes(instruction[1:], "big", signed=True)
+
+
 def _constructed_game_versions(raw):
     """Resolve B42's GameVersion constructor assigned to Core.gameVersion."""
     try:
         constants = _class_constants(raw)
         classes = [index for index, (tag, value) in constants.items()
                    if tag == 7 and constants[value][1] == "zombie/core/GameVersion"]
-        constructors, fields = [], []
+        constructors, fields = {}, []
         for index, (tag, value) in constants.items():
             if tag not in (9, 10):
                 continue
@@ -122,26 +132,32 @@ def _constructed_game_versions(raw):
             name_index, descriptor_index = constants[name_ref][1]
             name, descriptor = constants[name_index][1], constants[descriptor_index][1]
             if (tag == 10 and class_ref in classes and name == "<init>"
-                    and descriptor == "(IILjava/lang/String;)V"):
-                constructors.append(index)
+                    and descriptor in ("(IILjava/lang/String;)V", "(IIILjava/lang/String;)V")):
+                constructors[index] = descriptor
             if tag == 9 and name == "gameVersion" and descriptor == "Lzombie/core/GameVersion;":
                 fields.append(index)
+        if not fields or not classes:
+            return None
         versions = set()
         for class_index in classes:
-            for constructor in constructors:
+            for constructor, descriptor in constructors.items():
                 for field in fields:
                     prefix = re.escape(b"\xbb" + class_index.to_bytes(2, "big") + b"\x59")
                     suffix = re.escape(b"\xb7" + constructor.to_bytes(2, "big")
                                        + b"\xb3" + field.to_bytes(2, "big"))
-                    pattern = prefix + rb"(\x10.)([\x03-\x08]|\x10.)(\x12.|\x13..)" + suffix
+                    integer = rb"([\x03-\x08]|\x10.|\x11..)"
+                    numbers = integer * (3 if descriptor.startswith("(III") else 2)
+                    pattern = prefix + numbers + rb"(\x12.|\x13..)" + suffix
                     for match in re.finditer(pattern, raw, re.DOTALL):
-                        major = match.group(1)[1]
-                        minor_push = match.group(2)
-                        minor = minor_push[0] - 3 if len(minor_push) == 1 else minor_push[1]
-                        string_index = int.from_bytes(match.group(3)[1:], "big")
+                        version = [_pushed_integer(push) for push in match.groups()[:-1]]
+                        string_index = int.from_bytes(match.groups()[-1][1:], "big")
                         patch_text = constants[constants[string_index][1]][1]
-                        if major in (41, 42) and (not patch_text or str(patch_text).isdigit()):
-                            versions.add((major, minor, int(patch_text or 0)))
+                        if len(version) == 2:
+                            if patch_text and not str(patch_text).isdigit():
+                                continue
+                            version.append(int(patch_text or 0))
+                        if version[0] in (41, 42) and all(value >= 0 for value in version):
+                            versions.add(tuple(version))
         return versions
     except (IndexError, KeyError, StructError, TypeError, ValueError) as exc:
         raise ServerError("Cannot parse installed Project Zomboid engine version") from exc

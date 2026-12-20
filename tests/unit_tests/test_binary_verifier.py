@@ -324,6 +324,7 @@ def test_acceptance_uses_read_only_unicode_binary_directory_and_restores_permiss
 
     monkeypatch.setattr(verify_binary, "verify_resources", check_permissions)
     monkeypatch.setattr(verify_binary, "verify_desktop_protocol", lambda *_args: None)
+    monkeypatch.setattr(verify_binary, "verify_installation_folder", lambda *_args: None)
     verify_binary.main()
     assert observed[0].stat().st_mode & 0o700 == 0o700
 
@@ -352,3 +353,38 @@ def test_desktop_protocol_acceptance_exercises_all_operations(desktop_cli_respon
     assert ("desktop", "mod-state", "nativeworkshop", "read") in calls
     assert {args[1] for args in calls} == {"capabilities", "catalog", "connection", "first-start", "game-requirements",
                                          "mod-state", "module-commands", "settings"}
+
+
+@pytest.mark.parametrize("failure", [None, "missing-state", "wrong-folder", "files-created", "duplicate-accepted"])
+def test_folder_acceptance_checks_persisted_state_and_no_downloads(tmp_path, failure):
+    work = tmp_path / "acceptance"
+    work.mkdir()
+    userconf = work / "profile"
+    (userconf / "conf").mkdir(parents=True)
+    env = {"PATH": "original-path"}
+    calls = []
+
+    def run(*args, check=True):
+        assert env["PATH"] == ""
+        assert args[:3] == ("desktop", "installation-folder", "create")
+        calls.append(args)
+        server_id, _, folder, setup = args[3:]
+        assert setup == "null"
+        definition = userconf / "conf" / (server_id + ".json")
+        if definition.exists():
+            return subprocess.CompletedProcess(args, 0 if failure == "duplicate-accepted" else 1, "", "")
+        if failure != "missing-state":
+            definition.write_text(json.dumps({"module": "terraria.vanilla", "dir": folder if failure != "wrong-folder" else str(work / "unexpected")}))
+        if failure == "files-created":
+            Path(folder).mkdir()
+            (Path(folder) / "downloaded").write_text("unwanted download")
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    runner = SimpleNamespace(work=work, userconf=userconf, env=env, run=run)
+    if failure:
+        with pytest.raises((AssertionError, FileNotFoundError)):
+            verify_binary.verify_installation_folder(runner)
+    else:
+        verify_binary.verify_installation_folder(runner)
+        assert len(calls) == 2
+    assert env["PATH"] == "original-path"

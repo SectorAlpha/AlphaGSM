@@ -219,11 +219,30 @@ def _hlds_partial_update_stalled(output, app_id):
     ) is not None
 
 
+def _empires_partial_update_stalled(output, app_id):
+    """Recognize Empires' observed interrupted partial download, not success."""
+    state = "Error! App '460040' state is 0x402 after update job."
+    if str(app_id) != "460040" or state not in output:
+        return False
+    # The terminal state is the only accepted error; permanent diagnostics
+    # such as disk failures and missing subscriptions must fail immediately.
+    if re.search(r"\berror[!:]", output.replace(state, ""), re.IGNORECASE):
+        return False
+    progress = re.findall(
+        r"Update state \(0x61\) downloading, progress: (\d+\.\d+) \((\d+) / (\d+)\)", output
+    )
+    if not progress:
+        return False
+    percent, downloaded, total = progress[-1]
+    return 0 < float(percent) < 100 and 0 < int(downloaded) < int(total)
+
+
 def _steamcmd_retry_delay(output, app_id):
     """Return the retry delay for known transient SteamCMD states."""
 
     if (_steamcmd_state_202_flake(output, app_id) or _steamcmd_state_2_flake(output, app_id)
-            or _hlds_partial_update_stalled(output, app_id)):
+            or _hlds_partial_update_stalled(output, app_id)
+            or _empires_partial_update_stalled(output, app_id)):
         return STEAMCMD_RETRY_DELAY_RECONFIG_SECONDS
     return STEAMCMD_RETRY_DELAY_SECONDS
 
@@ -233,7 +252,8 @@ def _steamcmd_should_retry(output, app_id, returncode):
 
     Permanent errors stop on the attempt that produced them. The allowlist is
     the state 0x202 flake, state 0x2 while the app is still Update Required,
-    an interrupted HLDS app 90 download, Missing configuration for this app,
+    an interrupted HLDS app 90 or Empires app 460040 download,
+    Missing configuration for this app,
     and a first-run bootstrap that exits
     0 without an ERROR! line.
     """
@@ -242,7 +262,8 @@ def _steamcmd_should_retry(output, app_id, returncode):
     if _steamcmd_state_202_flake(output, app_id) or _steamcmd_state_2_flake(output, app_id):
         return True
 
-    if returncode == 8 and _hlds_partial_update_stalled(output, app_id):
+    if returncode == 8 and (_hlds_partial_update_stalled(output, app_id)
+                            or _empires_partial_update_stalled(output, app_id)):
         return True
 
     if app_id not in (None, ""):

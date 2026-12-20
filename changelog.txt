@@ -8,6 +8,11 @@ Historical detail lives in git history. Keep this file focused on release-facing
  high-level milestones.
 
 2026-12-20
+- Empires: resume the observed interrupted partial SteamCMD download within the existing retry limit, and still require explicit installation success.
+- Desktop: add a guarded installation-folder operation shared by source and native executables for per-server create/setup paths.
+- Project Zomboid: recognize Build 42.23's engine version constructor when selecting compatible Workshop mods.
+- VEIN: query the selected native Steam A2S port and require it in process and Docker lifecycle checks.
+- EXFIL: accept current SteamSockets listener messages for the selected game port while retaining A2S readiness checks.
 - CI: install zip alongside unzip in the shared integration image so backup/restore coverage runs in both integration batches and isolated rechecks.
 
 2026-12-13

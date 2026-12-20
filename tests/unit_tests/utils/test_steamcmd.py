@@ -878,3 +878,61 @@ def test_hlds_resume_requires_steamcmd_to_confirm_app_90(monkeypatch):
         steamcmd_module.download("/srv/tfc", 90, True, validate=False, mod="tfc")
     assert len([call for call in calls if isinstance(call, list)]) == 2
     assert "App '70'" in failure.value.output
+
+
+_EMPIRES_PARTIAL_DOWNLOAD = (
+    "Update state (0x61) downloading, progress: 99.74 (5768298404 / 5783166889)\n"
+    "Update state (0x61) downloading, progress: 99.74 (5768298404 / 5783166889)\n"
+    "Update state (0x0) unknown, progress: 0.00 (0 / 0)\n"
+    "Error! App '460040' state is 0x402 after update job.\n"
+)
+
+
+def test_empires_resumes_interrupted_download_in_same_directory(monkeypatch):
+    calls = _patch_steamcmd_download(monkeypatch, [
+        sp.CompletedProcess([], 8, _EMPIRES_PARTIAL_DOWNLOAD),
+        sp.CompletedProcess([], 0, "Success! App '460040' fully installed.\n"),
+    ])
+    steamcmd_module.download("/srv/empires", 460040, True)
+    commands = [call for call in calls if isinstance(call, list)]
+    assert len(commands) == 2
+    assert commands[0] == commands[1]
+    assert commands[0][1:3] == ["+force_install_dir", "/srv/empires"]
+    assert ("sleep", steamcmd_module.STEAMCMD_RETRY_DELAY_RECONFIG_SECONDS) in calls
+
+
+def test_empires_interruption_still_fails_after_retry_limit(monkeypatch):
+    attempts = steamcmd_module.STEAMCMD_RETRIES
+    calls = _patch_steamcmd_download(monkeypatch, [
+        sp.CompletedProcess([], 8, _EMPIRES_PARTIAL_DOWNLOAD)
+    ] * attempts)
+    with pytest.raises(sp.CalledProcessError) as failure:
+        steamcmd_module.download("/srv/empires", 460040, True)
+    assert len([call for call in calls if isinstance(call, list)]) == attempts
+    assert failure.value.returncode == 8
+    assert failure.value.output == _EMPIRES_PARTIAL_DOWNLOAD
+
+
+@pytest.mark.parametrize("output,app_id,exit_code", [
+    ("Error! App '460040' state is 0x402 after update job.", 460040, 8),
+    (_EMPIRES_PARTIAL_DOWNLOAD, 460040, 5),
+    (_EMPIRES_PARTIAL_DOWNLOAD.replace("'460040'", "'232250'"), 232250, 8),
+    (_EMPIRES_PARTIAL_DOWNLOAD.replace("5768298404 /", "0 /"), 460040, 8),
+    (_EMPIRES_PARTIAL_DOWNLOAD.replace("99.74", "100.00"), 460040, 8),
+    (_EMPIRES_PARTIAL_DOWNLOAD.replace("5783166889", "5768298404"), 460040, 8),
+    (_EMPIRES_PARTIAL_DOWNLOAD.replace("state is 0x402", "state is 0x202"), 460040, 8),
+    ("ERROR! Disk write failure\n" + _EMPIRES_PARTIAL_DOWNLOAD, 460040, 8),
+    ("ERROR! Failed to install app '460040' (No subscription)\n" + _EMPIRES_PARTIAL_DOWNLOAD, 460040, 8),
+])
+def test_empires_retry_requires_known_partial_download_without_fatal_error(output, app_id, exit_code):
+    assert not steamcmd_module._steamcmd_should_retry(output, app_id, exit_code)
+
+
+def test_empires_resume_requires_steamcmd_success_for_this_app(monkeypatch):
+    calls = _patch_steamcmd_download(monkeypatch, [
+        sp.CompletedProcess([], 8, _EMPIRES_PARTIAL_DOWNLOAD),
+        sp.CompletedProcess([], 0, "Success! App '232250' fully installed.\n"),
+    ])
+    with pytest.raises(sp.CalledProcessError):
+        steamcmd_module.download("/srv/empires", 460040, True)
+    assert len([call for call in calls if isinstance(call, list)]) == 2

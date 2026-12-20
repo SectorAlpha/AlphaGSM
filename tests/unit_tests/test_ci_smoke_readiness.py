@@ -129,6 +129,27 @@ run_stop_or_skip() { echo stop >> "$COMMANDS"; }
         assert "stop" in commands.read_text().splitlines()
 
 
+@pytest.mark.parametrize("listener_port", [27015, 270150])
+@pytest.mark.parametrize("query_rc", [0, 1])
+def test_exfil_smoke_requires_its_steam_sockets_listener_and_a2s(tmp_path, listener_port, query_rc):
+    script = (REPO_ROOT / "tests/smoke_tests/run_exfilserver.sh").read_text()
+    lifecycle = script[script.index('run_alphagsm "$SERVER_NAME" start'):]
+    log = tmp_path / "server.log"
+    log.write_text(f"LogNet: Name:GameNetDriver Def:GameNetDriver SteamSocketsNetDriver_2147482262 started listening on {listener_port}\n")
+    prelude = '''set -Eeuo pipefail
+SERVER_NAME=test
+START_TIMEOUT_SECONDS=1
+run_alphagsm() { :; }
+wait_for_ready() { grep -Eq "$3" "$1"; }
+wait_for_info_protocol() { [[ "$2" == a2s && "$4" == 28015 ]] && return "$QUERY_RC"; }
+run_stop_or_skip() { :; }
+'''
+    result = subprocess.run(["bash", "-c", prelude + lifecycle], capture_output=True,
+                            env=dict(os.environ, LOG_PATH=str(log), QUERY_RC=str(query_rc),
+                                     PORT="27015", QUERY_PORT="28015"), check=False)
+    assert (result.returncode == 0) == (listener_port == 27015 and query_rc == 0)
+
+
 def test_palworld_accepts_its_listening_message(tmp_path):
     script = (REPO_ROOT / "tests/smoke_tests/run_palworld.sh").read_text()
     readiness = next(line for line in script.splitlines() if line.startswith("wait_for_ready "))

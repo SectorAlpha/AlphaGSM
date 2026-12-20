@@ -42,7 +42,8 @@ def payload(cli, *args):
 def test_capabilities_and_catalog_from_unrelated_directory(cli):
     capabilities = payload(cli, "capabilities")
     assert capabilities["protocolVersion"] == 1
-    assert set(capabilities["operations"]) == OPERATIONS
+    assert OPERATIONS.issubset(capabilities["operations"])
+    assert "installation-folder" in capabilities["operations"]
     catalog = payload(cli, "catalog")
     assert catalog["aliases"]["tf2"] == "teamfortress2"
     assert catalog["modules"].count("terraria.vanilla") == 1

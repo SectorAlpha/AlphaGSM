@@ -66,7 +66,8 @@ alphagsm myexfilser backup
 - Default game port: 7777
 - Default query port: 27015
 - `query`, `info`, and `info --json` use Exfil's Steam A2S query port after
-  the game reaches its logged `IpNetDriver` readiness marker.
+  the game logs a listener on the selected game port. Current builds report a
+  `SteamSocketsNetDriver` listener; older `IpNetDriver` messages remain accepted.
 
 <!-- alphagsm-server-variables:start -->
 

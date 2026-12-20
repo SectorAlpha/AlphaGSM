@@ -68,6 +68,7 @@ def test_main_records_verified_artifact_identity_without_claiming_a_game_lifecyc
     monkeypatch.setattr(verify_binary.BinaryRunner, "run", lambda _runner, *args, **kwargs: desktop_cli_responses(*args, **kwargs))
     monkeypatch.setattr(verify_binary, "verify_resources", lambda runner: None)
     monkeypatch.setattr(verify_binary, "verify_windows_updater", lambda runner: None)
+    monkeypatch.setattr(verify_binary, "verify_installation_folder", lambda runner: None)
     verify_binary.main()
     report = json.loads((work / "evidence/acceptance.json").read_text())
     assert report["result"] == "passed"

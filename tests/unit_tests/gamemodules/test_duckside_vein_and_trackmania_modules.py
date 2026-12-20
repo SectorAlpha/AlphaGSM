@@ -65,6 +65,14 @@ def test_vein_get_start_command_builds_expected_args(tmp_path):
     assert cwd == server.data["dir"]
 
 
+def test_vein_queries_its_selected_native_a2s_port(monkeypatch):
+    server = DummyServer("vein")
+    server.data.update(port=7777, queryport=28015)
+    monkeypatch.setattr(veinserver.runtime_module, "resolve_query_host", lambda _server: "192.0.2.4")
+    assert veinserver.get_query_address(server) == ("192.0.2.4", 28015, "a2s")
+    assert veinserver.get_info_address(server) == veinserver.get_query_address(server)
+
+
 def test_trackmania_get_start_command_builds_expected_args(tmp_path):
     server = DummyServer("trackmania")
     exe = tmp_path / "TrackmaniaServer"

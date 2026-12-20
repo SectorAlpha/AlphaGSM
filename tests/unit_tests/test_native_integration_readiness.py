@@ -30,6 +30,8 @@ CASES = (
     ("soulmask", "tcp", 27015, None),
     ("ets2server", "a2s", 28015, None),
     ("stnserver", "a2s", 27016, None),
+    ("veinserver", "a2s", 28015, None),
+    ("exfilserver", "a2s", 28016, None),
 )
 
 
@@ -56,7 +58,7 @@ def lifecycle(request, monkeypatch, tmp_path):
     udp_ports = iter((28015, 28016))
     monkeypatch.setattr(module, "pick_free_udp_port", lambda: next(udp_ports), raising=False)
     monkeypatch.setattr(module, "effective_runtime_backend", lambda backend, **_kw: backend, raising=False)
-    monkeypatch.setattr(module, "default_runtime_backend", lambda: "process")
+    monkeypatch.setattr(module, "default_runtime_backend", lambda: "process", raising=False)
     monkeypatch.setattr(module, "detect_query_host", lambda: "127.0.0.1", raising=False)
     if name == "ets2server":
         exports = tmp_path / "exports"
@@ -144,6 +146,12 @@ def lifecycle(request, monkeypatch, tmp_path):
                  "wait_for_udp_open"):
         monkeypatch.setattr(module, hook, lambda *_a, **_kw: pytest.fail("obsolete probe called"),
                             raising=False)
+    if name == "exfilserver":
+        def listener(_env, _server, markers, _timeout):
+            text = "LogNet: Name:GameNetDriver Def:GameNetDriver SteamSocketsNetDriver_2147482262 started listening on 28015\n"
+            assert any(marker in text for marker in markers)
+            calls.append("listener")
+        monkeypatch.setattr(module, "wait_for_runtime_log_marker", listener)
     if name == "lifeisfeudalserver":
         monkeypatch.setattr(module, "wait_for_tcp_closed", lambda *_a: calls.append("db-closed"))
     if name == "solserver":
