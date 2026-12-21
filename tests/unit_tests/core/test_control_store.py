@@ -1,6 +1,7 @@
 """Durable delegated-control tests, run exclusively in GitHub Actions."""
 import importlib.util
 import json
+import multiprocessing
 import sqlite3
 import stat
 from concurrent.futures import ThreadPoolExecutor
@@ -244,3 +245,73 @@ def test_tampered_grant_cycle_fails_closed(tmp_path):
         connection.execute("UPDATE grants SET parent_id = ? WHERE id = ?", (own["id"], own["id"]))
     with pytest.raises(Error):
         store.authorize(alice["clientId"], own["id"], resource["id"], "status")
+
+
+def test_stopped_managed_resource_requires_approved_profile(tmp_path):
+    Store, Error, _ = api()
+    store = Store(tmp_path / "private" / "control.sqlite3")
+    for kind, profile in [("adopted", {"fingerprint": "approved"}), ("managed", None), ("managed", {})]:
+        with pytest.raises(Error):
+            store.register_resource("Invalid", kind, None, profile)
+    resource = store.register_resource("Stopped", "managed", None, {"serverName": "minecraft", "specDigest": "approved"})
+    assert resource["containerId"] is None
+    assert store.replace_container(resource["id"], None, A)["incarnation"] == 2
+
+
+def test_global_job_budget_is_bounded(tmp_path):
+    Store, Error, owner = api()
+    store = Store(tmp_path / "private" / "control.sqlite3", clock=lambda: NOW)
+    client = store.create_client("Developer")
+    resources = [store.register_resource(str(index), "adopted", format(index, "064x")) for index in range(33)]
+    own = grant(store, owner, client["clientId"], [item["id"] for item in resources])
+    for resource in resources[:32]:
+        store.accept_job(client["clientId"], own["id"], resource["id"], "start")
+    with pytest.raises(Error) as failure:
+        store.accept_job(client["clientId"], own["id"], resources[32]["id"], "start")
+    assert failure.value.code == "conflict"
+
+
+def test_revoked_issuer_disables_otherwise_active_descendant(tmp_path):
+    store, Error, owner, alice, bob, resource, _, _ = prepared(tmp_path)
+    parent = grant(store, owner, alice["clientId"], [resource["id"]], can_delegate=True, depth=2)
+    child = store.issue_grant(alice["clientId"], bob["clientId"], [resource["id"]], ["status"], NOW + 100,
+                              parent_id=parent["id"])
+    store.revoke_client(owner, alice["clientId"])
+    with pytest.raises(Error):
+        store.authorize(bob["clientId"], child["id"], resource["id"], "status")
+    assert store.effective_access(bob["clientId"])["resources"] == []
+
+
+def _accept_from_process(path, actor, grant_id, resource_id, barrier, results):
+    Store, Error, _ = api()
+    store = Store(path, clock=lambda: NOW)
+    barrier.wait(timeout=5)
+    try:
+        store.accept_job(actor, grant_id, resource_id, "start")
+        results.put("accepted")
+    except Error as error:
+        results.put(error.code)
+
+
+def test_active_job_limit_is_cross_process(tmp_path):
+    store, _, owner, alice, _, resource, _, _ = prepared(tmp_path)
+    own = grant(store, owner, alice["clientId"], [resource["id"]])
+    context = multiprocessing.get_context("spawn")
+    barrier, results = context.Barrier(2), context.Queue()
+    workers = [context.Process(target=_accept_from_process, args=(
+        str(tmp_path / "private" / "control.sqlite3"), alice["clientId"], own["id"], resource["id"],
+        barrier, results)) for _ in range(2)]
+    try:
+        for worker in workers:
+            worker.start()
+        outcomes = [results.get(timeout=7) for _ in workers]
+        assert sorted(outcomes) == ["accepted", "conflict"]
+        for worker in workers:
+            worker.join(timeout=2)
+            assert worker.exitcode == 0
+    finally:
+        for worker in workers:
+            if worker.is_alive():
+                worker.terminate()
+                worker.join(timeout=2)
+        results.close()
