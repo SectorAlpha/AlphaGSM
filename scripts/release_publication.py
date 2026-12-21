@@ -197,7 +197,7 @@ class GitHub:
             raise RuntimeError('GitHub draft lookup failed.')
         try:
             value = json.loads(result.stdout)
-            match = re.fullmatch('https://api.github.com/'+re.escape(self.base)+r'/releases/([1-9][0-9]*)',value['apiUrl'])
+            match = re.fullmatch(re.escape('https://api.github.com/'+self.base)+r'/releases/([1-9][0-9]*)',value['apiUrl'])
             if not match:
                 raise ValueError()
         except (ValueError,TypeError,KeyError) as error:

@@ -3,6 +3,7 @@ import importlib.util
 import json
 from pathlib import Path
 import shutil
+import sys
 import zipfile
 
 import pytest
@@ -212,7 +213,7 @@ def test_annotated_tag_preflight_exports_the_underlying_validated_commit(tmp_pat
 def test_publish_cli_requires_explicit_intent_before_any_github_access(monkeypatch,tmp_path):
     module=implementation()
     monkeypatch.delenv('PUBLISH_RELEASE',raising=False)
-    monkeypatch.setattr(module.sys if hasattr(module,'sys') else __import__('sys'),'argv',
+    monkeypatch.setattr(sys,'argv',
                         ['release_publication.py','publish','--directory',str(tmp_path),'--version',VERSION,'--revision',REVISION])
     with pytest.raises(ValueError,match='not explicitly enabled'):
         module.main()
