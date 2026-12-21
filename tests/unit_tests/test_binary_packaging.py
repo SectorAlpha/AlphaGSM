@@ -143,3 +143,33 @@ def test_frozen_verifier_carries_sigstore_roots_and_dependency_metadata():
     resources = dict(build_binary.collect_runtime_data())
     policy = build_binary.REPO_ROOT/'src/core/release_trust_policy.json'
     assert resources[str(policy)] == 'core'
+
+
+def test_windows_release_resource_carries_product_and_numeric_ci_version(tmp_path):
+    import ast
+    version = '1.2.3-ci.'+'a'*40
+    assert hasattr(build_binary, 'write_windows_version_file'), 'Windows PE product/version metadata is missing'
+    path = build_binary.write_windows_version_file(version, tmp_path/'version-info.txt')
+    tree = ast.parse(path.read_text(encoding='utf-8'), mode='eval')
+    strings = {ast.literal_eval(node.args[0]): ast.literal_eval(node.args[1])
+               for node in ast.walk(tree) if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+               and node.func.id == 'StringStruct'}
+    assert strings['ProductName'] == 'AlphaGSM'
+    assert strings['ProductVersion'] == version
+    assert strings['FileVersion'] == '1.2.3.0'
+    assert strings['OriginalFilename'] == 'alphagsm.exe'
+    fixed = next(node for node in ast.walk(tree) if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                 and node.func.id == 'FixedFileInfo')
+    values = {item.arg: ast.literal_eval(item.value) for item in fixed.keywords}
+    assert values['filevers'] == values['prodvers'] == (1, 2, 3, 0)
+    args = build_binary.pyinstaller_arguments(version_file=path)
+    assert args[args.index('--version-file')+1] == str(path)
+
+
+def test_windows_version_resource_rejects_unsafe_or_out_of_range_input(tmp_path):
+    import pytest
+    assert hasattr(build_binary, 'write_windows_version_file'), 'Windows PE product/version metadata is missing'
+    for version in ("1.2.3'); dangerous() #", '1.2', '65536.1.1', '1.2.3\nInjected', '1.2.3/bad'):
+        with pytest.raises(ValueError):
+            build_binary.write_windows_version_file(version, tmp_path/'version-info.txt')
+    assert not (tmp_path/'version-info.txt').exists()
