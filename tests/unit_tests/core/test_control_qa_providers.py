@@ -162,3 +162,60 @@ def test_dead_lease_helper_cannot_certify_enforcement(tmp_path):
     from core.qa.supervisor import _start_watcher
     with pytest.raises(ValueError,match='lease-helper-unavailable'):
         _start_watcher(SimpleNamespace(directory=tmp_path/'missing-record'),'qa-missing')
+
+
+def test_engine_output_cap_applies_before_capture_allocation(tmp_path):
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+    if sys.platform != 'linux': pytest.skip('Linux QA adapter subprocess limit fixture')
+    executable=tmp_path/'docker'
+    executable.write_text('#!'+sys.executable+'\nimport os\nfor _ in range(65536): os.write(1,b"x"*4096)\n')
+    executable.chmod(0o700)
+    code='''import resource
+resource.setrlimit(resource.RLIMIT_AS,(128*1024*1024,128*1024*1024))
+from core.qa.providers.container import command
+try: command('inspect','fixture')
+except ValueError: pass
+else: raise AssertionError('oversized response accepted')
+'''
+    env=dict(os.environ,PATH=str(tmp_path)+os.pathsep+os.environ['PATH'],PYTHONPATH=str(Path(__file__).resolve().parents[3]/'src'))
+    result=subprocess.run([sys.executable,'-c',code],env=env,capture_output=True,text=True,timeout=20)
+    assert result.returncode==0, 'Engine stream exceeded the observer process memory budget'
+
+
+def test_cleaned_history_never_hides_expired_live_records(tmp_path):
+    from core.qa.runs import Registry
+    registry=Registry(tmp_path/'private')
+    for index in range(1001):
+        run_id=f'qa-a-{index:04d}'
+        registry.reserve(run_id,'container',30,now=1)
+        registry.finish(run_id)
+    registry.reserve('qa-z-expired','container',30,now=1)
+    assert [row['runId'] for row in registry.expired(now=100)]==['qa-z-expired']
+    assert len(registry.records())<=1001
+
+
+def test_expired_reaper_paginates_without_history_limit(tmp_path):
+    from core.qa.runs import Registry
+    registry=Registry(tmp_path/'private')
+    for index in range(1003): registry.reserve(f'qa-live-{index:04d}','container',30,now=1)
+    assert len(list(registry.iter_expired(now=100,page_size=73)))==1003
+
+
+def test_static_observer_is_pinned_outside_candidate_rootfs(tmp_path):
+    from core.qa.providers.observer import prepare_observer
+    from core.qa.providers.container import create_arguments
+    import hashlib
+    binary=bytearray(64)
+    binary[:7]=b'\x7fELF\x02\x01\x01';binary[16:18]=(2).to_bytes(2,'little')
+    binary[18:20]=(62).to_bytes(2,'little');binary[52:54]=(64).to_bytes(2,'little')
+    source=tmp_path/'trusted-busybox';source.write_bytes(binary);source.chmod(0o555)
+    digest=hashlib.sha256(binary).hexdigest()
+    sealed=prepare_observer(source,digest,tmp_path/'private')
+    assert hashlib.sha256(sealed.read_bytes()).hexdigest()==digest
+    args=create_arguments(manifest(),'sha256:'+'a'*64,observer=sealed)
+    assert '--entrypoint=/qa-observer/busybox' in args and '--entrypoint=/bin/sleep' not in args
+    assert any('dst=/qa-observer/busybox,readonly' in arg for arg in args)
+    with pytest.raises(ValueError): prepare_observer(source,'0'*64,tmp_path/'private')

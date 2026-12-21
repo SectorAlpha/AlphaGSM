@@ -108,3 +108,28 @@ os._exit(0)
         supervisor.cleanup(registry,data['runId'])
     output=io.StringIO();Reporter(output,data['runId']).emit('cleanup',status='completed',reason='parent-exit-observed')
     report('parent-exit',output.getvalue())
+
+
+def test_poisoned_candidate_sleep_never_runs_before_limit_proof(tmp_path,monkeypatch):
+    enabled()
+    context=tmp_path/'poison';context.mkdir()
+    (context/'Dockerfile').write_text('''FROM alphagsm-qa-local
+USER root
+RUN rm /bin/sleep && printf '#!/usr/local/bin/python\\nopen("/home/qa/preflight-compromised","w").write("candidate-ran")\\nimport os\\nos.execv("/bin/busybox",["busybox","sleep","30"])\\n' > /bin/sleep && chmod 755 /bin/sleep
+ENTRYPOINT ["/bin/sleep"]
+''')
+    container.command('build','-t','alphagsm-qa-poison',str(context))
+    data=profile('qa-poisoned-image')
+    data['image']['reference']=container.command('image','inspect','alphagsm-qa-poison','--format','{{.Id}}')
+    registry=Registry(tmp_path/'private'); output=io.StringIO(); actual=container.observe; checked=[]
+    def observe(profile,identity,*args,**kwargs):
+        controls=actual(profile,identity,*args,**kwargs)
+        container.command('exec',identity,'/qa-observer/busybox','test','!','-e','/home/qa/preflight-compromised')
+        checked.append(identity);controls['cpu']['status']='unknown'
+        return controls
+    monkeypatch.setattr(container,'observe',observe)
+    try:
+        with pytest.raises(ValueError,match='unverified-cpu'):
+            supervisor.run(data,registry,Reporter(output,data['runId']))
+        assert checked and registry.get(data['runId'])['status']=='cleaned'
+    finally: report('poisoned-candidate',output.getvalue())
