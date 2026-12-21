@@ -1,2 +1,4 @@
 # Frozen release verification only; source/git mode retains Python 3.10 support.
+# Preserve the application pins for dependencies shared with the verifier.
+-c requirements-runtime.txt
 sigstore==4.6.0
