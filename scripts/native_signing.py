@@ -6,9 +6,36 @@ import os
 from pathlib import Path
 import re
 import subprocess
+from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGETS = {f'{system}-{arch}' for system in ('linux','macos','windows') for arch in ('x86_64','aarch64')}
+
+
+class SigningUnavailable(ValueError):
+    """A reviewed required native signing operation is unavailable."""
+
+
+class ReleasePolicy(NamedTuple):
+    native_mode: str
+    require_provenance: bool = True
+    require_update_authentication: bool = True
+
+
+def policy_for(target):
+    return ReleasePolicy(policy_mode(target,release=True))
+
+
+def require_native_signing(target, *, mode, provider_ready):
+    if target not in TARGETS:
+        raise ValueError('Unsupported native target.')
+    permitted = {'windows': {'unsigned-bootstrap','signpath-required'},
+                 'macos': {'unsigned-disclosed'}, 'linux': {'not-applicable'}}
+    if mode not in permitted[target.split('-')[0]]:
+        raise ValueError('Native signing mode does not match the target.')
+    if mode == 'signpath-required' and not provider_ready:
+        raise SigningUnavailable('Required native signing is unavailable; unsigned fallback is forbidden.')
+    return ReleasePolicy(mode)
 
 
 def read_policy():
@@ -33,25 +60,30 @@ def policy_mode(target, *, release):
 def require_signpath(policy, environment):
     publisher = policy.get('publisher')
     if not isinstance(publisher,str) or not publisher.strip() or any(c in publisher for c in '\r\n\x00'):
-        raise ValueError('An approved exact native publisher identity is required.')
+        raise SigningUnavailable('An approved exact native publisher identity is required.')
     names = ('SIGNPATH_API_TOKEN','SIGNPATH_ORGANIZATION_ID','SIGNPATH_PROJECT_SLUG',
              'SIGNPATH_SIGNING_POLICY_SLUG','SIGNPATH_ARTIFACT_CONFIGURATION_SLUG')
     if any(not environment.get(name,'').strip() for name in names):
-        raise ValueError('Required free signing provider configuration is unavailable.')
+        raise SigningUnavailable('Required free signing provider configuration is unavailable.')
+    require_native_signing('windows-x86_64',mode='signpath-required',provider_ready=True)
 
 
-def verify_windows(binary, publisher):
+def verify_windows(binary, publisher, *, expected_version, expected_architecture):
     if not publisher or any(c in publisher for c in '\r\n\x00'):
         raise ValueError('An exact approved publisher is required.')
+    if (not isinstance(expected_version,str) or not re.fullmatch(r'\d+\.\d+\.\d+',expected_version)
+            or expected_architecture not in ('x86_64','aarch64')):
+        raise ValueError('An exact release product version and architecture are required.')
     result = subprocess.run(['pwsh','-NoProfile','-NonInteractive','-File',
                              str(ROOT/'scripts/verify-windows-release.ps1'),
-                             '-ArtifactPath',str(binary),'-ExpectedPublisher',publisher],
+                             '-ArtifactPath',str(binary),'-ExpectedPublisher',publisher,
+                             '-ExpectedVersion',expected_version,'-ExpectedArchitecture',expected_architecture],
                             capture_output=True,text=True,check=False,timeout=180)
     if result.returncode:
         raise RuntimeError('Native signature verification failed.')
 
 
-def receipt(binary, target, revision, *, mode, publisher=None):
+def receipt(binary, target, revision, *, mode, publisher=None, version=None):
     binary = Path(binary)
     if target not in TARGETS or not re.fullmatch('[0-9a-f]{40}',revision):
         raise ValueError('Invalid accepted native source identity.')
@@ -60,7 +92,8 @@ def receipt(binary, target, revision, *, mode, publisher=None):
     provider = None
     if target.startswith('windows-'):
         if mode == 'signpath-required':
-            verify_windows(binary,publisher)
+            verify_windows(binary,publisher,expected_version=version or os.environ.get('RELEASE_VERSION'),
+                           expected_architecture=target.split('-')[1])
             status,provider = 'authenticode','signpath'
         elif mode == 'unsigned-bootstrap':
             status = mode
