@@ -116,3 +116,42 @@ def test_requested_controls_do_not_masquerade_as_effective_preflight(monkeypatch
     assert event['controls']['cpu']['status']=='requested'
     assert event['controls']['disk']['status']=='requested'
     assert event['controls']['lease']['status']=='requested'
+
+
+def test_observation_only_preflight_never_executes_candidate(tmp_path, monkeypatch):
+    import io
+    from core.qa import supervisor
+    from core.qa.events import Reporter
+    from core.qa.runs import Registry
+    data=manifest(); data['game']='cli-smoke'
+    registry=Registry(tmp_path/'private'); calls=[]
+    monkeypatch.setattr(supervisor,'preflight',lambda *args: ('sha256:'+'a'*64,True))
+    class Watcher:
+        def wait(self,timeout): pass
+    monkeypatch.setattr(supervisor,'_start_watcher',lambda *args: Watcher())
+    def command(*args):
+        calls.append(args)
+        return 'a'*64 if args[0]=='create' else ''
+    monkeypatch.setattr(supervisor.container,'command',command)
+    monkeypatch.setattr(supervisor.container,'observe',lambda *args: {
+        k:dict(status='enforced',requested=1,observed=1)
+        for k in ['cpu','memory','disk','processes','mounts','network']})
+    monkeypatch.setattr(supervisor,'cleanup',lambda registry,run_id: registry.finish(run_id))
+    supervisor.run(data,registry,Reporter(io.StringIO(),data['runId']),execute_candidate=False)
+    assert any(call[0]=='start' for call in calls)
+    assert not any(call[0]=='exec' for call in calls)
+    assert registry.get(data['runId'])['status']=='cleaned'
+
+
+def test_unsupported_provider_run_records_requested_limits_without_engine(tmp_path,monkeypatch):
+    import io
+    from core.qa import supervisor
+    from core.qa.events import Reporter
+    from core.qa.runs import Registry
+    data=manifest(); data['provider']='multipass'
+    def forbidden(*args): raise AssertionError('unsupported VM must not access Docker')
+    monkeypatch.setattr(supervisor.container,'command',forbidden)
+    output=io.StringIO()
+    with pytest.raises(ValueError,match='immutable-instance'):
+        supervisor.run(data,Registry(tmp_path/'private'),Reporter(output,data['runId']))
+    assert json.loads(output.getvalue().splitlines()[0])['controls']['disk']['status']=='requested'
