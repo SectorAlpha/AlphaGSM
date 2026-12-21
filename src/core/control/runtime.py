@@ -1,5 +1,8 @@
 """Fixed lifecycle adapters. No delegated Docker argv or configuration passthrough."""
 import contextlib
+
+# The pinned adapter intentionally implements the legacy static seam with instance state.
+# pylint: disable=arguments-renamed
 import hashlib
 import io
 import json
@@ -67,7 +70,7 @@ class DockerExecutor:
     def __init__(self, run=None):
         self.run = run
 
-    def _docker(self, args, timeout=30):
+    def docker(self, args, timeout=30):
         try:
             result = (self.run or _bounded_run)(["docker", *args], capture_output=True, text=True,
                               check=False, timeout=timeout)
@@ -81,7 +84,7 @@ class DockerExecutor:
 
     def _inspect(self, target):
         try:
-            data = json.loads(self._docker(["inspect", target]))
+            data = json.loads(self.docker(["inspect", target]))
             if not isinstance(data, list) or len(data) != 1:
                 raise ValueError()
             item = data[0]
@@ -134,7 +137,7 @@ class DockerExecutor:
         with self._managed(server_name) as (server, spec):
             name = spec["container_name"]
             # Missing containers are valid for installed managed servers only.
-            result = self._docker(["ps", "-a", "--no-trunc", "--filter", "name=^/" + name + "$", "--format", "{{.ID}}"])
+            result = self.docker(["ps", "-a", "--no-trunc", "--filter", "name=^/" + name + "$", "--format", "{{.ID}}"])
             ids = result.splitlines()
             container_id = ids[0] if len(ids) == 1 else None
             if ids and (len(ids) != 1 or not _CONTAINER_ID.fullmatch(container_id)):
@@ -154,7 +157,7 @@ class DockerExecutor:
         with self._managed(profile["serverName"]) as (server, spec):
             if _digest(spec) != profile["specDigest"] or _digest(dict(server.data)) != profile["dataDigest"]:
                 raise ControlError("identity_mismatch", "The approved server configuration changed.")
-            ids = self._docker(["ps", "-a", "--no-trunc", "--filter", "name=^/" + spec["container_name"] + "$", "--format", "{{.ID}}" ]).splitlines()
+            ids = self.docker(["ps", "-a", "--no-trunc", "--filter", "name=^/" + spec["container_name"] + "$", "--format", "{{.ID}}" ]).splitlines()
             if ids != ([container_id] if container_id else []):
                 raise ControlError("identity_mismatch", "Container identity changed; ask the owner to review it.")
             if not container_id:
@@ -170,18 +173,15 @@ class DockerExecutor:
         state = self._validate(resource)
         if action != "status":
             if resource["kind"] == "adopted":
-                self._docker([action, resource["containerId"]], timeout=120)
+                self.docker([action, resource["containerId"]], timeout=120)
             else:
                 from server import runtime as runtime_module
                 profile = resource["profile"]
                 with self._managed(profile["serverName"]) as (server, spec):
                     self._validate(resource)
                     runtime = pinned_runtime(self, server.name, spec["container_name"], resource["containerId"])
-                    token = runtime_module._DELEGATED_RUNTIME.set(runtime)
-                    try:
+                    with runtime_module.delegated_runtime(runtime):
                         getattr(server, action)()
-                    finally:
-                        runtime_module._DELEGATED_RUNTIME.reset(token)
                     state = self.inspect(runtime.container_id) if runtime.container_id else {"containerId": None, "running": False}
             if resource["kind"] == "adopted":
                 state = self._validate(resource)
@@ -192,7 +192,7 @@ class DockerExecutor:
         self._validate(resource)
         if not resource["containerId"]:
             return ""
-        return self._docker(["logs", "--tail", str(lines), resource["containerId"]])[-65536:]
+        return self.docker(["logs", "--tail", str(lines), resource["containerId"]])[-65536:]
 
     def follow(self, resource, lines):
         self._validate(resource)
@@ -224,6 +224,9 @@ def pinned_runtime(engine, server_name, container_name, container_id):
                 raise ControlError("runtime_unavailable")
 
         def _run_check_output(self, command, text=False):
+            return self.execute_docker(command, text=text)
+
+        def execute_docker(self, command, text=False):
             if command[:1] != ["docker"] or len(command) < 2:
                 raise ControlError("forbidden")
             args = list(command[1:])
@@ -231,7 +234,7 @@ def pinned_runtime(engine, server_name, container_name, container_id):
             if operation == "run":
                 if self.container_id is not None:
                     raise ControlError("identity_mismatch")
-                result = engine._docker(args, timeout=180)
+                result = engine.docker(args, timeout=180)
                 identity = result.strip()
                 if not _CONTAINER_ID.fullmatch(identity):
                     raise ControlError("identity_mismatch")
@@ -243,7 +246,7 @@ def pinned_runtime(engine, server_name, container_name, container_id):
                     if self.container_id is None:
                         raise ControlError("identity_mismatch")
                     args = [self.container_id if arg == container_name else arg for arg in args]
-                result = engine._docker(args, timeout=180)
+                result = engine.docker(args, timeout=180)
                 if operation == "rm":
                     self.container_id = None
             return result if text else result.encode()

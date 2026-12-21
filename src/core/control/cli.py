@@ -103,7 +103,7 @@ def _request(args):
                     raise ControlError("output_limit")
                 try:
                     record = json.loads(line)
-                    if not isinstance(record, dict) or type(record.get("ok")) is not bool:
+                    if not isinstance(record, dict) or not isinstance(record.get("ok"), bool):
                         raise ValueError()
                 except (ValueError, UnicodeError) as error:
                     raise ControlError("unavailable") from error

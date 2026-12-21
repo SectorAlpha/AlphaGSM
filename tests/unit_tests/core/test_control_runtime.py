@@ -51,7 +51,7 @@ def test_managed_stop_binds_mutation_to_registered_id():
     from core.control.runtime import pinned_runtime
     calls = []
     class Engine:
-        def _docker(self, args, timeout=30):
+        def docker(self, args, timeout=30):
             calls.append(args)
             return ''
     runtime = pinned_runtime(Engine(), 'server', 'approved-name', 'a' * 64)

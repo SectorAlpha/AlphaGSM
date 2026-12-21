@@ -1,4 +1,7 @@
 """Private SQLite policy with transactional, fail-closed authorization."""
+
+# Keep all grant-edge constraints together for an auditable fail-closed predicate.
+# pylint: disable=too-many-boolean-expressions
 import hashlib
 import hmac
 import json
@@ -298,7 +301,7 @@ class Store:
             if row["issuer"] != OWNER:
                 self._active_client(connection, row["issuer"])
             item = self._grant(row)
-            if (type(item["depth"]) is not int or not 1 <= item["depth"] <= MAX_DEPTH
+            if ((not isinstance(item["depth"], int) or isinstance(item["depth"], bool)) or not 1 <= item["depth"] <= MAX_DEPTH
                     or row["can_delegate"] not in (0, 1)
                     or item["canDelegate"] and item["depth"] == 1
                     or type(item["expiresAt"]) not in (int, float) or not math.isfinite(item["expiresAt"])):
@@ -331,8 +334,8 @@ class Store:
         with self._transaction(actor) as connection:
             resource_ids = self._set(resources, MAX_RESOURCES)
             action_ids = self._set(actions, len(ACTIONS))
-            if (not set(action_ids) <= ACTIONS or type(can_delegate) is not bool
-                    or type(depth) is not int or not 1 <= depth <= MAX_DEPTH
+            if (not set(action_ids) <= ACTIONS or not isinstance(can_delegate, bool)
+                    or (not isinstance(depth, int) or isinstance(depth, bool)) or not 1 <= depth <= MAX_DEPTH
                     or can_delegate and depth == 1
                     or type(expires_at) not in (int, float) or not math.isfinite(expires_at)
                     or expires_at <= self._now()):
@@ -492,7 +495,7 @@ class Store:
     def finish_job(self, job_id, success, error=None):
         with self._transaction() as connection:
             job = self._job_row(connection, job_id)
-            if type(success) is not bool:
+            if not isinstance(success, bool):
                 raise ControlError("invalid")
             if job["status"] not in ("queued", "running"):
                 raise ControlError("conflict")

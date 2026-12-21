@@ -14,6 +14,7 @@ import builtins
 from collections import deque
 import copy
 import contextvars
+import contextlib
 import ctypes
 import ipaddress
 import json
@@ -3481,7 +3482,7 @@ class ContainerRuntime(BaseRuntime):
 
         delegated = _DELEGATED_RUNTIME.get()
         if delegated is not None:
-            return delegated._run_check_output(command, text=text)
+            return delegated.execute_docker(command, text=text)
         try:
             return sp.check_output(
                 command,
@@ -3807,6 +3808,16 @@ class ContainerRuntime(BaseRuntime):
 
 
 _DELEGATED_RUNTIME = contextvars.ContextVar("alphagsm_delegated_runtime", default=None)
+
+
+@contextlib.contextmanager
+def delegated_runtime(runtime):
+    """Bind core lifecycle and platform checks to a verified resource adapter."""
+    token = _DELEGATED_RUNTIME.set(runtime)
+    try:
+        yield
+    finally:
+        _DELEGATED_RUNTIME.reset(token)
 
 
 def get_runtime(server):

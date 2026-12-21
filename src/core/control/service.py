@@ -25,7 +25,7 @@ class Broker:
     def request(self, request, owner):
         if not isinstance(request, dict) or set(request) - {"protocolVersion", "operation", "params", "clientId", "credential"}:
             raise ControlError("invalid_request", "The request fields are invalid.")
-        if type(request.get("protocolVersion", 1)) is not int or request.get("protocolVersion", 1) != 1 or not isinstance(request.get("operation"), str):
+        if (not isinstance(request.get("protocolVersion", 1), int) or isinstance(request.get("protocolVersion", 1), bool)) or request.get("protocolVersion", 1) != 1 or not isinstance(request.get("operation"), str):
             raise ControlError("unsupported", "This control protocol is unavailable.")
         p = request.get("params", {})
         if not isinstance(p, dict) or any(k in request and not isinstance(request[k], str) for k in ("clientId", "credential")):
@@ -48,18 +48,22 @@ class Broker:
             self.params(p)
             return self.store.effective_access(actor)
         if operation == "client.create":
-            self.owner(actor); self.params(p, ("name",))
+            self.owner(actor)
+            self.params(p, ("name",))
             return self.store.create_client(p["name"])
         if operation == "client.revoke":
-            self.owner(actor); self.params(p, ("clientId",))
+            self.owner(actor)
+            self.params(p, ("clientId",))
             self.store.revoke_client(actor, p["clientId"])
             return {"revoked": True}
         if operation == "resource.adopt":
-            self.owner(actor); self.params(p, ("name", "containerId"))
+            self.owner(actor)
+            self.params(p, ("name", "containerId"))
             profile = self.runtime.adopt(p["containerId"])
             return self.store.register_resource(p["name"], "adopted", p["containerId"], profile)
         if operation == "resource.register":
-            self.owner(actor); self.params(p, ("serverName",))
+            self.owner(actor)
+            self.params(p, ("serverName",))
             item = self.runtime.managed_profile(p["serverName"])
             return self.store.register_resource(item["name"], "managed", item["containerId"], item["profile"])
         if operation == "resource.revoke-access":
@@ -79,10 +83,12 @@ class Broker:
             self.params(p, ("recipient", "resources", "actions", "expiresAt"), ("parentId", "canDelegate", "depth"))
             return self.store.issue_grant(actor, p["recipient"], p["resources"], p["actions"], p["expiresAt"], parent_id=p.get("parentId"), can_delegate=p.get("canDelegate", False), depth=p.get("depth", 1))
         if operation == "grant.revoke":
-            self.params(p, ("grantId",)); self.store.revoke_grant(actor, p["grantId"])
+            self.params(p, ("grantId",))
+            self.store.revoke_grant(actor, p["grantId"])
             return {"revoked": True}
         if operation == "audit.list":
-            self.owner(actor); self.params(p)
+            self.owner(actor)
+            self.params(p)
             return self.store.audit_entries()
         if operation == "job.get":
             self.params(p, ("jobId",))
@@ -128,7 +134,8 @@ class Broker:
             while not self.closing.is_set() and time.monotonic() < deadline:
                 self.store.authorize(actor, p.get("grantId"), p["resourceId"], "logs")
                 if not selector.select(timeout=1):
-                    write({"ok": True, "event": "heartbeat"}); continue
+                    write({"ok": True, "event": "heartbeat"})
+                    continue
                 data = os.read(child.stdout.fileno(), 8192)
                 if not data:
                     break
@@ -139,12 +146,14 @@ class Broker:
             write({"ok": True, "event": "end"})
         finally:
             selector.close()
-            child.kill(); child.wait(timeout=3); child.stdout.close()
+            child.kill()
+            child.wait(timeout=3)
+            child.stdout.close()
 
     @staticmethod
     def lines(p):
         value = p.get("lines", 100)
-        if type(value) is not int or not 1 <= value <= 200:
+        if (not isinstance(value, int) or isinstance(value, bool)) or not 1 <= value <= 200:
             raise ControlError("invalid_request", "Choose between 1 and 200 log lines.")
         return value
 
