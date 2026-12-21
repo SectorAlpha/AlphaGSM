@@ -45,3 +45,17 @@ def test_auto_remove_container_cannot_be_adopted():
         return subprocess.CompletedProcess(command, 0, json.dumps([{"Id": "a" * 64, "Config": {}, "HostConfig": {"AutoRemove": True}, "State": {"Running": False}}]), "")
     with pytest.raises(Exception):
         executor()(run=run).adopt("a" * 64)
+
+
+def test_managed_stop_binds_mutation_to_registered_id():
+    from core.control.runtime import pinned_runtime
+    calls = []
+    class Engine:
+        def _docker(self, args, timeout=30):
+            calls.append(args)
+            return ''
+    runtime = pinned_runtime(Engine(), 'server', 'approved-name', 'a' * 64)
+    runtime._run_check_output(['docker', 'stop', '--time', '10', 'approved-name'], text=True)
+    runtime._run_check_output(['docker', 'rm', '-f', 'approved-name'], text=True)
+    assert calls == [['stop', '--time', '10', 'a' * 64], ['rm', '-f', 'a' * 64]]
+    assert runtime.container_id is None
