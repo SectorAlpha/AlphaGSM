@@ -35,8 +35,7 @@ class Registry:
             raise ValueError('unsupported-run-identity')
         if not isinstance(lease, int) or isinstance(lease, bool) or not 30 <= lease <= 3600:
             raise ValueError('invalid-lease')
-        record = dict(runId=run_id, provider=provider, providerId=None, ownershipToken=secrets.token_hex(32),
-                      expiresAt=(time.time() if now is None else now) + lease, status='reserved')
+        record = {'runId': run_id, 'provider': provider, 'providerId': None, 'ownershipToken': secrets.token_hex(32), 'expiresAt': (time.time() if now is None else now) + lease, 'status': 'reserved'}
         try:
             with self.connect() as connection:
                 connection.execute('INSERT INTO runs VALUES (?, ?)', (run_id, json.dumps(record)))
@@ -70,12 +69,31 @@ class Registry:
 
     def records(self):
         with self.connect() as connection:
-            return [json.loads(row[0]) for row in connection.execute('SELECT record FROM runs ORDER BY id LIMIT 1000')]
+            rows = connection.execute("SELECT record FROM runs ORDER BY "
+                                      "CASE WHEN json_extract(record, '$.status')='cleaned' THEN 1 ELSE 0 END, "
+                                      "json_extract(record, '$.finishedAt') DESC, id LIMIT 1000")
+            return [json.loads(row[0]) for row in rows]
+
+    def iter_expired(self, now=None, page_size=256):
+        if not isinstance(page_size, int) or isinstance(page_size, bool) or not 1 <= page_size <= 1000:
+            raise ValueError('invalid-page-size')
+        current = time.time() if now is None else now
+        after = ''
+        while True:
+            with self.connect() as connection:
+                rows = connection.execute("SELECT id,record FROM runs WHERE id>? AND "
+                                          "json_extract(record, '$.status') IN ('active','reserved') AND "
+                                          "json_extract(record, '$.expiresAt')<=? ORDER BY id LIMIT ?",
+                                          (after, current, page_size)).fetchall()
+            if not rows:
+                return
+            for run_id, record in rows:
+                after = run_id
+                yield json.loads(record)
 
     def expired(self, now=None):
-        current = time.time() if now is None else now
-        return [record for record in self.records() if record['status'] in {'active', 'reserved'}
-                and record['expiresAt'] <= current]
+        # Compatibility snapshot; the reaper consumes iter_expired without an aggregate history cap.
+        return list(self.iter_expired(now=now))
 
     def finish(self, run_id):
         with self.connect() as connection:
@@ -85,4 +103,12 @@ class Registry:
                 raise ValueError('run-unavailable')
             record = json.loads(row[0])
             record['status'] = 'cleaned'
+            record['finishedAt'] = time.time()
             connection.execute('UPDATE runs SET record=? WHERE id=?', (json.dumps(record), run_id))
+            stale = connection.execute("SELECT id FROM runs WHERE json_extract(record, '$.status')='cleaned' "
+                                       "ORDER BY json_extract(record, '$.finishedAt') DESC, id DESC LIMIT -1 OFFSET 1000").fetchall()
+            connection.executemany('DELETE FROM runs WHERE id=?', stale)
+        for (retired_id,) in stale:
+            report = self.directory / (retired_id + '.jsonl')
+            if report.exists() or report.is_symlink():
+                report.unlink()

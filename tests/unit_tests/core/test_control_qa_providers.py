@@ -8,7 +8,7 @@ from tests.unit_tests.core.test_control_qa_contract import manifest
 def test_container_flags_deny_host_authority_and_bound_scratch():
     from core.qa.providers.container import create_arguments, controls_from_observation
     data=manifest()
-    args=create_arguments(data,'sha256:'+'a'*64)
+    args=create_arguments(data,'sha256:'+'a'*64,observer='/trusted/busybox')
     assert '--privileged' not in args and '/var/run/docker.sock' not in ' '.join(args)
     for value in ['--read-only','--cap-drop=ALL','--security-opt=no-new-privileges',
                   '--network=none','--pids-limit=64','--user=65532:65532']:
@@ -126,6 +126,7 @@ def test_observation_only_preflight_never_executes_candidate(tmp_path, monkeypat
     data=manifest(); data['game']='cli-smoke'
     registry=Registry(tmp_path/'private'); calls=[]
     monkeypatch.setattr(supervisor,'preflight',lambda *args: ('sha256:'+'a'*64,True))
+    monkeypatch.setattr(supervisor,'prepare_observer',lambda *args: '/trusted/busybox')
     class Watcher:
         def wait(self,timeout): pass
     monkeypatch.setattr(supervisor,'_start_watcher',lambda *args: Watcher())
@@ -133,7 +134,7 @@ def test_observation_only_preflight_never_executes_candidate(tmp_path, monkeypat
         calls.append(args)
         return 'a'*64 if args[0]=='create' else ''
     monkeypatch.setattr(supervisor.container,'command',command)
-    monkeypatch.setattr(supervisor.container,'observe',lambda *args: {
+    monkeypatch.setattr(supervisor.container,'observe',lambda *args,**kwargs: {
         k:dict(status='enforced',requested=1,observed=1)
         for k in ['cpu','memory','disk','processes','mounts','network']})
     monkeypatch.setattr(supervisor,'cleanup',lambda registry,run_id: registry.finish(run_id))

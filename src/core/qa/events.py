@@ -41,8 +41,7 @@ class Reporter:
     def emit(self, event, **fields):
         if event not in EVENTS:
             raise ValueError('invalid-event')
-        value = dict(schemaVersion=1, runId=self.run_id, event=event,
-                     timestamp=datetime.now(timezone.utc).isoformat(), component='outer-supervisor')
+        value = {'schemaVersion': 1, 'runId': self.run_id, 'event': event, 'timestamp': datetime.now(timezone.utc).isoformat(), 'component': 'outer-supervisor'}
         for key in ('decision', 'reason', 'operation', 'resource', 'provider', 'providerVersion', 'status'):
             if key in fields:
                 value[key] = _token(fields[key])

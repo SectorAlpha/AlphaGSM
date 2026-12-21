@@ -6,8 +6,7 @@ import xml.etree.ElementTree as ET
 def support(edition, feature_enabled, virtualization, architecture):
     available = (edition in {'Professional', 'Enterprise', 'Education', 'ProfessionalWorkstation', 'EnterpriseS'}
                  and feature_enabled is True and virtualization is True and architecture in {'AMD64', 'ARM64'})
-    return dict(status='available' if available else 'unsupported',
-                reason='profile-generation-only' if available else 'sandbox-prerequisites-unavailable')
+    return {'status': 'available' if available else 'unsupported', 'reason': 'profile-generation-only' if available else 'sandbox-prerequisites-unavailable'}
 
 
 def configuration(input_folder, memory_mib, network=False):

@@ -1565,7 +1565,8 @@ versioned source and install these executable bytes directly.
 `core.qa` is the trusted outer supervisor, separate from candidate AlphaGSM/game
 code and the delegated broker. Draft 2020-12 schemas describe run requests and
 bounded JSONL evidence. `qa preflight` creates a separate disposable container,
-observes kernel cgroups/tmpfs through host procfs, and cleans it without executing
+uses an independent hash-pinned static observer, observes kernel cgroups/tmpfs
+through host procfs, and cleans it without executing
 the candidate CLI. `qa run` repeats those checks before its fixed offline scenario.
 Missing required proof or limits denies execution.
 
@@ -1573,11 +1574,15 @@ Run records use private SQLite transactions, full container IDs and an exclusive
 creation-intent nonce. A nonce-scoped lookup recovers the Engine-create/registry-
 attach interruption window; cleanup still checks both labels and the full ID.
 A separate helper notices lease expiry or parent exit, and `qa reap` recovers
-expired records after helper/host loss. Configure the reaper in the trusted outer
+expired records after helper/host loss. Expired live records are queried directly
+in pages, independently of the latest 1,000 retained cleaned records/reports. Configure the reaper in the trusted outer
 runner; this change never installs a background host service.
 
 GitHub's QA workflow builds an explicitly unsigned local image, tests effective
-limits and failures, and retains only bounded redacted evidence for seven days.
+limits and failures, and retains only bounded redacted evidence for seven days. Engine responses use the existing
+stream-bounded broker runner; unused candidate output is discarded rather than
+buffered. Image health checks are disabled, and only a separately pinned static
+BusyBox executable may start before mandatory control evidence passes.
 The delegated-control workflow separately proves real broker attenuation,
 sibling denial and revocation with Docker authority confined to the trusted owner.
 Multipass planning and WSB generation are adapter contracts, not completed live

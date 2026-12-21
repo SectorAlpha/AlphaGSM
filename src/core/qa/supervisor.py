@@ -9,6 +9,7 @@ import time
 
 from .events import require_controls
 from .providers import container
+from .providers.observer import prepare_observer
 from .trust import verify_image
 
 
@@ -124,29 +125,31 @@ def preflight(manifest, reporter):
     return image_id, rootless
 
 
-def run(manifest, registry, reporter, execute_candidate=True):
+def run(manifest, registry, reporter, execute_candidate=True, observer=None, observer_sha256=None):
     run_id = manifest['runId']
     record = registry.reserve(run_id, manifest['provider'], manifest['limits']['leaseSeconds'])
     watcher = None
     attempted_create = False
     try:
         image_id, rootless = preflight(manifest, reporter)
-        arguments = container.create_arguments(manifest, image_id, record['ownershipToken'])
+        observer = prepare_observer(observer or os.environ.get('ALPHAGSM_QA_OBSERVER', ''),
+                                    observer_sha256 or os.environ.get('ALPHAGSM_QA_OBSERVER_SHA256', ''),
+                                    registry.directory)
+        arguments = container.create_arguments(manifest, image_id, record['ownershipToken'], observer=observer)
         attempted_create = True
         container_id = container.command(*arguments[1:])
         registry.attach(run_id, container_id)
         watcher = _start_watcher(registry, run_id)
         container.command('start', container_id)
-        controls = container.observe(manifest, container_id)
-        controls['lease'] = dict(requested=manifest['limits']['leaseSeconds'], status='enforced', observed=manifest['limits']['leaseSeconds'])
-        controls['rootless'] = dict(requested='rootless', observed='rootless' if rootless else 'disposable-github',
-                                    status='enforced' if rootless else 'unsupported')
+        controls = container.observe(manifest, container_id, observer=observer)
+        controls['lease'] = {'requested': manifest['limits']['leaseSeconds'], 'status': 'enforced', 'observed': manifest['limits']['leaseSeconds']}
+        controls['rootless'] = {'requested': 'rootless', 'observed': 'rootless' if rootless else 'disposable-github', 'status': 'enforced' if rootless else 'unsupported'}
         reporter.emit('isolation.check', controls=controls)
         require_controls(set(manifest['mandatory']) | {'cpu', 'memory', 'disk', 'processes', 'mounts', 'network', 'lease'}, controls)
         reporter.emit('run.started', resource='candidate', reason='limits-observed')
         if execute_candidate:
             # Fixed offline CLI scenario; caller-supplied shell/argv never runs on the host.
-            container.command('exec', container_id, 'python', '/opt/alphagsm/alphagsm', 'qa', 'capabilities')
+            container.command('exec', container_id, 'python', '/opt/alphagsm/alphagsm', 'qa', 'capabilities', discard_output=True)
             reporter.emit('access.check', operation='cli.capabilities', decision='allowed', reason='offline-cli-completed')
             reporter.emit('access.check', operation='engine.socket', decision='denied', reason='no-engine-mount')
             reporter.emit('access.check', operation='broker.owner', decision='denied', reason='no-broker-mount')

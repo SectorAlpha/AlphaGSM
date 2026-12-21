@@ -11,7 +11,7 @@ candidate environment. The CLI route works without installing Desktop.
   acceptance needs an owner-provisioned runner and an independent immutable
   instance-identity observer. It currently reports unavailable before install.
 - **Restricted Docker CLI** runs a locally built or publisher-verified image with
-  no host socket, no bind mounts, no network, a read-only root and bounded private
+  no host socket, one pinned static observer file mounted read-only, no network, a read-only root and bounded private
   scratch under `/home/qa`. It shares the host kernel. A Minecraft download needs
   the VM lane; the offline CLI lane is not a game-install acceptance claim.
 - **Windows Sandbox** generates a native `.wsb` profile for client onboarding.
@@ -29,7 +29,18 @@ separate run ID and executes no candidate CLI command.
 `alphagsm qa run PROFILE.json` starts only after all mandatory controls are proven.
 `alphagsm qa list`, `alphagsm qa report RUN_ID`, `alphagsm qa cleanup RUN_ID` and
 `alphagsm qa reap` inspect evidence and remove only recorded, owned full container
-IDs. There is no global Docker prune or Multipass purge.
+IDs. The reaper queries expired live runs directly in pages; retained cleaned
+history cannot hide them. The private registry keeps at most 1,000 cleaned runs
+and their reports, independently of live records. There is no global Docker prune or Multipass purge.
+
+The trusted outer runner supplies `--observer` and `--observer-sha256` (or the
+corresponding `ALPHAGSM_QA_OBSERVER` / `ALPHAGSM_QA_OBSERVER_SHA256` settings).
+That static BusyBox artifact must come from the trusted runner distribution or
+its independent `qa/observer` build, never from the candidate image or candidate
+manifest. Preflight pins its bytes, rejects a dynamic ELF loader, mounts only
+that file read-only, and disables image health checks. Missing trusted observer
+input fails closed. Normal testers use an owner-prepared runner; this is not a
+request to install host tooling.
 
 The profile schema is in `src/core/qa/schemas/manifest.v1.schema.json`. Reviewed
 examples live in `qa/`. An image content digest is not publisher verification:

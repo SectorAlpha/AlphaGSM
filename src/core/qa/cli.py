@@ -27,13 +27,14 @@ def dispatch(arguments):
     parser.add_argument('parent', nargs='?', type=int)
     parser.add_argument('--state', default=_default_state())
     parser.add_argument('--ready-fd', type=int)
+    parser.add_argument('--observer')
+    parser.add_argument('--observer-sha256')
     parser.add_argument('--input')
     parser.add_argument('--memory', type=int, default=4096)
     parser.add_argument('--network', action='store_true')
     args = parser.parse_args(arguments)
     if args.command == 'capabilities':
-        print(json.dumps(dict(schemaVersion=1, providers=['container', 'multipass', 'windows-sandbox'],
-                              liveAcceptance={'container': 'github', 'multipass': 'unavailable', 'windows-sandbox': 'unavailable'})))
+        print(json.dumps({'schemaVersion': 1, 'providers': ['container', 'multipass', 'windows-sandbox'], 'liveAcceptance': {'container': 'github', 'multipass': 'unavailable', 'windows-sandbox': 'unavailable'}}))
         return 0
     reporter = Reporter(sys.stdout, 'qa-preflight')
     if args.command == 'availability':
@@ -59,7 +60,8 @@ def dispatch(arguments):
                 # A distinct immutable run ID allows a later real run of this same profile.
                 manifest = dict(manifest, runId='qa-preflight-' + uuid.uuid4().hex)
                 reporter = Reporter(sys.stdout, manifest['runId'], manifest['limits']['logBytes'])
-                supervisor.run(manifest, Registry(args.state), reporter, execute_candidate=False)
+                supervisor.run(manifest, Registry(args.state), reporter, execute_candidate=False,
+                               observer=args.observer, observer_sha256=args.observer_sha256)
                 return 0
             registry = Registry(args.state)
             report_path = registry.directory / (manifest['runId'] + '.jsonl')
@@ -67,7 +69,7 @@ def dispatch(arguments):
             with os.fdopen(fd, 'w', encoding='utf-8') as output:
                 reporter = Reporter(output, manifest['runId'], manifest['limits']['logBytes'])
                 try:
-                    supervisor.run(manifest, registry, reporter)
+                    supervisor.run(manifest, registry, reporter, observer=args.observer, observer_sha256=args.observer_sha256)
                 except Exception:
                     reporter.emit('run.finished', status='failed', reason='required-boundary-or-scenario-failed')
                     raise
@@ -87,7 +89,7 @@ def dispatch(arguments):
         elif args.command == 'cleanup':
             supervisor.cleanup(registry, args.value)
         elif args.command == 'reap':
-            for record in registry.expired():
+            for record in registry.iter_expired():
                 supervisor.cleanup(registry, record['runId'])
         return 0
     except Exception:

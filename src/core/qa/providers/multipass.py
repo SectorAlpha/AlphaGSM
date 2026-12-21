@@ -22,7 +22,7 @@ def observed_controls(requested, observed):
         matches = actual == wanted
         if control == 'memory' and isinstance(actual, int):
             matches = wanted * .95 <= actual <= wanted
-        result[control] = dict(requested=wanted, status='enforced' if matches else 'unknown')
+        result[control] = {'requested': wanted, 'status': 'enforced' if matches else 'unknown'}
         if actual is not None:
             result[control]['observed'] = actual
     return result
