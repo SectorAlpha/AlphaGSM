@@ -2,7 +2,7 @@
 import json
 import xml.etree.ElementTree as ET
 import pytest
-from test_control_qa_contract import manifest
+from tests.unit_tests.core.test_control_qa_contract import manifest
 
 
 def test_container_flags_deny_host_authority_and_bound_scratch():
