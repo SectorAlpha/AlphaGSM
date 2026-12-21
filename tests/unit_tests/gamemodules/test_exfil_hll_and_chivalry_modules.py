@@ -48,7 +48,9 @@ def test_exfil_get_start_command_builds_expected_args(tmp_path):
     assert cwd == server.data["dir"]
 
 
-def test_exfil_docker_uses_a_terminal_for_line_buffered_listener_logs(tmp_path):
+def test_exfil_docker_uses_a_terminal_for_line_buffered_listener_logs(tmp_path, monkeypatch):
+    monkeypatch.setattr(exfilserver.runtime_module, "_running_inside_container", lambda: False)
+    monkeypatch.setattr(exfilserver.runtime_module, "_current_container_bind_mounts", lambda: [])
     server = DummyServer("exfil")
     exfilserver.configure(server, False, port=13290, dir=str(tmp_path))
     (tmp_path / "ExfilServer.sh").touch()
