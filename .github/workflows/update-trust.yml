@@ -36,4 +36,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: PYTHONPATH=src:. pytest -q tests/release_trust/test_sigstore_compat.py
       - name: Lint changed runtime modules
+        if: always()
         run: PYTHONPATH=src:. pylint --fail-under=10 src/core/release_trust.py src/core/self_update.py src/core/binary_update.py
+  source-compat:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - run: pip install -r requirements.txt
+      - run: PYTHONPATH=src:. pytest -q tests/unit_tests/core/test_release_trust.py tests/unit_tests/core/test_self_update.py tests/unit_tests/core/test_binary_update.py

@@ -307,3 +307,24 @@ def test_download_rejects_oversized_response_before_read(monkeypatch, tmp_path):
     with pytest.raises(self_update.SelfUpdateError, match='size limit'):
         self_update._download('https://github.com/SectorAlpha/AlphaGSM/releases/download/v1.2.3/release-manifest.json',
                               tmp_path/'manifest', max_bytes=1024*1024)
+
+
+def test_source_git_dispatch_does_not_import_release_verifier(tmp_path):
+    import os
+    import subprocess
+    import sys
+    script = '''
+import builtins, importlib
+original_import = builtins.__import__
+def guarded(name, *args, **kwargs):
+    if name.startswith('sigstore'):
+        raise AssertionError('Git update must not import release verifier')
+    return original_import(name, *args, **kwargs)
+builtins.__import__ = guarded
+module = importlib.import_module('core.self_update')
+module._run_git_self_update = lambda **kwargs: 0
+assert module.run_self_update('alphagsm', ['--source', 'git', '--check']) == 0
+'''
+    env = {**os.environ, 'PYTHONPATH': str(self_update.REPO_ROOT/'src')}
+    result = subprocess.run([sys.executable, '-c', script], cwd=tmp_path, env=env, capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
