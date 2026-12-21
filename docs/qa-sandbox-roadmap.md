@@ -1,9 +1,12 @@
 # QA sandbox delivery plan
 
 The approved scope includes all three lanes: a disposable Linux VM, container-only
-CLI smoke testing, and a Windows Sandbox client profile. The delegated broker is
-implemented in this change. These QA provider integrations are planned work;
-this document does not claim they already run.
+CLI smoke testing, and a Windows Sandbox client profile. The delegated broker, strict manifest/report contracts, offline container CLI
+adapter with observed cgroups and owned cleanup, image-proof policy, Multipass
+planning/limit adapter, and Windows Sandbox XML generator are implemented.
+Full VM provisioning/Minecraft acceptance and native Sandbox GUI acceptance
+remain unavailable pending independent provider identity and configured runners.
+See [the tester guide](qa-sandbox.md) for exact runnable boundaries.
 
 ## 1. Shared manifest, preflight and evidence
 

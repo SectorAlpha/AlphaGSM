@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sector-alpha.net/alphagsm/qa/manifest.v1.schema.json",
+  "type": "object", "additionalProperties": false,
+  "required": ["schemaVersion", "provider", "runId", "game", "limits", "network", "mandatory"],
+  "properties": {
+    "schemaVersion": {"const": 1, "type": "integer"},
+    "provider": {"enum": ["container", "multipass", "windows-sandbox"]},
+    "runId": {"type": "string", "pattern": "^qa-[a-z0-9-]{1,48}$"},
+    "game": {"enum": ["minecraft.vanilla", "cli-smoke"]},
+    "network": {"enum": ["none", "qa-node"]},
+    "requireRootless": {"type": "boolean", "default": true},
+    "mandatory": {"type": "array", "uniqueItems": true, "maxItems": 9,
+      "items": {"enum": ["cpu", "memory", "disk", "processes", "lease", "mounts", "network", "brokerGrants", "rootless"]}},
+    "limits": {
+      "type": "object", "additionalProperties": false,
+      "required": ["cpu", "memoryMiB", "diskMiB", "processes", "leaseSeconds", "logBytes"],
+      "properties": {
+        "cpu": {"type": "integer", "minimum": 1, "maximum": 32},
+        "memoryMiB": {"type": "integer", "minimum": 256, "maximum": 65536},
+        "diskMiB": {"type": "integer", "minimum": 64, "maximum": 524288},
+        "processes": {"type": "integer", "minimum": 16, "maximum": 512},
+        "leaseSeconds": {"type": "integer", "minimum": 30, "maximum": 3600},
+        "logBytes": {"type": "integer", "minimum": 4096, "maximum": 268435456}
+      }
+    },
+    "image": {
+      "type": "object", "additionalProperties": false, "required": ["reference", "proof"],
+      "properties": {
+        "reference": {"type": "string", "maxLength": 256},
+        "proof": {"enum": ["local-build", "github-attestation"]},
+        "sourceCommit": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+        "sourceRef": {"const": "refs/heads/master"}
+      }
+    }
+  },
+  "allOf": [{"if": {"properties": {"provider": {"const": "container"}}}, "then": {"required": ["image"]}}]
+}

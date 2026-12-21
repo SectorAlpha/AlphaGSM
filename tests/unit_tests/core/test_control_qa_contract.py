@@ -62,7 +62,7 @@ def test_image_proof_pins_publisher_workflow_and_source():
         calls.append(argv)
         return [{'verificationResult': {'statement': {'subject': []}}}]
     image=dict(reference='ghcr.io/sectoralpha/alphagsm-java-runtime@sha256:'+'a'*64,
-               proof='github-attestation', sourceCommit='b'*40, sourceRef='refs/heads/main')
+               proof='github-attestation', sourceCommit='b'*40, sourceRef='refs/heads/master')
     assert verify_image(image, runner)['status'] == 'verified'
     argv = calls[0]
     assert '--repo' in argv and 'SectorAlpha/AlphaGSM' in argv

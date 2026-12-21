@@ -8,6 +8,7 @@ Historical detail lives in git history. Keep this file focused on release-facing
  high-level milestones.
 
 2026-12-21
+- QA: add strict sandbox manifests, bounded redacted reports, owned container leases, publisher-proof policy and Windows Sandbox profile generation; unavailable VM/native GUI acceptance remains explicit.
 - Add delegated container control with expiring grants, explicit narrower sharing, isolated owner/client sockets and exact runtime identity checks.
 - EXFIL: stream the game listener message promptly in Docker so readiness checks do not wait for unrelated log output.
 - 7 Days to Die: test disposable Steam servers without an Epic login and require a loaded world and an A2S reply on the selected port.

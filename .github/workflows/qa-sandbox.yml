@@ -19,3 +19,51 @@ jobs:
       - run: python -m pip install -r requirements.txt
       - run: python -m pytest -q tests/unit_tests/core/test_control_qa*.py
         env: {PYTHONPATH: '.:src'}
+  offline-container:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: python -m pip install -r requirements.txt
+      - run: docker build -t alphagsm-qa-local -f qa/container/Dockerfile .
+      - run: python -m pytest -q --capture=tee-sys tests/backend_integration_tests/test_qa_container.py
+        env:
+          PYTHONPATH: '.:src'
+          ALPHAGSM_RUN_QA_CONTAINER: '1'
+          ALPHAGSM_QA_REPORT_DIR: ${{ runner.temp }}/qa-reports
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qa-container-boundary-evidence
+          path: ${{ runner.temp }}/qa-reports/*.jsonl
+          if-no-files-found: error
+          retention-days: 7
+  virtualization-availability:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: python -m pip install -r requirements.txt
+      - name: Record unavailable dedicated acceptance lanes
+        run: |
+          mkdir -p evidence
+          python - <<'PY' > evidence/virtualization.jsonl
+          from core.qa.events import Reporter
+          import sys
+          report=Reporter(sys.stdout,'qa-hosted-availability')
+          report.emit('preflight',provider='multipass',decision='unsupported',reason='dedicated-trusted-runner-unconfigured')
+          report.emit('preflight',provider='windows-sandbox',decision='unsupported',reason='native-windows-sandbox-runner-unconfigured')
+          PY
+          echo '### VM and Windows Sandbox acceptance: unavailable' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Hosted policy tests are not live VM or native GUI acceptance.' >> "$GITHUB_STEP_SUMMARY"
+        env: {PYTHONPATH: '.:src'}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qa-unavailable-virtualization-evidence
+          path: evidence/virtualization.jsonl
+          retention-days: 7

@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object", "additionalProperties": false,
+  "required": ["schemaVersion", "runId", "event", "timestamp", "component"],
+  "properties": {
+    "schemaVersion": {"const": 1},
+    "runId": {"type": "string", "maxLength": 96},
+    "event": {"enum": ["preflight", "isolation.check", "access.check", "run.started", "run.finished", "cleanup", "image.proof"]},
+    "timestamp": {"type": "string", "maxLength": 40},
+    "component": {"const": "outer-supervisor"},
+    "decision": {"type": "string", "maxLength": 96}, "reason": {"type": "string", "maxLength": 96},
+    "operation": {"type": "string", "maxLength": 96}, "resource": {"type": "string", "maxLength": 96},
+    "provider": {"type": "string", "maxLength": 96}, "status": {"type": "string", "maxLength": 96},
+    "controls": {"type": "object", "additionalProperties": false,
+      "properties": {
+        "cpu": {"$ref": "#/$defs/control"}, "memory": {"$ref": "#/$defs/control"},
+        "disk": {"$ref": "#/$defs/control"}, "processes": {"$ref": "#/$defs/control"},
+        "lease": {"$ref": "#/$defs/control"}, "mounts": {"$ref": "#/$defs/control"},
+        "network": {"$ref": "#/$defs/control"}, "brokerGrants": {"$ref": "#/$defs/control"},
+        "rootless": {"$ref": "#/$defs/control"}
+      }
+    }
+  },
+  "$defs": {"control": {"type": "object", "additionalProperties": false, "required": ["status"],
+    "properties": {
+      "status": {"enum": ["requested", "enforced", "unknown", "unsupported", "denied"]},
+      "requested": {"type": ["string", "number"], "maxLength": 96},
+      "observed": {"type": ["string", "number"], "maxLength": 96}
+    }}}
+}

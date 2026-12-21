@@ -46,8 +46,8 @@ verify the surrounding grant policy or sandbox.
 ## QA provider reuse
 
 The approved QA scope includes a disposable Linux VM, a restricted container CLI
-lane, and an optional Windows Sandbox client profile. Implementation is a
-separate milestone described in [the QA roadmap](qa-sandbox-roadmap.md).
+lane, and an optional Windows Sandbox client profile. Current implementation
+and unavailable live acceptance lanes are described in [the QA roadmap](qa-sandbox-roadmap.md).
 
 Use established providers rather than implementing a hypervisor or container
 runtime: Canonical Multipass for the first VM adapter, Docker/Compose-compatible
@@ -67,3 +67,30 @@ Primary references: [OCI Linux configuration](https://github.com/opencontainers/
 [Multipass](https://canonical.com/multipass/docs/latest/),
 [Windows Sandbox configuration](https://learn.microsoft.com/en-us/windows/security/application-security/application-isolation/windows-sandbox/windows-sandbox-configure-using-wsb-file),
 [GitHub hosted-runner limitations](https://docs.github.com/en/actions/concepts/runners/github-hosted-runners).
+## Docker and OCI boundaries
+
+[OCI Image](https://github.com/opencontainers/image-spec),
+[OCI Runtime](https://github.com/opencontainers/runtime-spec) and
+[OCI Distribution](https://github.com/opencontainers/distribution-spec) specify
+image content, runtime configuration and registry distribution. They do not
+specify a right to restart one sibling container or an application delegation
+protocol. Docker's [Engine API](https://docs.docker.com/reference/api/engine/)
+and [authorization plugin interface](https://docs.docker.com/engine/extend/plugins_authorization/)
+are established administrative primitives. AlphaGSM's broker is the enforcing
+application layer above those primitives; the client never receives Engine API
+or raw socket authority. Only the trusted broker owns Docker authority.
+
+A digest pins content; it does not authenticate a publisher. The QA verifier uses
+the maintained [GitHub CLI attestation verifier](https://cli.github.com/manual/gh_attestation_verify)
+with an exact SectorAlpha/AlphaGSM repository and publisher workflow, the GitHub
+OIDC issuer, source ref and source commit, and denial of self-hosted signers.
+The policy accepts only digest-pinned SectorAlpha runtime/manager image names.
+Required missing, invalid or unavailable proof blocks candidate launch.
+Local CI builds are reported as `local-build`, without a signed-publisher claim.
+
+The GitHub verifier's OCI mode currently documents registry authentication as a
+prerequisite. The application does not prompt ordinary testers for GitHub login
+or silently trust an image when anonymous verification is unavailable. Tool
+bundling and anonymous public-registry verification remain explicit distribution
+acceptance items; unavailable proof fails closed. Verifier output and credentials
+are not copied into QA reports.

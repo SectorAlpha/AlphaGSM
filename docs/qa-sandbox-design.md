@@ -1,8 +1,9 @@
 # Capability-oriented QA sandbox proposal
 
-Status: scope approved for all three QA lanes; implementation is planned in
-[the delivery roadmap](qa-sandbox-roadmap.md). VM provisioning and a sandbox-report
-command are not implemented by this PR. The delegated broker and its container acceptance tests
+Status: scope approved for all three QA lanes; implementation boundaries are in
+[the delivery roadmap](qa-sandbox-roadmap.md). Offline container runs and reports
+are implemented; full VM provisioning and native Windows GUI acceptance remain
+unavailable. The delegated broker and its container acceptance tests
 are implemented separately. This proposal covers CLI-first testing, with an
 optional Desktop client and native Windows client testing.
 

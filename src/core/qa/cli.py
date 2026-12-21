@@ -1,0 +1,79 @@
+"""CLI entry for the trusted outer QA supervisor, plus report-only unsupported lanes."""
+import argparse
+import json
+import os
+from pathlib import Path
+import sys
+
+from .events import Reporter
+from .manifest import load_manifest
+from .providers.windows_sandbox import configuration
+from .runs import Registry
+from . import supervisor
+
+
+def _default_state():
+    return str(Path(os.environ.get('XDG_STATE_HOME', Path.home() / '.local/state')) / 'alphagsm/qa')
+
+
+def dispatch(arguments):
+    commands = {'capabilities', 'preflight', 'run', 'list', 'report', 'cleanup', 'reap', 'wsb', '_watch'}
+    if not arguments or arguments[0] not in commands:
+        return None
+    parser = argparse.ArgumentParser(prog='alphagsm qa')
+    parser.add_argument('command', choices=sorted(commands))
+    parser.add_argument('value', nargs='?')
+    parser.add_argument('parent', nargs='?', type=int)
+    parser.add_argument('--state', default=_default_state())
+    parser.add_argument('--input')
+    parser.add_argument('--memory', type=int, default=4096)
+    parser.add_argument('--network', action='store_true')
+    args = parser.parse_args(arguments)
+    if args.command == 'capabilities':
+        print(json.dumps(dict(schemaVersion=1, providers=['container', 'multipass', 'windows-sandbox'],
+                              liveAcceptance={'container': 'github', 'multipass': 'unavailable', 'windows-sandbox': 'unavailable'})))
+        return 0
+    reporter = Reporter(sys.stdout, 'qa-preflight')
+    try:
+        if args.command == 'wsb':
+            print(configuration(args.input or '', args.memory, args.network))
+            return 0
+        if args.command in {'preflight', 'run'}:
+            manifest = load_manifest(args.value)
+            reporter = Reporter(sys.stdout, manifest['runId'], manifest['limits']['logBytes'])
+            if args.command == 'preflight':
+                supervisor.preflight(manifest, reporter)
+                return 0
+            registry = Registry(args.state)
+            report_path = registry.directory / (manifest['runId'] + '.jsonl')
+            fd = os.open(report_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, 'O_NOFOLLOW', 0), 0o600)
+            with os.fdopen(fd, 'w', encoding='utf-8') as output:
+                reporter = Reporter(output, manifest['runId'], manifest['limits']['logBytes'])
+                try:
+                    supervisor.run(manifest, registry, reporter)
+                except Exception:
+                    reporter.emit('run.finished', status='failed', reason='required-boundary-or-scenario-failed')
+                    raise
+            return 0
+        registry = Registry(args.state)
+        if args.command == '_watch':
+            supervisor.watch(registry, args.value, args.parent)
+        elif args.command == 'report':
+            registry.get(args.value)
+            fd = os.open(registry.directory / (args.value + '.jsonl'), os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0))
+            with os.fdopen(fd, 'r', encoding='utf-8') as source:
+                sys.stdout.write(source.read(268435456))
+        elif args.command == 'list':
+            # Immutable IDs stay private; public output uses aliases and deadlines only.
+            print(json.dumps([{key: row[key] for key in ('runId', 'provider', 'status', 'expiresAt')}
+                              for row in registry.records()]))
+        elif args.command == 'cleanup':
+            supervisor.cleanup(registry, args.value)
+        elif args.command == 'reap':
+            for record in registry.expired():
+                supervisor.cleanup(registry, record['runId'])
+        return 0
+    except Exception:
+        # Fixed text: provider exceptions may contain host paths, environment or credentials.
+        Reporter(sys.stdout, 'qa-preflight').emit('run.finished', status='failed', reason='required-boundary-or-scenario-failed')
+        return 1

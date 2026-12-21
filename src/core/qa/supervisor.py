@@ -1,0 +1,104 @@
+"""Outer container observer and owned cleanup; no experimental broker authority leaks."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+from .events import require_controls
+from .providers import container
+from .trust import verify_image
+
+
+def cleanup(registry, run_id):
+    record = registry.get(run_id)
+    if record['status'] == 'cleaned':
+        return
+    if record['providerId']:
+        container.cleanup(record)
+    registry.finish(run_id)
+
+
+def watch(registry, run_id, parent_pid):
+    """Independent lease helper also notices parent termination; reaper covers helper/host loss."""
+    while True:
+        record = registry.get(run_id)
+        if record['status'] == 'cleaned':
+            return
+        alive = True
+        try:
+            os.kill(parent_pid, 0)
+        except ProcessLookupError:
+            alive = False
+        if not alive or time.time() >= record['expiresAt']:
+            cleanup(registry, run_id)
+            return
+        time.sleep(1)
+
+
+def _start_watcher(registry, run_id):
+    prefix = [sys.executable] if getattr(sys, 'frozen', False) else [sys.executable, str(Path(__file__).resolve().parents[3] / 'alphagsm')]
+    return subprocess.Popen([*prefix, 'qa', '_watch', run_id, str(os.getpid()), '--state', str(registry.directory)],
+                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                            start_new_session=True)
+
+
+def preflight(manifest, reporter):
+    if manifest['provider'] != 'container':
+        reason = ('immutable-instance-observer-unavailable' if manifest['provider'] == 'multipass'
+                  else 'native-sandbox-acceptance-unavailable')
+        reporter.emit('preflight', decision='unsupported', provider=manifest['provider'], reason=reason)
+        raise ValueError(reason)
+    if manifest['network'] != 'none' or manifest['game'] != 'cli-smoke':
+        raise ValueError('offline-cli-only-use-vm-for-game-install')
+    proof = verify_image(manifest['image'])
+    reporter.emit('image.proof', status=proof['status'])
+    info = json.loads(container.command('info', '--format', '{{json .}}'))
+    rootless = any('rootless' in item for item in info.get('SecurityOptions', []))
+    if manifest.get('requireRootless', True) and not rootless:
+        raise ValueError('rootless-required')
+    if not rootless and not (os.environ.get('GITHUB_ACTIONS') == 'true' and os.environ.get('RUNNER_ENVIRONMENT') == 'github-hosted'):
+        raise ValueError('rootful-requires-disposable-github-runner')
+    if info.get('CgroupVersion') != '2':
+        raise ValueError('cgroup-v2-required')
+    # Maintain a reserve; do not allocate all available host memory or processors.
+    limits = manifest['limits']
+    if info.get('MemTotal', 0) < (limits['memoryMiB'] + 1024) * 1048576 or info.get('NCPU', 0) < limits['cpu'] + 1:
+        raise ValueError('host-reserve-unavailable')
+    image = json.loads(container.command('image', 'inspect', manifest['image']['reference']))[0]
+    image_id = image['Id']
+    if manifest['image']['proof'] == 'local-build' and image_id != manifest['image']['reference']:
+        raise ValueError('image-identity-drift')
+    reporter.emit('preflight', decision='allowed', provider='container', reason='outer-provider-available')
+    return image_id, rootless
+
+
+def run(manifest, registry, reporter):
+    run_id = manifest['runId']
+    registry.reserve(run_id, 'container', manifest['limits']['leaseSeconds'])
+    watcher = None
+    try:
+        image_id, rootless = preflight(manifest, reporter)
+        arguments = container.create_arguments(manifest, image_id)
+        container_id = container.command(*arguments[1:])
+        registry.attach(run_id, container_id)
+        watcher = _start_watcher(registry, run_id)
+        container.command('start', container_id)
+        controls = container.observe(manifest, container_id)
+        controls['lease'] = dict(requested=manifest['limits']['leaseSeconds'], status='enforced', observed=manifest['limits']['leaseSeconds'])
+        controls['rootless'] = dict(requested='rootless', observed='rootless' if rootless else 'disposable-github',
+                                    status='enforced' if rootless else 'unsupported')
+        reporter.emit('isolation.check', controls=controls)
+        require_controls(set(manifest['mandatory']) | {'cpu', 'memory', 'disk', 'processes', 'mounts', 'network', 'lease'}, controls)
+        reporter.emit('run.started', resource='candidate', reason='limits-observed')
+        # Fixed offline CLI scenario. Never execute caller-supplied shell/argv in the outer host.
+        container.command('exec', container_id, 'python', '/opt/alphagsm/alphagsm', 'qa', 'capabilities')
+        reporter.emit('access.check', operation='engine.socket', decision='denied', reason='no-engine-mount')
+        reporter.emit('access.check', operation='broker.owner', decision='denied', reason='no-broker-mount')
+        reporter.emit('run.finished', status='completed', reason='offline-cli-smoke')
+    finally:
+        cleanup(registry, run_id)
+        reporter.emit('cleanup', status='completed', reason='owned-full-id')
+        if watcher:
+            watcher.wait(timeout=5)
