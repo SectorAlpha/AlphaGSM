@@ -146,3 +146,24 @@ def test_failure_never_exposes_a_partial_release(tmp_path,failure):
     with pytest.raises((ValueError,RuntimeError)): module.promote(directory,VERSION,REVISION,client)
     assert 'publish' not in client.mutations
     assert client.release is None or client.release['draft'] is True
+
+
+def test_interrupted_draft_can_retry_without_creating_another_release(tmp_path):
+    module=implementation();directory=artifacts(tmp_path);client=FakeGitHub(directory)
+    client.fail_upload=True
+    with pytest.raises(RuntimeError): module.promote(directory,VERSION,REVISION,client)
+    client.fail_upload=False
+    result=module.promote(directory,VERSION,REVISION,client)
+    assert result['draft'] is False and client.mutations.count('create')==1
+
+
+def test_existing_draft_must_match_source_and_expected_asset_names(tmp_path):
+    module=implementation();directory=artifacts(tmp_path);client=FakeGitHub(directory)
+    client.create_draft('v'+VERSION,REVISION)
+    client.release['assets']=[{'name':'unrelated-private-file','size':1,'state':'uploaded'}]
+    client.mutations.clear()
+    with pytest.raises(ValueError): module.promote(directory,VERSION,REVISION,client)
+    assert not client.mutations
+    client.release['assets']=[];client.release['target_commitish']='b'*40
+    with pytest.raises(ValueError): module.promote(directory,VERSION,REVISION,client)
+    assert not client.mutations
