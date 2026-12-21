@@ -65,8 +65,9 @@ def _serve(args):
     except BlockingIOError as error:
         raise ControlError("conflict") from error
     finally:
-        for server in servers:
+        for server in servers[:len(threads)]:
             server.shutdown()
+        for server in servers:
             server.server_close()
         if broker:
             broker.close()

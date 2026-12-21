@@ -417,10 +417,16 @@ class Store:
         with self._transaction(actor) as connection:
             if actor == OWNER:
                 grants = [self._grant(row) for row in connection.execute("SELECT * FROM grants ORDER BY id")]
+                for grant in grants:
+                    try:
+                        self._chain(connection, grant["id"])
+                        grant["active"] = True
+                    except ControlError:
+                        grant["active"] = False
                 resources = [self._resource(row, False) for row in connection.execute("SELECT * FROM resources ORDER BY id")]
                 for resource in resources:
                     resource.update(actions=sorted(ACTIONS), grants=[item["id"] for item in grants
-                                                                    if resource["id"] in item["resources"]])
+                                                                    if item["active"] and resource["id"] in item["resources"]])
                 return {"resources": resources, "grants": grants}
             self._active_client(connection, actor)
             grants = []
