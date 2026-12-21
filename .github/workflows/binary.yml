@@ -105,6 +105,9 @@ jobs:
             "$($entry.Key)=$directory" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           }
       - name: Install pinned build dependencies
+        env:
+          # Keep vendored OpenSSL outputs within MSVC's path limit on Windows ARM64.
+          CARGO_TARGET_DIR: ${{ runner.temp }}/cargo
         run: python -m pip install -r requirements-build.txt pytest==9.0.2 pytest-timeout==2.4.0
       - name: Verify platform process supervision and update transactions
         env:
