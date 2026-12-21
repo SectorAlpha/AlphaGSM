@@ -81,3 +81,20 @@ def test_official_gh_cross_checks_fixture_and_rejects_modified_artifact(tmp_path
     bad.write_bytes(b'changed')
     args[3] = str(bad)
     assert subprocess.run(args, capture_output=True, timeout=60, check=False).returncode != 0
+
+
+@pytest.mark.timeout(90)
+def test_launcher_read_only_proof_mode_uses_real_verifier_without_application_profile(tmp_path):
+    import os
+    manifest = tmp_path/'release-manifest.json'
+    manifest.write_bytes(b'{}')
+    before = (FIXTURE/'upstream.sigstore.json').read_bytes()
+    env = {**os.environ, 'ALPHAGSM_CONFIG_LOCATION':str(tmp_path/'missing-profile.conf'),
+           'ALPHAGSM_USERCONFIG_LOCATION':str(tmp_path/'missing-user-profile')}
+    result = subprocess.run([sys.executable, str(ROOT/'alphagsm'), '--_verify-release-proof', str(manifest),
+                             str(FIXTURE/'upstream.sigstore.json'), '1.2.3', 'linux-x86_64'],
+                            cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60, check=False)
+    assert result.returncode == 1, result.stdout+result.stderr
+    assert 'Release proof failed trusted identity or signature verification.' in result.stderr
+    assert (FIXTURE/'upstream.sigstore.json').read_bytes() == before
+    assert sorted(path.name for path in tmp_path.iterdir()) == ['release-manifest.json']
