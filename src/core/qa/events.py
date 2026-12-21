@@ -43,7 +43,7 @@ class Reporter:
             raise ValueError('invalid-event')
         value = dict(schemaVersion=1, runId=self.run_id, event=event,
                      timestamp=datetime.now(timezone.utc).isoformat(), component='outer-supervisor')
-        for key in ('decision', 'reason', 'operation', 'resource', 'provider', 'status'):
+        for key in ('decision', 'reason', 'operation', 'resource', 'provider', 'providerVersion', 'status'):
             if key in fields:
                 value[key] = _token(fields[key])
         if isinstance(fields.get('controls'), dict):

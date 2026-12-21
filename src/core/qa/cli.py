@@ -26,6 +26,7 @@ def dispatch(arguments):
     parser.add_argument('value', nargs='?')
     parser.add_argument('parent', nargs='?', type=int)
     parser.add_argument('--state', default=_default_state())
+    parser.add_argument('--ready-fd', type=int)
     parser.add_argument('--input')
     parser.add_argument('--memory', type=int, default=4096)
     parser.add_argument('--network', action='store_true')
@@ -73,7 +74,7 @@ def dispatch(arguments):
             return 0
         registry = Registry(args.state)
         if args.command == '_watch':
-            supervisor.watch(registry, args.value, args.parent)
+            supervisor.watch(registry, args.value, args.parent, ready_fd=args.ready_fd)
         elif args.command == 'report':
             registry.get(args.value)
             fd = os.open(registry.directory / (args.value + '.jsonl'), os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0))

@@ -21,6 +21,8 @@ def verify_image(image, runner=None):
         if not re.fullmatch(r'sha256:[0-9a-f]{64}', reference):
             raise ValueError('immutable-local-image-required')
         return {'status': 'local-build'}
+    if image['proof'] != 'github-attestation':
+        raise ValueError('image-proof-unavailable')
     if not IMAGE.fullmatch(reference):
         raise ValueError('unapproved-image')
     source = image.get('sourceCommit', '')

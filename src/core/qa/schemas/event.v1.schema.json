@@ -10,7 +10,8 @@
     "component": {"const": "outer-supervisor"},
     "decision": {"type": "string", "maxLength": 96}, "reason": {"type": "string", "maxLength": 96},
     "operation": {"type": "string", "maxLength": 96}, "resource": {"type": "string", "maxLength": 96},
-    "provider": {"type": "string", "maxLength": 96}, "status": {"type": "string", "maxLength": 96},
+    "provider": {"type": "string", "maxLength": 96},
+    "providerVersion": {"type": "string", "maxLength": 96}, "status": {"type": "string", "maxLength": 96},
     "controls": {"type": "object", "additionalProperties": false,
       "properties": {
         "cpu": {"$ref": "#/$defs/control"}, "memory": {"$ref": "#/$defs/control"},
