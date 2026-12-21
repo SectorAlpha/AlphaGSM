@@ -25,6 +25,8 @@ def update_job(tmp_path, monkeypatch):
     }), encoding="utf-8")
     for name in ('release-manifest.json', 'release-manifest.sigstore.json'):
         (stage/name).write_bytes(b'{}')
+    version = importlib.import_module("core.version")
+    monkeypatch.setattr(version, "get_version", lambda: "1.2.2")
     trust = importlib.import_module('core.release_trust')
     monkeypatch.setattr(trust, 'verify_release_manifest', lambda *_args, **_kwargs:
                         trust.VerifiedRelease('1.2.3', 'a'*40, 'windows-x86_64', 'alphagsm.exe', hashlib.sha256(b'new').hexdigest()))
@@ -233,3 +235,19 @@ def test_deferred_update_rejects_missing_authenticated_proof(monkeypatch, update
         (job.parent/name).unlink(missing_ok=True)
     assert module.complete_update(job) == 1
     assert target.read_bytes() == b'old'
+
+
+@pytest.mark.parametrize('helper_version', ['1.2.3', '1.2.4', '2.0.0', '1.2.3-ci.'+'a'*40, 'unknown'])
+def test_authenticated_old_or_same_release_cannot_replay_over_helper(monkeypatch, update_job, helper_version):
+    module = helper()
+    version = importlib.import_module('core.version')
+    monkeypatch.setattr(version, 'get_version', lambda: helper_version)
+    monkeypatch.setattr(module, '_wait_for_parent_exit', lambda *_: None)
+    job, target = update_job
+    mutable = json.loads(job.read_text())
+    mutable['version'] = '999.0.0'
+    job.write_text(json.dumps(mutable))
+    assert module.complete_update(job) == 1
+    assert target.read_bytes() == b'old'
+    assert not (job.parent/'backup.exe').exists()
+    assert 'newer' in (job.parent/'result.txt').read_text()
