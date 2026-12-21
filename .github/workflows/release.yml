@@ -140,7 +140,8 @@ jobs:
           --version "$RELEASE_VERSION" --revision "$RELEASE_REVISION"
           --manifest release-manifest.json --receipts native-signing
       - name: Install pinned maintained release verifier
-        run: python -m pip install --require-hashes --only-binary=:all: -r requirements-release-trust.lock
+        run: >-
+          python -m pip install --require-hashes --only-binary=:all: -r requirements-release-trust.lock
       - name: Attest validated release artifacts
         id: provenance
         uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
