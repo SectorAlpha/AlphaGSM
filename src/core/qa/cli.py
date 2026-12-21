@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import uuid
 
 from .events import Reporter
 from .manifest import load_manifest
@@ -51,7 +52,13 @@ def dispatch(arguments):
             manifest = load_manifest(args.value)
             reporter = Reporter(sys.stdout, manifest['runId'], manifest['limits']['logBytes'])
             if args.command == 'preflight':
-                supervisor.preflight(manifest, reporter)
+                if manifest['provider'] != 'container':
+                    supervisor.preflight(manifest, reporter)
+                    return 1
+                # A distinct immutable run ID allows a later real run of this same profile.
+                manifest = dict(manifest, runId='qa-preflight-' + uuid.uuid4().hex)
+                reporter = Reporter(sys.stdout, manifest['runId'], manifest['limits']['logBytes'])
+                supervisor.run(manifest, Registry(args.state), reporter, execute_candidate=False)
                 return 0
             registry = Registry(args.state)
             report_path = registry.directory / (manifest['runId'] + '.jsonl')

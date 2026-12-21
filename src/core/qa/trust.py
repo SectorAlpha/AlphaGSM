@@ -4,7 +4,7 @@ import re
 import subprocess
 
 WORKFLOW = 'SectorAlpha/AlphaGSM/.github/workflows/build-runtime-family-images.yml'
-IMAGE = re.compile(r'ghcr\.io/sectoralpha/alphagsm-(?:java-runtime|quake-linux-runtime|service-console-runtime|simple-tcp-runtime|steamcmd-linux-runtime|wine-proton-runtime|manager)@sha256:[0-9a-f]{64}')
+IMAGE = re.compile(r'ghcr\.io/sectoralpha/alphagsm-(?:java-runtime|quake-linux-runtime|service-console-runtime|simple-tcp-runtime|steamcmd-linux-runtime|wine-proton-runtime|docker-runtime)@sha256:[0-9a-f]{64}')
 
 
 def _run(argv):

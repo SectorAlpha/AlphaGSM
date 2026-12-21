@@ -31,7 +31,7 @@ class Registry:
         return sqlite3.connect(self.directory / 'runs.sqlite3', timeout=10)
 
     def reserve(self, run_id, provider, lease, now=None):
-        if not re.fullmatch(r'qa-[a-z0-9-]{1,48}', run_id) or provider != 'container':
+        if not re.fullmatch(r'qa-[a-z0-9-]{1,48}', run_id) or provider not in {'container', 'multipass', 'windows-sandbox'}:
             raise ValueError('unsupported-run-identity')
         if not isinstance(lease, int) or isinstance(lease, bool) or not 30 <= lease <= 3600:
             raise ValueError('invalid-lease')

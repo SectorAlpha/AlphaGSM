@@ -15,6 +15,11 @@ def cleanup(registry, run_id):
     record = registry.get(run_id)
     if record['status'] == 'cleaned':
         return
+    if record['provider'] != 'container':
+        if record['providerId'] is not None:
+            raise ValueError('unsupported-provider-cleanup')
+        registry.finish(run_id)
+        return
     if record['providerId'] is None:
         # Recover a crash after Engine create but before attaching its returned ID.
         ids = container.command('ps', '-aq', '--no-trunc',
@@ -90,13 +95,15 @@ def preflight(manifest, reporter):
     return image_id, rootless
 
 
-def run(manifest, registry, reporter):
+def run(manifest, registry, reporter, execute_candidate=True):
     run_id = manifest['runId']
-    record = registry.reserve(run_id, 'container', manifest['limits']['leaseSeconds'])
+    record = registry.reserve(run_id, manifest['provider'], manifest['limits']['leaseSeconds'])
     watcher = None
+    attempted_create = False
     try:
         image_id, rootless = preflight(manifest, reporter)
         arguments = container.create_arguments(manifest, image_id, record['ownershipToken'])
+        attempted_create = True
         container_id = container.command(*arguments[1:])
         registry.attach(run_id, container_id)
         watcher = _start_watcher(registry, run_id)
@@ -108,13 +115,18 @@ def run(manifest, registry, reporter):
         reporter.emit('isolation.check', controls=controls)
         require_controls(set(manifest['mandatory']) | {'cpu', 'memory', 'disk', 'processes', 'mounts', 'network', 'lease'}, controls)
         reporter.emit('run.started', resource='candidate', reason='limits-observed')
-        # Fixed offline CLI scenario. Never execute caller-supplied shell/argv in the outer host.
-        container.command('exec', container_id, 'python', '/opt/alphagsm/alphagsm', 'qa', 'capabilities')
-        reporter.emit('access.check', operation='engine.socket', decision='denied', reason='no-engine-mount')
-        reporter.emit('access.check', operation='broker.owner', decision='denied', reason='no-broker-mount')
-        reporter.emit('run.finished', status='completed', reason='offline-cli-smoke')
+        if execute_candidate:
+            # Fixed offline CLI scenario; caller-supplied shell/argv never runs on the host.
+            container.command('exec', container_id, 'python', '/opt/alphagsm/alphagsm', 'qa', 'capabilities')
+            reporter.emit('access.check', operation='engine.socket', decision='denied', reason='no-engine-mount')
+            reporter.emit('access.check', operation='broker.owner', decision='denied', reason='no-broker-mount')
+        reporter.emit('run.finished', status='completed',
+                      reason='offline-cli-smoke' if execute_candidate else 'observed-preflight-only')
     finally:
-        cleanup(registry, run_id)
+        if attempted_create:
+            cleanup(registry, run_id)
+        else:
+            registry.finish(run_id)
         reporter.emit('cleanup', status='completed', reason='owned-full-id')
         if watcher:
             watcher.wait(timeout=5)

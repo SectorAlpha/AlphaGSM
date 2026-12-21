@@ -15,14 +15,17 @@ candidate environment. The CLI route works without installing Desktop.
   scratch under `/home/qa`. It shares the host kernel. A Minecraft download needs
   the VM lane; the offline CLI lane is not a game-install acceptance claim.
 - **Windows Sandbox** generates a native `.wsb` profile for client onboarding.
-  Actual GUI acceptance requires a supported Windows edition, enabled Sandbox
+  `alphagsm qa windows-capabilities` checks edition, feature and virtualization
+on Windows. Actual GUI acceptance requires a supported Windows edition, enabled Sandbox
   feature, virtualization, matching installer architecture and a dedicated runner
   or tester session. It is separate from Linux server validation.
 
 ## CLI commands
 
 `alphagsm qa capabilities` lists the adapters. `alphagsm qa preflight PROFILE.json`
-prints JSON Lines describing requested, enforced, unsupported or unknown controls.
+creates a disposable observation-only container and prints JSON Lines describing
+requested, enforced, unsupported or unknown controls, then cleans it. It uses a
+separate run ID and executes no candidate CLI command.
 `alphagsm qa run PROFILE.json` starts only after all mandatory controls are proven.
 `alphagsm qa list`, `alphagsm qa report RUN_ID`, `alphagsm qa cleanup RUN_ID` and
 `alphagsm qa reap` inspect evidence and remove only recorded, owned full container
