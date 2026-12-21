@@ -152,3 +152,12 @@ def test_rejects_duplicate_subject_names(release):
     statement['subject'] = [subject] * 31
     with pytest.raises(trust().ReleaseTrustError):
         verify(manifest, statement, bind=False)
+
+
+def test_missing_verifier_has_explicit_fail_closed_diagnostic(release):
+    module = trust()
+    def unavailable(*_):
+        raise ModuleNotFoundError('sigstore is unavailable')
+    with pytest.raises(module.ReleaseTrustError, match='unavailable'):
+        module.verify_release_manifest(encode(release[0]), b'proof', expected_version='1.2.3',
+                                       expected_target='linux-x86_64', verifier=unavailable)
