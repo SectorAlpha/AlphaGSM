@@ -3479,6 +3479,9 @@ class ContainerRuntime(BaseRuntime):
     def _run_check_output(command, text=False):
         """Execute a Docker CLI command and return its output."""
 
+        delegated = _DELEGATED_RUNTIME.get()
+        if delegated is not None:
+            return delegated._run_check_output(command, text=text)
         try:
             return sp.check_output(
                 command,

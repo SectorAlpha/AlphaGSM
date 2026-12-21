@@ -45,7 +45,7 @@ class _Handler(socketserver.StreamRequestHandler):
 
 class ControlServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
     """Authority belongs to the receiving listener, never request metadata."""
-    daemon_threads = True
+    daemon_threads = False
     block_on_close = True
     request_queue_size = 16
 

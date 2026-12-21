@@ -121,6 +121,9 @@ class DockerExecutor:
         with _CORE_LOCK, state_lock(Path(DATAPATH) / (server_name + ".json")):
             with contextlib.redirect_stdout(_Sink()), contextlib.redirect_stderr(_Sink()):
                 server = Server(server_name)
+                # Admit reviewed profiles until dependency-container contracts exist.
+                if server.data.get("module") != "mumbleserver":
+                    raise ControlError("unsupported")
                 runtime = get_runtime(server)
                 if runtime.runtime_name != "docker":
                     raise ControlError("unsupported", "Delegated management currently requires Docker.")
@@ -137,7 +140,7 @@ class DockerExecutor:
             if ids and (len(ids) != 1 or not _CONTAINER_ID.fullmatch(container_id)):
                 raise ControlError("identity_mismatch", "The managed container could not be identified.")
             return {"name": server.name, "containerId": container_id,
-                    "profile": {"serverName": server.name, "containerName": name, "specDigest": _digest(spec),
+                    "profile": {"serverName": server.name, "containerName": name, "specDigest": _digest(spec), "dataDigest": _digest(dict(server.data)),
                                 "containerFingerprint": self.inspect(container_id)["fingerprint"] if container_id else None}}
 
     def _validate(self, resource):
@@ -148,8 +151,8 @@ class DockerExecutor:
                 raise ControlError("identity_mismatch", "Container configuration changed; ask the owner to review it.")
             return state
         profile = resource["profile"]
-        with self._managed(profile["serverName"]) as (_server, spec):
-            if _digest(spec) != profile["specDigest"]:
+        with self._managed(profile["serverName"]) as (server, spec):
+            if _digest(spec) != profile["specDigest"] or _digest(dict(server.data)) != profile["dataDigest"]:
                 raise ControlError("identity_mismatch", "The approved server configuration changed.")
             ids = self._docker(["ps", "-a", "--no-trunc", "--filter", "name=^/" + spec["container_name"] + "$", "--format", "{{.ID}}" ]).splitlines()
             if ids != ([container_id] if container_id else []):

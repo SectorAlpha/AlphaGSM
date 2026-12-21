@@ -67,10 +67,10 @@ def _serve(args):
     finally:
         for server in servers[:len(threads)]:
             server.shutdown()
-        for server in servers:
-            server.server_close()
         if broker:
             broker.close()
+        for server in servers:
+            server.server_close()
         os.close(lock_fd)
     return 0
 

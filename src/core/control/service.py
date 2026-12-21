@@ -3,6 +3,7 @@ import concurrent.futures
 import os
 import selectors
 import time
+import threading
 from .errors import ControlError
 from .store import OWNER
 
@@ -12,6 +13,7 @@ ACTIONS = {"status", "logs", "start", "stop", "restart"}
 class Broker:
     def __init__(self, store, runtime):
         self.store, self.runtime = store, runtime
+        self.closing = threading.Event()
         self.workers = concurrent.futures.ThreadPoolExecutor(max_workers=4)
 
     @staticmethod
@@ -41,7 +43,7 @@ class Broker:
         actor, p = self.request(request, owner)
         operation = request["operation"]
         if operation == "capabilities":
-            return {"protocolVersion": 1, "operations": sorted(ACTIONS), "delegation": True, "owner": owner}
+            return {"protocolVersion": 1, "operations": sorted(ACTIONS), "delegation": True, "owner": owner, "managedModules": ["mumbleserver"]}
         if operation == "access.list":
             self.params(p)
             return self.store.effective_access(actor)
@@ -123,7 +125,7 @@ class Broker:
         try:
             selector.register(child.stdout, selectors.EVENT_READ)
             write({"ok": True, "event": "connected"})
-            while time.monotonic() < deadline:
+            while not self.closing.is_set() and time.monotonic() < deadline:
                 self.store.authorize(actor, p.get("grantId"), p["resourceId"], "logs")
                 if not selector.select(timeout=1):
                     write({"ok": True, "event": "heartbeat"}); continue
@@ -152,4 +154,5 @@ class Broker:
             raise ControlError("forbidden", "Only the owner can perform this operation.")
 
     def close(self):
+        self.closing.set()
         self.workers.shutdown(wait=True)
