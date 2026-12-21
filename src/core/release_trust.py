@@ -208,6 +208,39 @@ def verify_release_manifest(manifest_bytes, bundle_bytes, *, expected_version, e
         raise ReleaseTrustError('Release authentication failed; no executable was replaced.') from error
 
 
+def run_verification(args, *, stdout=None, stderr=None):
+    """Read and verify bounded local proof files without application state or writes.
+
+    Four positional arguments are accepted: manifest, bundle, release version,
+    and native target. There are no alternate roots, policies or trust settings.
+    """
+    import sys
+    from dataclasses import asdict
+    stdout = sys.stdout if stdout is None else stdout
+    stderr = sys.stderr if stderr is None else stderr
+    if len(args) != 4:
+        print('Invalid release-proof verification invocation.', file=stderr)
+        return 2
+    manifest_path, bundle_path, version, target = args
+    try:
+        contents = []
+        for name in (manifest_path, bundle_path):
+            path = Path(name)
+            if path.is_symlink() or not path.is_file():
+                raise ReleaseTrustError('Release proof must be a regular file.')
+            with path.open('rb') as handle:
+                data = handle.read(MAX_METADATA_BYTES+1)
+            if not 0 < len(data) <= MAX_METADATA_BYTES:
+                raise ReleaseTrustError('Release proof is missing or oversized.')
+            contents.append(data)
+        verified = verify_release_manifest(*contents, expected_version=version, expected_target=target)
+    except (ReleaseTrustError, OSError) as error:
+        print(error, file=stderr)
+        return 1
+    print(json.dumps(asdict(verified), sort_keys=True), file=stdout)
+    return 0
+
+
 def main():
     """Verify publication evidence without importing application configuration."""
     import argparse  # pylint: disable=import-outside-toplevel

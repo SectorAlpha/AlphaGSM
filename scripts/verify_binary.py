@@ -322,6 +322,26 @@ def verify_installation_folder(runner):
             runner.env["PATH"] = previous_path
 
 
+def verify_release_proof_runtime(runner, identity, proof_fixture=None):
+    """Exercise the actual bundled maintained verifier on every native target."""
+    fixture = runner.work/'release-proof-fixture'
+    fixture.mkdir()
+    manifest = fixture/'release-manifest.json'
+    manifest.write_bytes(b'{}')
+    proof = Path(proof_fixture) if proof_fixture else Path(__file__).resolve().parents[1]/'tests/fixtures/release-trust/upstream.sigstore.json'
+    if not proof.is_file():
+        raise RuntimeError('Archived public release-proof acceptance fixture is missing.')
+    bundle = fixture/'release-manifest.sigstore.json'
+    shutil.copy2(proof, bundle)
+    target = identity['platform']+'-'+{'X64':'x86_64', 'ARM64':'aarch64'}[identity['architecture']]
+    result = runner.run('--_verify-release-proof', str(manifest), str(bundle), '1.2.3', target,
+                        check=False, timeout=90)
+    message = (result.stderr or '')+(result.stdout or '')
+    if result.returncode != 1 or 'Release proof failed trusted identity or signature verification.' not in message:
+        raise RuntimeError('Frozen release verifier did not prove maintained-library policy rejection: '+message)
+    return {'untrustedProofRejection':'passed', 'authenticatedReplacement':'requires-official-release-proof'}
+
+
 def verify_windows_updater(runner, proof_fixture=None):
     """Require a frozen worker to reject public proof from the wrong identity.
 
@@ -488,8 +508,10 @@ def main():
             if args.expected_version:
                 assert version == f"AlphaGSM {args.expected_version}", version
             runner.run("--help")
+            report['stage'] = 'release-proof-verification'
+            report['selfUpdate'] = verify_release_proof_runtime(runner, identity, args.release_trust_fixture)
             if os.name == "nt":
-                report["selfUpdate"] = verify_windows_updater(runner, args.release_trust_fixture)
+                report["selfUpdate"]['windowsDeferredProof'] = verify_windows_updater(runner, args.release_trust_fixture)
             if os.name != "nt":
                 runner.binary.parent.chmod(0o755)
             runner.configure(args.runtime, args.backend)
