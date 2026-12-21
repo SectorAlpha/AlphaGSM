@@ -1,0 +1,75 @@
+name: Frozen Windows ARM64 verifier acceptance
+on:
+  push:
+    branches: [codex/update-trust-frozen-arm-check]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  frozen-native-proof:
+    runs-on: windows-11-arm
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: arm64
+      - name: Retrieve the reviewed owned native source wheel
+        uses: actions/download-artifact@v4
+        with:
+          run-id: 50924337696
+          name: native-windows-arm64-rfc3161-client
+          path: owned-wheel
+          github-token: ${{ github.token }}
+      - name: Verify producer identity and immutable wheel and source digests
+        shell: pwsh
+        run: |
+          @'
+          import hashlib, json
+          from pathlib import Path
+          record = json.loads(Path('owned-wheel/provenance.json').read_text())
+          wheel = Path('owned-wheel')/record['wheel']
+          assert record['target'] == 'windows-aarch64'
+          assert record['package'] == 'rfc3161-client' and record['version'] == '1.0.9'
+          assert record['builderRevision'] == '03b06ea3607ff3a6f1d3694318c61b9752d9f9dd'
+          assert record['sourceSha256'] == '66997415086d2c6e5d57a2d315157b32a9c3f4f1312877ca8eb55e2e0ddf8ce4'
+          assert record['sha256'] == hashlib.sha256(wheel.read_bytes()).hexdigest() == 'ddffb0f947cd2509806b15f7d3bdde194ee90a5e7d2a1f4ce3e647a2ff6a225c'
+          assert wheel.name.endswith('win_arm64.whl')
+          '@ | python -
+          if ($LASTEXITCODE) { throw 'Owned dependency identity failed' }
+          python -m pip install --no-deps (Get-ChildItem owned-wheel\*.whl).FullName
+          if ($LASTEXITCODE) { throw 'Owned dependency installation failed' }
+      - name: Install hash-locked verifier separately
+        run: python -m pip install --require-hashes -r requirements-release-trust.lock
+      - run: python -m pip install -r requirements-build.txt
+      - name: Build the actual native AlphaGSM executable
+        run: python scripts/build_binary.py --version 0.0.0-ci.${{ github.sha }}
+      - name: Exercise bundled proof verification and deferred rejection with empty PATH
+        shell: pwsh
+        env:
+          EXPECTED_VERSION: 0.0.0-ci.${{ github.sha }}
+        run: |
+          @'
+          import hashlib, os
+          from pathlib import Path
+          from scripts.verify_binary import BinaryRunner, verify_binary_identity, verify_release_proof_runtime, verify_windows_updater
+          runner = BinaryRunner(Path('dist-binary/alphagsm.exe').resolve(), Path('frozen-verifier-evidence').resolve())
+          runner.env['PATH'] = ''
+          identity = verify_binary_identity(runner.binary, 'windows', 'ARM64')
+          version = runner.run('--version').stdout.strip()
+          assert version == 'AlphaGSM '+os.environ['EXPECTED_VERSION']
+          proof = verify_release_proof_runtime(runner, identity)
+          deferred = verify_windows_updater(runner)
+          runner.write_acceptance({'schemaVersion':1,'result':'passed','stage':'bundled-verifier',
+                                   'binary':{**identity,'sha256':hashlib.sha256(runner.binary.read_bytes()).hexdigest()},
+                                   'version':version,'selfUpdate':{**proof,'windowsDeferredProof':deferred},
+                                   'systemToolsOnPath':False})
+          '@ | python -
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: frozen-native-arm64-verifier-evidence
+          path: frozen-verifier-evidence/evidence/*
+          if-no-files-found: warn
+          retention-days: 7
