@@ -16,7 +16,7 @@ def api(tmp_path):
             return {"fingerprint": "approved"}
         def perform(self, resource, action):
             calls.append((action, resource["containerId"]))
-            return {"running": action != "stop", "containerId": resource["containerId"]}
+            return {"running": action not in {"stop", "status"}, "containerId": resource["containerId"]}
     broker = importlib.import_module("core.control.service").Broker(store, Runtime())
     return store, broker, calls
 

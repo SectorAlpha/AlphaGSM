@@ -315,3 +315,16 @@ def test_active_job_limit_is_cross_process(tmp_path):
                 worker.terminate()
                 worker.join(timeout=2)
         results.close()
+
+
+def test_owner_revokes_all_access_before_resource_transfer(tmp_path):
+    store = Store(tmp_path / 'private' / 'state.db')
+    client = store.create_client('Recipient')
+    resource = store.register_resource('Server', 'adopted', 'a' * 64)
+    grant = store.issue_grant(OWNER, client['clientId'], [resource['id']], ['status'], time.time() + 300)
+    with pytest.raises(ControlError):
+        store.revoke_resource_access(client['clientId'], resource['id'])
+    store.revoke_resource_access(OWNER, resource['id'])
+    with pytest.raises(ControlError):
+        store.authorize(client['clientId'], grant['id'], resource['id'], 'status')
+    assert store.effective_access(OWNER)['grants'][0]['revoked'] is True
