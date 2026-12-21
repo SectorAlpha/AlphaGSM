@@ -18,7 +18,7 @@ from sigstore.errors import VerificationError
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = ROOT/'tests/fixtures/release-trust'
-IDENTITY = 'https://github.com/github/artifact-attestations-workflows/.github/workflows/attest.yml@09b495c3f12c7881b3cc17209a327792065c1a1d0'
+IDENTITY = 'https://github.com/github/artifact-attestations-workflows/.github/workflows/attest.yml@09b495c3f12c7881b3cc17209a327792065c1a1d'
 ISSUER = 'https://token.actions.githubusercontent.com'
 
 
