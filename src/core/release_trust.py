@@ -73,11 +73,16 @@ def _certificate_policy(version, policy):
 
 
 def _verify_dsse(bundle_bytes, version):
+    from sigstore.errors import VerificationError  # pylint: disable=import-outside-toplevel
     from sigstore.models import Bundle  # pylint: disable=import-outside-toplevel
     from sigstore.verify import Verifier  # pylint: disable=import-outside-toplevel
 
     bundle = Bundle.from_json(bundle_bytes)
-    result = Verifier.production().verify_dsse(bundle, _certificate_policy(version, _policy()))
+    maintained_verifier = Verifier.production()
+    try:
+        result = maintained_verifier.verify_dsse(bundle, _certificate_policy(version, _policy()))
+    except VerificationError as error:
+        raise ReleaseTrustError('Release proof failed trusted identity or signature verification.') from error
     # Bind source revision and ref in the authenticated payload to certificate
     # claims too. No certificate parsing or cryptographic primitives live here.
     statement = _json(result[1])
@@ -197,6 +202,8 @@ def verify_release_manifest(manifest_bytes, bundle_bytes, *, expected_version, e
         return VerifiedRelease(expected_version, revision, expected_target, name, files[name])
     except ReleaseTrustError:
         raise
+    except ImportError as error:
+        raise ReleaseTrustError('Maintained release verifier is unavailable; no executable was replaced.') from error
     except Exception as error:  # Dependency, network, JSON and verification failures all fail closed.
         raise ReleaseTrustError('Release authentication failed; no executable was replaced.') from error
 

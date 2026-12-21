@@ -10,6 +10,8 @@ on:
       - requirements-release-trust.txt
       - scripts/build_binary.py
       - scripts/package_binary_release.py
+      - scripts/verify_binary.py
+      - tests/unit_tests/test_binary_verifier.py
       - tests/unit_tests/core/test_release_trust.py
       - tests/unit_tests/core/test_self_update.py
       - tests/unit_tests/core/test_binary_update.py

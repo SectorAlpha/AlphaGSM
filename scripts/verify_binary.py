@@ -11,6 +11,7 @@ import argparse
 import hashlib
 import json
 import os
+import platform
 from pathlib import Path
 import shutil
 import socket
@@ -321,8 +322,12 @@ def verify_installation_folder(runner):
             runner.env["PATH"] = previous_path
 
 
-def verify_windows_updater(runner):
-    """Boot the native updater worker against an isolated, local replacement fixture."""
+def verify_windows_updater(runner, proof_fixture=None):
+    """Require a frozen worker to reject public proof from the wrong identity.
+
+    This executes the bundled maintained verifier, not a test root or bypass.
+    Installing a real AlphaGSM release remains a separate post-publication gate.
+    """
     fixture = runner.work / "updater-fixture"
     fixture.mkdir()
     target = fixture / "alphagsm.exe"
@@ -338,22 +343,31 @@ def verify_windows_updater(runner):
     child.communicate(timeout=120)
     if child.returncode:
         raise RuntimeError("Updater acceptance parent fixture failed")
+    proof_fixture = Path(proof_fixture) if proof_fixture else Path(__file__).resolve().parents[1]/'tests/fixtures/release-trust/upstream.sigstore.json'
+    if not proof_fixture.is_file():
+        raise RuntimeError('Archived public release-proof acceptance fixture is missing.')
+    shutil.copy2(proof_fixture, stage/'release-manifest.sigstore.json')
+    (stage/'release-manifest.json').write_bytes(b'{}')
+    arch = {'amd64': 'x86_64', 'x86_64': 'x86_64', 'arm64': 'aarch64', 'aarch64': 'aarch64'}.get(platform.machine().lower())
+    if arch is None:
+        raise RuntimeError('Unsupported native updater acceptance architecture.')
     manifest = stage / "job.json"
     manifest.write_text(json.dumps({
         "target": str(target), "sha256": hashlib.sha256(replacement).hexdigest(),
-        "parent_pid": child.pid,
+        "parent_pid": child.pid, 'version': '1.2.3', 'release_target': 'windows-'+arch,
     }), encoding="utf-8")
     env = dict(runner.env, PYINSTALLER_RESET_ENVIRONMENT="1")
     result = subprocess.run([str(helper), "--_complete-self-update", str(manifest)],
                             cwd=runner.cwd, env=env, capture_output=True, text=True,
                             timeout=120, check=False)
-    if result.returncode:
-        raise RuntimeError(f"Frozen updater helper failed: {result.stderr or result.stdout}")
-    assert target.read_bytes() == replacement
-    assert "Updated AlphaGSM binary successfully" in (stage / "result.txt").read_text(encoding="utf-8")
-    assert not (stage / "replacement.exe").exists()
-    assert not (stage / "backup.exe").exists()
-    print("Frozen Windows updater helper acceptance passed", flush=True)
+    outcome = (stage/'result.txt').read_text(encoding='utf-8') if (stage/'result.txt').is_file() else ''
+    if result.returncode != 1 or 'Release proof failed trusted identity or signature verification.' not in outcome:
+        raise RuntimeError(f'Frozen updater did not prove maintained-verifier policy rejection: {outcome} {result.stderr or result.stdout}')
+    assert target.read_bytes() == b'old isolated update fixture', 'Rejected proof changed the installed executable'
+    assert not (stage/'replacement.exe').exists()
+    assert not (stage/'backup.exe').exists()
+    print('Frozen Windows updater rejected the untrusted signed identity; original executable retained.', flush=True)
+    return {'untrustedProofRejection': 'passed', 'authenticatedReplacement': 'requires-official-release-proof'}
 
 
 def free_port():
@@ -445,6 +459,7 @@ def main():
     parser.add_argument("--backend", choices=("subprocess", "screen", "tmux"), default="subprocess")
     parser.add_argument("--image", help="Explicit Docker runtime image to exercise")
     parser.add_argument("--expected-version")
+    parser.add_argument("--release-trust-fixture", type=Path, help="Archived public DSSE fixture for frozen Windows rejection acceptance")
     parser.add_argument("--expected-platform", choices=("linux", "windows", "macos"))
     parser.add_argument("--expected-architecture", choices=("X64", "ARM64"))
     parser.add_argument("--timeout", type=int, default=240)
@@ -460,7 +475,8 @@ def main():
         runner = BinaryRunner(args.binary.resolve(), args.work_dir or Path(temporary))
         report = {"schemaVersion": 1, "result": "failed", "stage": "binary-identity", "binary": None,
                   "mode": "resources-only" if args.resources_only else "minecraft-lifecycle",
-                  "runtime": args.runtime, "backend": args.backend, "lifecycle": None}
+                  "runtime": args.runtime, "backend": args.backend, "lifecycle": None,
+                  "selfUpdate": {"authenticatedReplacement": "requires-official-release-proof"}}
         if os.name != "nt":
             runner.binary.parent.chmod(0o555)
         try:
@@ -473,7 +489,7 @@ def main():
                 assert version == f"AlphaGSM {args.expected_version}", version
             runner.run("--help")
             if os.name == "nt":
-                verify_windows_updater(runner)
+                report["selfUpdate"] = verify_windows_updater(runner, args.release_trust_fixture)
             if os.name != "nt":
                 runner.binary.parent.chmod(0o755)
             runner.configure(args.runtime, args.backend)
