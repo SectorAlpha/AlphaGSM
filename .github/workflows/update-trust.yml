@@ -1,0 +1,28 @@
+name: Authenticated update checks
+on:
+  push:
+    branches: [codex/core-update-trust]
+  pull_request:
+    paths:
+      - src/core/release_trust*
+      - src/core/self_update.py
+      - src/core/binary_update.py
+      - requirements-release-trust.txt
+      - scripts/build_binary.py
+      - scripts/package_binary_release.py
+      - tests/unit_tests/core/test_release_trust.py
+      - tests/unit_tests/core/test_self_update.py
+      - tests/unit_tests/core/test_binary_update.py
+      - .github/workflows/update-trust.yml
+permissions:
+  contents: read
+jobs:
+  verifier:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt sigstore==4.6.0
+      - run: PYTHONPATH=src:. pytest -q tests/unit_tests/core/test_release_trust.py tests/unit_tests/core/test_self_update.py tests/unit_tests/core/test_binary_update.py
