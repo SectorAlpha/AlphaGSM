@@ -48,6 +48,18 @@ def test_exfil_get_start_command_builds_expected_args(tmp_path):
     assert cwd == server.data["dir"]
 
 
+def test_exfil_docker_uses_a_terminal_for_line_buffered_listener_logs(tmp_path):
+    server = DummyServer("exfil")
+    exfilserver.configure(server, False, port=13290, dir=str(tmp_path))
+    (tmp_path / "ExfilServer.sh").touch()
+
+    spec = exfilserver.get_container_spec(server)
+
+    assert spec["tty"] is True
+    assert spec["stdin_open"] is True
+    assert spec["command"] == exfilserver.get_start_command(server)[0]
+
+
 def test_hellletloose_get_start_command_builds_expected_args(tmp_path, monkeypatch):
     monkeypatch.setattr(hellletlooseserver.proton, "wrap_command", lambda cmd, wineprefix=None, prefer_proton=False: list(cmd))
     server = DummyServer("hll")
