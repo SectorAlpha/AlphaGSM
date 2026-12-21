@@ -128,3 +128,27 @@ def test_rejects_non_dsse_bundle_before_interpreting_manifest():
     module = trust()
     with pytest.raises(module.ReleaseTrustError):
         module.verify_release_manifest(b'{}', b'{}', expected_version='1.2.3', expected_target='linux-x86_64')
+
+
+@pytest.mark.parametrize('media', ['text/plain', 'application/json'])
+def test_rejects_non_intoto_signed_payload(release, media):
+    module = trust()
+    with pytest.raises(module.ReleaseTrustError):
+        module.verify_release_manifest(encode(release[0]), b'proof', expected_version='1.2.3', expected_target='linux-x86_64',
+                                       verifier=lambda *_: (media, encode(release[1])))
+
+
+def test_untrusted_manifest_fields_are_never_parsed_before_authentication():
+    module = trust()
+    with pytest.raises(module.ReleaseTrustError, match='authentication'):
+        module.verify_release_manifest(b'not json', b'proof', expected_version='1.2.3', expected_target='linux-x86_64',
+                                       verifier=lambda *_: (_ for _ in ()).throw(ValueError('bad proof')))
+
+
+def test_rejects_duplicate_subject_names(release):
+    manifest, statement = release
+    data = encode(manifest)
+    subject = {'name': 'release-manifest.json', 'digest': {'sha256': hashlib.sha256(data).hexdigest()}}
+    statement['subject'] = [subject] * 31
+    with pytest.raises(trust().ReleaseTrustError):
+        verify(manifest, statement, bind=False)
