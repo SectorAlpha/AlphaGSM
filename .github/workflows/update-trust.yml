@@ -32,7 +32,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: pip install -r requirements.txt -r requirements-build.txt
-      - run: PYTHONPATH=src:. pytest -q tests/unit_tests/core/test_release_trust.py tests/unit_tests/core/test_self_update.py tests/unit_tests/core/test_binary_update.py tests/unit_tests/test_binary_packaging.py tests/unit_tests/test_binary_release_package.py tests/unit_tests/test_binary_verifier.py
+      - run: PYTHONPATH=src:. pytest -q tests/unit_tests/core/test_release_trust.py tests/unit_tests/core/test_self_update.py tests/unit_tests/core/test_binary_update.py tests/unit_tests/core/test_version_cli.py tests/unit_tests/test_binary_packaging.py tests/unit_tests/test_binary_release_package.py tests/unit_tests/test_binary_verifier.py
       - name: Verify archived public DSSE with Sigstore and official gh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -48,7 +48,7 @@ jobs:
         with:
           python-version: '3.10'
       - run: pip install -r requirements.txt
-      - run: PYTHONPATH=src:. pytest -q tests/unit_tests/core/test_release_trust.py tests/unit_tests/core/test_self_update.py tests/unit_tests/core/test_binary_update.py
+      - run: PYTHONPATH=src:. pytest -q tests/unit_tests/core/test_release_trust.py tests/unit_tests/core/test_self_update.py tests/unit_tests/core/test_binary_update.py tests/unit_tests/core/test_version_cli.py
   windows-resource:
     runs-on: windows-latest
     steps:

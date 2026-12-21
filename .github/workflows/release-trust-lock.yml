@@ -1,0 +1,30 @@
+name: Generate release trust lock candidate
+on:
+  push:
+    branches: [codex/core-update-trust]
+    paths:
+      - requirements-release-trust.txt
+      - .github/workflows/release-trust-lock.yml
+permissions:
+  contents: read
+jobs:
+  generate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install pip-tools==7.7.0
+      - name: Resolve pinned verifier closure with hashes
+        env:
+          CUSTOM_COMPILE_COMMAND: python -m piptools compile --generate-hashes --strip-extras --no-emit-index-url --no-emit-trusted-host --output-file=requirements-release-trust.lock requirements-release-trust.txt
+        run: python -m piptools compile --generate-hashes --strip-extras --no-emit-index-url --no-emit-trusted-host --output-file=requirements-release-trust.lock requirements-release-trust.txt
+      - name: Verify complete wheel-only hash closure
+        run: python -m pip download --require-hashes --only-binary=:all: -r requirements-release-trust.lock --dest verifier-wheels
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-trust-lock-candidate
+          path: requirements-release-trust.lock
+          retention-days: 7
+          if-no-files-found: error
