@@ -197,3 +197,28 @@ def test_read_only_verification_rejects_oversized_metadata(monkeypatch, tmp_path
     bundle.write_bytes(b'{}')
     monkeypatch.setattr(module, 'verify_release_manifest', lambda *_args, **_kwargs: pytest.fail('oversized proof reached verifier'))
     assert module.run_verification([str(manifest), str(bundle), '1.2.3', 'linux-x86_64']) == 1
+
+
+def test_authenticated_apple_notarization_disclosure_is_forward_compatible(release):
+    manifest, statement = release
+    for target in ('macos-x86_64','macos-aarch64'):
+        manifest['nativeSigning'][target] = {'status':'developer-id-notarized','provider':'apple'}
+    assert verify(manifest, statement).version == '1.2.3'
+
+
+@pytest.mark.parametrize('status,provider', [('developer-id-notarized',None),('unsigned-disclosed','apple'),
+                                            ('developer-id-notarized','signpath'),('notarized','apple'),
+                                            ('developer-id-notarized','unknown')])
+def test_apple_disclosure_rejects_unrecognized_or_mismatched_pairs(release, status, provider):
+    manifest, statement = release
+    manifest['nativeSigning']['macos-aarch64'] = {'status':status,'provider':provider}
+    with pytest.raises(trust().ReleaseTrustError):
+        verify(manifest, statement)
+
+
+def test_apple_disclosure_never_authorizes_unbound_manifest(release):
+    manifest, statement = release
+    manifest['nativeSigning']['macos-aarch64'] = {'status':'developer-id-notarized','provider':'apple'}
+    statement['subject'] = [{'name':'release-manifest.json','digest':{'sha256':'0'*64}}]
+    with pytest.raises(trust().ReleaseTrustError):
+        verify(manifest, statement, bind=False)
