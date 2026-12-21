@@ -248,7 +248,8 @@ def test_native_stack_probe_is_isolated_and_always_cleaned_up(monkeypatch, times
     assert command[command.index("--pid") + 1] == "container:alphagsm-test"
     assert command[command.index("--network") + 1] == "none"
     assert command[command.index("--cap-drop") + 1] == "ALL"
-    assert command[command.index("--cap-add") + 1] == "SYS_PTRACE"
+    capabilities = [command[index + 1] for index, value in enumerate(command) if value == "--cap-add"]
+    assert capabilities == ["SYS_PTRACE", "DAC_OVERRIDE"]
     assert "--read-only" in command
     assert "--privileged" not in command
     assert "seccomp=unconfined" not in command

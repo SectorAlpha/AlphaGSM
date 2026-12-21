@@ -900,7 +900,9 @@ attachment. This separates a missing console marker from an unresponsive engine.
 `ALPHAGSM_DIAGNOSTIC_IMAGE` enables native stack capture using the already-loaded
 integration image (which includes GDB). A temporary container joins only the
 target's PID namespace, has no network, uses a read-only root, drops all
-capabilities except `SYS_PTRACE`, and keeps the default seccomp profile. The game
+capabilities except `SYS_PTRACE` and `DAC_OVERRIDE`, and keeps the default seccomp
+profile. GDB needs DAC access to open another UID's `/proc/PID/mem` read/write
+for unwinding; `SYS_PTRACE` alone cannot open that file. The game
 container's permissions remain unchanged. GDB skips initialization files,
 auto-loading and debuginfod; it prints stack frames without arguments or locals.
 Each attachment is limited to eight seconds, with at most two supported native engine

@@ -220,14 +220,16 @@ def collect_docker_runtime_diagnostics(container_name, *, run_command=subprocess
                 + inspect.getsource(collect_source_stacks)
                 + "\nprint(json.dumps(collect_source_stacks()))\n"
             )
-            # Only the short-lived debugger gets ptrace permission. The game
-            # retains its original capabilities, seccomp profile and network.
+            # Only the short-lived debugger gets ptrace and DAC access: GDB
+            # opens the other UID's /proc/PID/mem read/write to unwind frames.
+            # The game retains its capabilities, seccomp profile and network.
             probe_name = "alphagsm-diagnostic-" + uuid.uuid4().hex
             try:
                 results.append(("Native engine stack traces", run([
                     "docker", "run", "--rm", "--pull", "never", "--name", probe_name,
                     "--pid", "container:" + container_name, "--network", "none",
                     "--cap-drop", "ALL", "--cap-add", "SYS_PTRACE",
+                    "--cap-add", "DAC_OVERRIDE",
                     "--security-opt", "no-new-privileges", "--read-only",
                     "--tmpfs", "/tmp:rw,noexec,nosuid,size=32m",
                     "--entrypoint", "python3", image, "-c", script,
