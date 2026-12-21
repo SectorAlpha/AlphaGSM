@@ -184,3 +184,35 @@ def test_github_client_looks_up_drafts_then_reads_the_exact_release_id(monkeypat
     assert client.get_release('v'+VERSION)['id']==41
     assert calls[-1]==('GET','repos/example/repo/releases/41',None)
     assert calls[0][:3]==['gh','release','view']
+
+
+def test_annotated_tag_preflight_exports_the_underlying_validated_commit(tmp_path,monkeypatch):
+    import subprocess
+    module=implementation()
+    repository=tmp_path/'repository';repository.mkdir()
+    def git(*args):
+        return subprocess.check_output(['git','-C',str(repository),*args],text=True).strip()
+    git('init','-b','master');git('config','user.email','qa@example.invalid');git('config','user.name','Release QA')
+    (repository/'source').write_text('approved source')
+    git('add','source');git('commit','-m','approved')
+    revision=git('rev-parse','HEAD')
+    git('update-ref','refs/remotes/origin/master',revision)
+    git('tag','-a','v'+VERSION,'-m','release')
+    tag_object=git('rev-parse','refs/tags/v'+VERSION)
+    assert tag_object!=revision
+    output=tmp_path/'outputs'
+    for name,value in {'GITHUB_SHA':tag_object,'DEFAULT_BRANCH':'master','REQUEST_PUBLISH':'false','REQUESTED_VERSION':'v'+VERSION,'GITHUB_EVENT_NAME':'push','GITHUB_REF':'refs/tags/v'+VERSION,'GITHUB_OUTPUT':str(output)}.items():
+        monkeypatch.setenv(name,value)
+    monkeypatch.chdir(repository)
+    module.preflight()
+    assert 'revision='+revision+'\n' in output.read_text()
+    assert 'publish=true\n' in output.read_text()
+
+
+def test_publish_cli_requires_explicit_intent_before_any_github_access(monkeypatch,tmp_path):
+    module=implementation()
+    monkeypatch.delenv('PUBLISH_RELEASE',raising=False)
+    monkeypatch.setattr(module.sys if hasattr(module,'sys') else __import__('sys'),'argv',
+                        ['release_publication.py','publish','--directory',str(tmp_path),'--version',VERSION,'--revision',REVISION])
+    with pytest.raises(ValueError,match='not explicitly enabled'):
+        module.main()
