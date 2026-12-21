@@ -169,11 +169,12 @@ def test_doctor_capture_returns_the_sanitized_persisted_payload(monkeypatch, tmp
     assert "capture-secret" not in repr(payload)
 
 
-def test_source_timeout_attempts_native_queries_before_stack_capture(monkeypatch):
+@pytest.mark.parametrize("launcher", ["./srcds_run", "./ExfilServer.sh", "./ExfilServer-Linux-Shipping"])
+def test_source_timeout_attempts_native_queries_before_stack_capture(monkeypatch, launcher):
     helpers = importlib.import_module("tests.integration_tests.conftest")
     diagnostics = importlib.import_module("tests.integration_tests.runtime_diagnostics")
     report = doctor(STOPPED)
-    report["runtime"]["command"] = ["./srcds_run", "-game", "cstrike"]
+    report["runtime"]["command"] = [launcher]
     monkeypatch.setattr(helpers, "_capture_doctor_json", lambda *_args: report)
     calls = []
 

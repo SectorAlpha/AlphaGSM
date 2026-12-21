@@ -334,3 +334,38 @@ def test_ci_debugger_image_survives_switch_to_test_user():
         block = re.split(r"\n  [a-z][a-z-]+:", workflow.split("\n  " + job + ":", 1)[1], maxsplit=1)[0]
         assert "ALPHAGSM_DIAGNOSTIC_IMAGE: ${{ needs.build-integration-image.outputs.image }}" in block
         assert "export ALPHAGSM_DIAGNOSTIC_IMAGE=" in block
+
+
+def test_exfil_native_log_is_bounded_and_other_files_are_not_read(tmp_path):
+    process = tmp_path / "proc/17"
+    process.mkdir(parents=True)
+    (process / "comm").write_text("ExfilServer-Lin\n")
+    logs = tmp_path / "server/Exfil/Saved/Logs"
+    logs.mkdir(parents=True)
+    (logs / "Exfil.log").write_text("old-line\n" * 2000 + "native-listener-ready\n")
+    (logs / "credentials.txt").write_text("credential-never-read")
+    result = _helpers().collect_process_diagnostics(
+        proc_root=tmp_path / "proc", home_roots=[], server_root=tmp_path / "server",
+    )
+    assert len(result["native_engine_logs"]) == 1
+    tail = result["native_engine_logs"][0]["tail"]
+    assert tail.endswith("native-listener-ready\n")
+    assert len(tail.encode()) <= 8192
+    assert len(tail.splitlines()) <= 80
+    assert "credential-never-read" not in json.dumps(result)
+
+
+def test_exfil_native_log_does_not_follow_out_of_tree_symlink(tmp_path):
+    process = tmp_path / "proc/17"
+    process.mkdir(parents=True)
+    (process / "comm").write_text("ExfilServer-Lin\n")
+    logs = tmp_path / "server/Exfil/Saved/Logs"
+    logs.mkdir(parents=True)
+    private = tmp_path / "private"
+    private.write_text("credential-never-read")
+    (logs / "Exfil.log").symlink_to(private)
+    result = _helpers().collect_process_diagnostics(
+        proc_root=tmp_path / "proc", home_roots=[], server_root=tmp_path / "server",
+    )
+    assert result["native_engine_logs"] == []
+    assert "credential-never-read" not in json.dumps(result)

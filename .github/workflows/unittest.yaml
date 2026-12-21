@@ -24,6 +24,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Verify bounded native diagnostics
+        run: python3 -m pytest -q tests/unit_tests/test_runtime_failure_diagnostics.py tests/unit_tests/test_integration_readiness_exit.py
       - name: Run the isolated EXFIL Docker lifecycle with startup diagnostics
         run: |
           sock_gid="$(stat -c '%g' /var/run/docker.sock)"
