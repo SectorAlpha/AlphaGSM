@@ -1,0 +1,47 @@
+"""Immutable container identity tests for the delegated runtime adapter."""
+import importlib
+import importlib.util
+import json
+import subprocess
+import pytest
+
+
+def executor():
+    assert importlib.util.find_spec("core.control") is not None, "Delegated control is not implemented"
+    return importlib.import_module("core.control.runtime").DockerExecutor
+
+
+def test_adopted_lifecycle_uses_exact_ids_and_never_removes():
+    calls = []
+    data = {"Id": "a" * 64, "Image": "sha256:approved", "Config": {"Image": "approved"}, "HostConfig": {"AutoRemove": False}, "State": {"Running": False}}
+    def run(command, **_kwargs):
+        calls.append(command)
+        return subprocess.CompletedProcess(command, 0, json.dumps([data]) if command[1] == "inspect" else "", "")
+    engine = executor()(run=run)
+    resource = {"id": "resource", "name": "A", "kind": "adopted", "containerId": "a" * 64, "profile": engine.adopt("a" * 64)}
+    for action in ("start", "stop", "restart"):
+        engine.perform(resource, action)
+    assert [c for c in calls if c[1] in ("start", "stop", "restart")] == [["docker", action, "a" * 64] for action in ("start", "stop", "restart")]
+    assert not any("rm" in c or "run" in c for c in calls)
+
+
+def test_replacement_or_config_drift_fails_before_mutation():
+    calls = []
+    data = {"Id": "a" * 64, "Image": "approved", "Config": {}, "HostConfig": {}, "State": {"Running": False}}
+    def run(command, **_kwargs):
+        calls.append(command)
+        return subprocess.CompletedProcess(command, 0, json.dumps([data]), "")
+    engine = executor()(run=run)
+    resource = {"id": "resource", "kind": "adopted", "containerId": "a" * 64, "profile": engine.adopt("a" * 64)}
+    data["Config"] = {"Cmd": ["different"]}
+    calls.clear()
+    with pytest.raises(Exception):
+        engine.perform(resource, "start")
+    assert all(c[1] == "inspect" for c in calls)
+
+
+def test_auto_remove_container_cannot_be_adopted():
+    def run(command, **_kwargs):
+        return subprocess.CompletedProcess(command, 0, json.dumps([{"Id": "a" * 64, "Config": {}, "HostConfig": {"AutoRemove": True}, "State": {"Running": False}}]), "")
+    with pytest.raises(Exception):
+        executor()(run=run).adopt("a" * 64)
