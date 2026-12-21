@@ -128,3 +128,16 @@ def test_binary_collects_dns_record_types_for_hostname_publication():
     args = build_binary.pyinstaller_arguments()
     packages = [args[index + 1] for index, arg in enumerate(args) if arg == '--collect-submodules']
     assert 'dns' in packages
+
+
+def test_frozen_verifier_carries_sigstore_roots_and_dependency_metadata():
+    args = build_binary.pyinstaller_arguments()
+    all_packages = [args[i+1] for i, arg in enumerate(args) if arg == '--collect-all']
+    assert 'sigstore' in all_packages
+    assert 'tuf' in all_packages
+    metadata = [args[i+1] for i, arg in enumerate(args) if arg == '--copy-metadata']
+    assert 'sigstore' in metadata
+    assert 'cryptography' in metadata
+    resources = dict(build_binary.collect_runtime_data())
+    policy = build_binary.REPO_ROOT/'src/core/release_trust_policy.json'
+    assert resources[str(policy)] == 'core'
