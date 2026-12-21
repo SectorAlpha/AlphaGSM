@@ -240,7 +240,7 @@ class Store:
         with self._transaction() as connection:
             return [self._resource(row) for row in connection.execute("SELECT * FROM resources ORDER BY id")]
 
-    def replace_container(self, resource_id, expected_id, new_id):
+    def replace_container(self, resource_id, expected_id, new_id, fingerprint=None):
         """Trusted managed-runtime compare-and-swap, including removal."""
         with self._transaction() as connection:
             self._container(expected_id, optional=True)
@@ -250,6 +250,11 @@ class Store:
                 raise ControlError("denied")
             if row["container_id"] != expected_id:
                 raise ControlError("conflict")
+            if fingerprint is not None:
+                profile = json.loads(row["profile"])
+                profile["containerFingerprint"] = fingerprint
+                connection.execute("UPDATE resources SET profile = ? WHERE id = ?",
+                                   (json.dumps(profile), resource_id))
             if expected_id != new_id:
                 connection.execute("UPDATE resources SET container_id = ?, incarnation = incarnation + 1 WHERE id = ?",
                                    (new_id, resource_id))
@@ -261,7 +266,8 @@ class Store:
         return {"id": row["id"], "issuer": row["issuer"], "recipient": row["recipient"],
                 "parentId": row["parent_id"], "resources": json.loads(row["resources"]),
                 "actions": json.loads(row["actions"]), "expiresAt": row["expires_at"],
-                "canDelegate": bool(row["can_delegate"]), "depth": row["depth"]}
+                "canDelegate": bool(row["can_delegate"]), "depth": row["depth"],
+                "revoked": bool(row["revoked"])}
 
     @staticmethod
     def _grant_row(connection, grant_id):
@@ -378,6 +384,34 @@ class Store:
                     raise ControlError("denied")
             connection.execute("UPDATE grants SET revoked = 1 WHERE id = ?", (grant_id,))
             self._audit(connection, actor, "grant-revoked", grant_id)
+
+    def revoke_resource_access(self, actor, resource_id):
+        """Owner preparation for offline ownership transfer; descendants fail closed."""
+        with self._transaction(actor) as connection:
+            self._owner(actor)
+            self._resource_row(connection, resource_id)
+            for row in connection.execute("SELECT id, resources FROM grants").fetchall():
+                if resource_id in json.loads(row["resources"]):
+                    connection.execute("UPDATE grants SET revoked = 1 WHERE id = ?", (row["id"],))
+            self._audit(connection, actor, "resource-access-revoked", resource_id)
+
+    def reconcile_resource(self, actor, resource_id, expected_id, item):
+        """Explicit owner reapproval after failure; discard every previous grant."""
+        with self._transaction(actor) as connection:
+            self._owner(actor)
+            row = self._resource_row(connection, resource_id)
+            if row["kind"] != "managed" or row["container_id"] != expected_id:
+                raise ControlError("conflict")
+            if connection.execute("SELECT 1 FROM jobs WHERE resource_id = ? AND status IN ('queued','running')", (resource_id,)).fetchone():
+                raise ControlError("conflict")
+            self._container(item["containerId"], optional=True)
+            for grant in connection.execute("SELECT id, resources FROM grants").fetchall():
+                if resource_id in json.loads(grant["resources"]):
+                    connection.execute("UPDATE grants SET revoked = 1 WHERE id = ?", (grant["id"],))
+            connection.execute("UPDATE resources SET container_id=?, profile=?, incarnation=incarnation+1 WHERE id=?",
+                               (item["containerId"], json.dumps(item["profile"]), resource_id))
+            self._audit(connection, actor, "resource-reconciled", resource_id)
+            return self._resource(self._resource_row(connection, resource_id), False)
 
     def effective_access(self, actor):
         with self._transaction(actor) as connection:

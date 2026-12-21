@@ -4,6 +4,8 @@ import json
 import os
 from pathlib import Path
 import socket
+import stat
+import signal
 import sys
 import threading
 
@@ -37,6 +39,16 @@ def _serve(args):
     broker = None
     try:
         fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        # Reconcile socket files only after exclusive ownership of the daemon lock.
+        for path in (state / "owner.sock", clients / "control.sock"):
+            if os.path.lexists(path):
+                info = os.lstat(path)
+                if not stat.S_ISSOCK(info.st_mode) or info.st_uid != os.getuid():
+                    raise ControlError("conflict")
+                os.unlink(path)
+        def terminate(_signum, _frame):
+            raise KeyboardInterrupt()
+        signal.signal(signal.SIGTERM, terminate)
         store = Store(state / "registry.sqlite3")
         # Recovery happens only after exclusive daemon ownership is established.
         store.recover_jobs()

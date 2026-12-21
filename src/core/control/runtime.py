@@ -8,7 +8,6 @@ import os
 import selectors
 import time
 import subprocess
-import sys
 import threading
 from pathlib import Path
 
@@ -48,7 +47,7 @@ def _bounded_run(argv, timeout=30, **_kwargs):
                 total += len(chunk)
                 if total > 1048576:
                     raise ControlError("output_limit")
-                if key.fileobj is child.stdout:
+                if key.fileobj is child.stdout or len(argv) > 1 and argv[1] == "logs":
                     chunks.append(chunk)
         child.wait(timeout=max(0.1, deadline-time.monotonic()))
         return subprocess.CompletedProcess(argv, child.returncode,
@@ -138,7 +137,8 @@ class DockerExecutor:
             if ids and (len(ids) != 1 or not _CONTAINER_ID.fullmatch(container_id)):
                 raise ControlError("identity_mismatch", "The managed container could not be identified.")
             return {"name": server.name, "containerId": container_id,
-                    "profile": {"serverName": server.name, "containerName": name, "specDigest": _digest(spec)}}
+                    "profile": {"serverName": server.name, "containerName": name, "specDigest": _digest(spec),
+                                "containerFingerprint": self.inspect(container_id)["fingerprint"] if container_id else None}}
 
     def _validate(self, resource):
         container_id = resource["containerId"]
@@ -154,7 +154,12 @@ class DockerExecutor:
             ids = self._docker(["ps", "-a", "--no-trunc", "--filter", "name=^/" + spec["container_name"] + "$", "--format", "{{.ID}}" ]).splitlines()
             if ids != ([container_id] if container_id else []):
                 raise ControlError("identity_mismatch", "Container identity changed; ask the owner to review it.")
-            return self.inspect(container_id) if container_id else {"containerId": None, "running": False}
+            if not container_id:
+                return {"containerId": None, "running": False}
+            state = self.inspect(container_id)
+            if state["fingerprint"] != profile.get("containerFingerprint"):
+                raise ControlError("identity_mismatch")
+            return state
 
     def perform(self, resource, action):
         if action not in {"status", "start", "stop", "restart"}:
@@ -164,23 +169,21 @@ class DockerExecutor:
             if resource["kind"] == "adopted":
                 self._docker([action, resource["containerId"]], timeout=120)
             else:
-                from core.main import main
-                from core import program
+                from server import runtime as runtime_module
                 profile = resource["profile"]
-                with self._managed(profile["serverName"]) as (_server, spec):
+                with self._managed(profile["serverName"]) as (server, spec):
                     self._validate(resource)
-                    executable = sys.executable if getattr(sys, "frozen", False) else str(Path(__file__).resolve().parents[3] / "alphagsm")
-                    program.PATH = executable
-                    code = main(executable, [profile["serverName"], action])
-                    if code:
-                        raise ControlError("runtime_failed", "The server action failed. Ask the owner to inspect its runtime.")
-                    ids = self._docker(["ps", "-a", "--no-trunc", "--filter", "name=^/" + spec["container_name"] + "$", "--format", "{{.ID}}"] ).splitlines()
-                    if len(ids) > 1 or (ids and not _CONTAINER_ID.fullmatch(ids[0])):
-                        raise ControlError("identity_mismatch", "The managed container could not be identified.")
-                    state = self.inspect(ids[0]) if ids else {"containerId": None, "running": False}
+                    runtime = pinned_runtime(self, server.name, spec["container_name"], resource["containerId"])
+                    token = runtime_module._DELEGATED_RUNTIME.set(runtime)
+                    try:
+                        getattr(server, action)()
+                    finally:
+                        runtime_module._DELEGATED_RUNTIME.reset(token)
+                    state = self.inspect(runtime.container_id) if runtime.container_id else {"containerId": None, "running": False}
             if resource["kind"] == "adopted":
                 state = self._validate(resource)
-        return {"containerId": state["containerId"], "running": state["running"]}
+        return {"containerId": state["containerId"], "running": state["running"],
+                "fingerprint": state.get("fingerprint")}
 
     def logs(self, resource, lines):
         self._validate(resource)
@@ -194,3 +197,52 @@ class DockerExecutor:
             raise ControlError("runtime_unavailable", "Start the server before reading live logs.")
         return subprocess.Popen(["docker", "logs", "--follow", "--tail", str(lines), resource["containerId"]],
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+
+
+def pinned_runtime(engine, server_name, container_name, container_id):
+    """Reuse core lifecycle validation while binding every mutation to full IDs."""
+    from server.runtime import ContainerRuntime
+
+    class PinnedRuntime(ContainerRuntime):
+        def __init__(self):
+            self.server_name = server_name
+            self.container_id = container_id
+
+        def _container_running_state(self, name):
+            if name != container_name:
+                raise ControlError("identity_mismatch")
+            if self.container_id is None:
+                return None
+            return engine.inspect(self.container_id)["running"]
+
+        def _ensure_runtime_image_available(self, spec):
+            # An owner must install images; delegated lifecycle never builds/pulls.
+            if not self._image_exists(spec["image"]):
+                raise ControlError("runtime_unavailable")
+
+        def _run_check_output(self, command, text=False):
+            if command[:1] != ["docker"] or len(command) < 2:
+                raise ControlError("forbidden")
+            args = list(command[1:])
+            operation = args[0]
+            if operation == "run":
+                if self.container_id is not None:
+                    raise ControlError("identity_mismatch")
+                result = engine._docker(args, timeout=180)
+                identity = result.strip()
+                if not _CONTAINER_ID.fullmatch(identity):
+                    raise ControlError("identity_mismatch")
+                self.container_id = identity
+            else:
+                if operation not in {"inspect", "image", "info", "stop", "rm", "exec"}:
+                    raise ControlError("forbidden")
+                if container_name in args:
+                    if self.container_id is None:
+                        raise ControlError("identity_mismatch")
+                    args = [self.container_id if arg == container_name else arg for arg in args]
+                result = engine._docker(args, timeout=180)
+                if operation == "rm":
+                    self.container_id = None
+            return result if text else result.encode()
+
+    return PinnedRuntime()

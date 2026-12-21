@@ -3803,9 +3803,17 @@ class ContainerRuntime(BaseRuntime):
         return result.stdout + result.stderr
 
 
+_DELEGATED_RUNTIME = contextvars.ContextVar("alphagsm_delegated_runtime", default=None)
+
+
 def get_runtime(server):
     """Return the active runtime for *server*."""
 
+    delegated = _DELEGATED_RUNTIME.get()
+    if delegated is not None:
+        if server.name != delegated.server_name:
+            raise RuntimeError("Delegated runtime identity mismatch")
+        return delegated
     runtime_name = resolve_runtime_metadata(server).get("runtime", "process")
     if runtime_name == "docker":
         return ContainerRuntime()

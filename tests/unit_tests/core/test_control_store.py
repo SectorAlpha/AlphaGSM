@@ -318,6 +318,8 @@ def test_active_job_limit_is_cross_process(tmp_path):
 
 
 def test_owner_revokes_all_access_before_resource_transfer(tmp_path):
+    import time
+    Store, ControlError, OWNER = api()
     store = Store(tmp_path / 'private' / 'state.db')
     client = store.create_client('Recipient')
     resource = store.register_resource('Server', 'adopted', 'a' * 64)

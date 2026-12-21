@@ -60,6 +60,19 @@ class Broker:
             self.owner(actor); self.params(p, ("serverName",))
             item = self.runtime.managed_profile(p["serverName"])
             return self.store.register_resource(item["name"], "managed", item["containerId"], item["profile"])
+        if operation == "resource.revoke-access":
+            self.owner(actor)
+            self.params(p, ("resourceId",))
+            self.store.revoke_resource_access(actor, p["resourceId"])
+            return {"revoked": True}
+        if operation == "resource.reconcile":
+            self.owner(actor)
+            self.params(p, ("resourceId",))
+            resource = self.store.get_resource(p["resourceId"])
+            if resource["kind"] != "managed":
+                raise ControlError("unsupported")
+            item = self.runtime.managed_profile(resource["profile"]["serverName"])
+            return self.store.reconcile_resource(actor, resource["id"], resource["containerId"], item)
         if operation == "grant.issue":
             self.params(p, ("recipient", "resources", "actions", "expiresAt"), ("parentId", "canDelegate", "depth"))
             return self.store.issue_grant(actor, p["recipient"], p["resources"], p["actions"], p["expiresAt"], parent_id=p.get("parentId"), can_delegate=p.get("canDelegate", False), depth=p.get("depth", 1))
@@ -78,7 +91,8 @@ class Broker:
             self.store.authorize(actor, p.get("grantId"), p["resourceId"], action)
             resource = self.store.get_resource(p["resourceId"])
             if action == "status":
-                return self.runtime.perform(resource, action)
+                state = self.runtime.perform(resource, action)
+                return {"containerId": state["containerId"], "running": state["running"]}
             if action == "logs":
                 return {"text": self.runtime.logs(resource, self.lines(p))}
             job = self.store.accept_job(actor, p.get("grantId"), p["resourceId"], action)
@@ -91,7 +105,8 @@ class Broker:
             self.store.mark_job_running(job["id"])
             result = self.runtime.perform(resource, action)
             if result["containerId"] != resource["containerId"]:
-                self.store.replace_container(resource["id"], resource["containerId"], result["containerId"])
+                self.store.replace_container(resource["id"], resource["containerId"], result["containerId"],
+                                             fingerprint=result.get("fingerprint"))
             self.store.finish_job(job["id"], True)
         except Exception:
             self.store.finish_job(job["id"], False, "The server action failed. Ask the owner to review its runtime.")

@@ -19,7 +19,7 @@ def envelope(error):
 
 class _Handler(socketserver.StreamRequestHandler):
     def handle(self):
-        self.request.settimeout(10)
+        self.request.settimeout(2)
         try:
             data = self.rfile.readline(MAX_REQUEST + 1)
             if len(data) > MAX_REQUEST or not data.endswith(b"\n"):
