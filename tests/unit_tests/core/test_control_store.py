@@ -330,3 +330,25 @@ def test_owner_revokes_all_access_before_resource_transfer(tmp_path):
     with pytest.raises(ControlError):
         store.authorize(client['clientId'], grant['id'], resource['id'], 'status')
     assert store.effective_access(OWNER)['grants'][0]['revoked'] is True
+
+
+def test_issued_grant_history_is_bounded_without_hiding_active_children(tmp_path):
+    store, _, owner, alice, bob, resource, _, _ = prepared(tmp_path)
+    parent = grant(store, owner, alice['clientId'], [resource['id']], can_delegate=True, depth=3)
+    for _ in range(135):
+        child = grant(store, alice['clientId'], bob['clientId'], [resource['id']], parent_id=parent['id'])
+        store.revoke_grant(alice['clientId'], child['id'])
+    live = grant(store, alice['clientId'], bob['clientId'], [resource['id']], parent_id=parent['id'])
+    listing = store.effective_access(alice['clientId'])
+    assert len(listing['issuedGrants']) == 129
+    assert any(item['id'] == live['id'] and item['active'] for item in listing['issuedGrants'])
+    assert listing['issuedHistoryTruncated'] is True
+
+
+def test_child_grant_audit_identifies_issuer_recipient_and_parent(tmp_path):
+    store, _, owner, alice, bob, resource, _, _ = prepared(tmp_path)
+    parent = grant(store, owner, alice['clientId'], [resource['id']], can_delegate=True, depth=3)
+    child = grant(store, alice['clientId'], bob['clientId'], [resource['id']], parent_id=parent['id'])
+    row = next(item for item in store.audit_entries() if item['event'] == 'grant-issued' and item['target'] == child['id'])
+    assert row['issuer'] == alice['clientId'] and row['recipient'] == bob['clientId']
+    assert row['parentId'] == parent['id']

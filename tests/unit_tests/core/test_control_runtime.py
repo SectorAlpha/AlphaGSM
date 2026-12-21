@@ -59,3 +59,16 @@ def test_managed_stop_binds_mutation_to_registered_id():
     runtime._run_check_output(['docker', 'rm', '-f', 'approved-name'], text=True)
     assert calls == [['stop', '--time', '10', 'a' * 64], ['rm', '-f', 'a' * 64]]
     assert runtime.container_id is None
+
+
+@pytest.mark.parametrize('helper,args', [('_current_container_bind_mounts',()), ('_inspect_container_network_value',('container','IPAddress'))])
+def test_manager_identity_inspection_has_a_deadline(monkeypatch, helper, args):
+    import server.runtime as runtime
+    seen = []
+    def check(*_args, **kwargs):
+        seen.append(kwargs.get('timeout'))
+        raise subprocess.TimeoutExpired('docker', kwargs.get('timeout'))
+    monkeypatch.setattr(runtime, '_running_inside_container', lambda: True)
+    monkeypatch.setattr(runtime.sp, 'check_output', check)
+    getattr(runtime, helper)(*args)
+    assert seen == [15]
