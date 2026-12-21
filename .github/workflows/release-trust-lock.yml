@@ -21,7 +21,9 @@ jobs:
           CUSTOM_COMPILE_COMMAND: python -m piptools compile --generate-hashes --strip-extras --no-emit-index-url --no-emit-trusted-host --output-file=requirements-release-trust.lock requirements-release-trust.txt
         run: python -m piptools compile --generate-hashes --strip-extras --no-emit-index-url --no-emit-trusted-host --output-file=requirements-release-trust.lock requirements-release-trust.txt
       - name: Verify complete wheel-only hash closure
-        run: python -m pip download --require-hashes --only-binary=:all: -r requirements-release-trust.lock --dest verifier-wheels
+        run: >-
+          python -m pip download --require-hashes --only-binary=:all:
+          -r requirements-release-trust.lock --dest verifier-wheels
       - uses: actions/upload-artifact@v4
         with:
           name: release-trust-lock-candidate
