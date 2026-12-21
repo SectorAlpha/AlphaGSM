@@ -26,7 +26,7 @@ from gamemodules.exfilserver import steam_app_id
 
 pytestmark = pytest.mark.integration
 
-START_TIMEOUT = 600
+START_TIMEOUT = 120  # Auxiliary diagnostic branch only; the PR retains 600 seconds.
 STOP_TIMEOUT = 90
 
 

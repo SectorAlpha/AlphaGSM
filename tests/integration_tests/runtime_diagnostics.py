@@ -12,7 +12,7 @@ import subprocess
 import uuid
 
 
-def collect_process_diagnostics(proc_root="/proc", home_roots=None):
+def collect_process_diagnostics(proc_root="/proc", home_roots=None, server_root="/srv/server"):
     """Read wait states, numeric port flags and Steam logs; omit other argv and env."""
 
     import ipaddress
@@ -107,6 +107,19 @@ def collect_process_diagnostics(proc_root="/proc", home_roots=None):
                 except OSError as exc:
                     tail = f"unavailable: {exc}"
                 log_rows.append({"path": str(path), "tail": tail})
+    native_engine_logs = []
+    if any(row["comm"] == "ExfilServer-Lin" for row in process_rows):
+        root = Path(server_root)
+        path = root / "Exfil/Saved/Logs/Exfil.log"
+        try:
+            if path.resolve().is_relative_to(root.resolve()) and path.is_file():
+                with path.open("rb") as handle:
+                    handle.seek(0, os.SEEK_END)
+                    handle.seek(max(0, handle.tell() - 8192))
+                    tail = handle.read(8192).decode("utf-8", errors="replace")
+                native_engine_logs.append({"path": str(path), "tail": "".join(tail.splitlines(keepends=True)[-80:])})
+        except OSError as exc:
+            native_engine_logs.append({"path": str(path), "error": type(exc).__name__})
     sockets = {}
     remaining = 128
     for protocol in ("tcp", "tcp6", "udp", "udp6"):
@@ -136,7 +149,7 @@ def collect_process_diagnostics(proc_root="/proc", home_roots=None):
         except OSError as exc:
             table["error"] = str(exc)
     return {"processes": process_rows, "steam_logs": log_rows, "steam_state": steam_state,
-            "sockets": sockets}
+            "sockets": sockets, "native_engine_logs": native_engine_logs}
 
 
 def collect_source_stacks(proc_root="/proc"):
@@ -156,8 +169,10 @@ def collect_source_stacks(proc_root="/proc"):
             "-iex", "set print frame-arguments none", "-iex", "set print entry-values no",
             "-ex", "set sysroot " + str(process / "root"),
             "-ex", "attach " + process.name,
-            "-ex", "thread apply all bt 12", "-ex", "detach",
         ]
+        if name == "ExfilServer-Lin":
+            command.extend(["-ex", 'printf "Engine frame counter: %llu\\n", (unsigned long long) GFrameCounter'])
+        command.extend(["-ex", "thread apply all bt 12", "-ex", "detach"])
         try:
             result = subprocess.run(command, capture_output=True, text=True, check=False, timeout=8)
             output = (result.stdout + result.stderr)[-24000:]

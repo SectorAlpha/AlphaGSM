@@ -1283,7 +1283,8 @@ def _dump_alphagsm_runtime_logs(env, server_name, lines=200):
     runtime = report.get("runtime", {}) if isinstance(report, dict) else {}
     if isinstance(runtime, dict) and any(
         os.path.basename(str(arg)) in (
-            "srcds_run", "srcds_run_64", "srcds_linux", "srcds_linux64", "hlds_run", "hlds_linux"
+            "srcds_run", "srcds_run_64", "srcds_linux", "srcds_linux64", "hlds_run", "hlds_linux",
+            "ExfilServer.sh", "ExfilServer-Linux-Shipping"
         ) for arg in runtime.get("command", [])
     ):
         # A missing log marker is not proof that the engine cannot serve queries.
