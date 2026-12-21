@@ -352,3 +352,25 @@ def test_child_grant_audit_identifies_issuer_recipient_and_parent(tmp_path):
     row = next(item for item in store.audit_entries() if item['event'] == 'grant-issued' and item['target'] == child['id'])
     assert row['issuer'] == alice['clientId'] and row['recipient'] == bob['clientId']
     assert row['parentId'] == parent['id']
+
+
+def test_valid_grant_graph_cannot_lock_clients_out_by_exceeding_response_size(tmp_path):
+    store, Error, owner, alice, _, _, _, _ = prepared(tmp_path)
+    resources = [store.register_resource(('😀' * 248)+str(index), 'adopted', format(index+1000,'064x'))['id'] for index in range(192)]
+    grant(store, owner, alice['clientId'], resources[:64])
+    grant(store, owner, alice['clientId'], resources[64:128])
+    with pytest.raises(Error):
+        grant(store, owner, alice['clientId'], resources[128:])
+    encoded = json.dumps(store.effective_access(alice['clientId']), separators=(',',':')).encode()
+    assert len(encoded) <= 512 * 1024
+    assert len(store.effective_access(alice['clientId'])['resources']) == 128
+
+
+def test_owner_inventory_is_explicitly_paginated(tmp_path):
+    store, _, owner, _, _, _, _, _ = prepared(tmp_path)
+    for index in range(70):
+        store.register_resource('Inventory '+str(index),'adopted',format(index+1000,'064x'))
+    first = store.effective_access(owner, limit=32)
+    second = store.effective_access(owner, offset=first['page']['nextOffset'], limit=32)
+    assert len(first['resources']) == len(second['resources']) == 32
+    assert not {row['id'] for row in first['resources']} & {row['id'] for row in second['resources']}
