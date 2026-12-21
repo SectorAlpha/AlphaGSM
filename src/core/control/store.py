@@ -89,10 +89,10 @@ class Store:
     def _connect(self):
         if any(component.is_symlink() for component in [self.path, *self.path.parents]):
             raise ControlError("unavailable")
-        connection = sqlite3.connect(str(self.path), timeout=15, isolation_level=None)
+        connection = sqlite3.connect(str(self.path), timeout=1, isolation_level=None)
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
-        connection.execute("PRAGMA busy_timeout = 15000")
+        connection.execute("PRAGMA busy_timeout = 1000")
         return connection
 
     @contextmanager
@@ -354,6 +354,20 @@ class Store:
                         or not set(resource_ids) <= set(parent["resources"])
                         or not set(action_ids) <= set(parent["actions"])):
                     raise ControlError("denied")
+            active_received, active_issued, accessible = 0, 0, set(resource_ids)
+            for row in connection.execute("SELECT * FROM grants WHERE revoked=0 AND expires_at>? AND (recipient=? OR issuer=?)",
+                                          (self._now(), recipient, actor)):
+                try:
+                    existing = self._chain(connection, row["id"])[0]
+                except ControlError:
+                    continue
+                if existing["recipient"] == recipient:
+                    active_received += 1
+                    accessible.update(existing["resources"])
+                if actor != OWNER and existing["issuer"] == actor:
+                    active_issued += 1
+            if active_received >= 256 or active_issued >= 256 or len(accessible) > 256:
+                raise ControlError("conflict")
             grant_id = secrets.token_hex(16)
             connection.execute("""INSERT INTO grants(id, issuer, recipient, parent_id, resources,
                 actions, expires_at, can_delegate, depth) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
@@ -454,7 +468,11 @@ class Store:
                 except ControlError:
                     item["active"] = False
                 issued.append(item)
-            return {"resources": list(by_resource.values()), "grants": grants, "issuedGrants": issued}
+            active_issued = [item for item in issued if item["active"]]
+            inactive_issued = [item for item in issued if not item["active"]]
+            return {"resources": list(by_resource.values()), "grants": grants,
+                    "issuedGrants": active_issued + inactive_issued[-128:],
+                    "issuedHistoryTruncated": len(inactive_issued) > 128}
 
     @staticmethod
     def _job(row):
@@ -524,4 +542,10 @@ class Store:
     def audit_entries(self, actor=OWNER):
         with self._transaction(actor) as connection:
             self._owner(actor)
-            return [dict(row) for row in connection.execute("SELECT * FROM audit ORDER BY id")]
+            entries = [dict(row) for row in connection.execute("SELECT * FROM audit ORDER BY id DESC LIMIT 500")]
+            for item in entries:
+                if item["event"] in ("grant-issued", "grant-revoked"):
+                    grant = connection.execute("SELECT issuer, recipient, parent_id FROM grants WHERE id=?", (item["target"],)).fetchone()
+                    if grant:
+                        item.update(issuer=grant["issuer"], recipient=grant["recipient"], parentId=grant["parent_id"])
+            return list(reversed(entries))

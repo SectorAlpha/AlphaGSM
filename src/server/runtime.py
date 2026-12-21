@@ -1100,6 +1100,7 @@ def _current_container_bind_mounts():
             stderr=sp.STDOUT,
             shell=False,
             text=True,
+            timeout=15,
         )
     except (OSError, sp.SubprocessError):
         return []
@@ -2023,6 +2024,7 @@ def _inspect_container_network_value(container_name, field):
             stderr=sp.STDOUT,
             shell=False,
             text=True,
+            timeout=15,
         )
     except (OSError, sp.SubprocessError):
         return ""

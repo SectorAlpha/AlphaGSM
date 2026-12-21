@@ -152,7 +152,10 @@ queue. An accepted action finishes safely if its grant is subsequently revoked;
 new requests and job reads require current authorization. Streams recheck grants
 every second and close within five seconds after revocation, including slow
 readers. Each stream lasts at most 60 seconds or 1 MiB before reauthorization.
-Requests are limited to 64 KiB and connections to 32 per listener. The initial
+Requests are limited to 64 KiB and connections to 32 per listener. Each delegated
+identity can receive and issue up to 256 active grants, with at most 256 accessible
+resources. Issued history includes every active grant and the latest 128 inactive
+grants; audit listing returns the latest 500 records. The initial
 Desktop page refreshes status and recent log snapshots using bounded requests;
 the protocol also supports streaming subscriptions for other clients.
 

@@ -75,7 +75,11 @@ class Daemon:
 def accepted(daemon, operation, params=None, profile=None):
     result = request(daemon.delegated if profile else daemon.owner, operation, params, profile, daemon.env)
     assert result.get('ok') is True, 'Authorized control operation failed'
-    return result['result']
+    payload = result['result']
+    if operation == 'client.create' and os.environ.get('GITHUB_ACTIONS') == 'true':
+        sys.__stdout__.write('::add-mask::'+payload['credential']+'\n')
+        sys.__stdout__.flush()
+    return payload
 
 
 def wait_job(daemon, job, profile):
@@ -177,7 +181,7 @@ def test_managed_mumble_recreates_only_approved_runtime(tmp_path, lifecycle):
         resource = accepted(daemon,'resource.register',{'serverName':name})
         profile = accepted(daemon,'client.create',{'name':'Game operator'})
         grant = accepted(daemon,'grant.issue',{'recipient':profile['clientId'],'resources':[resource['id']],
-                         'actions':['start','stop','status'],'expiresAt':time.time()+900})
+                         'actions':['start','stop','restart','status'],'expiresAt':time.time()+900})
         params = {'resourceId':resource['id'],'grantId':grant['id']}
         wait_job(daemon,accepted(daemon,'server.start',params,profile),profile)
         first = accepted(daemon,'server.status',params,profile)
@@ -188,6 +192,8 @@ def test_managed_mumble_recreates_only_approved_runtime(tmp_path, lifecycle):
         wait_job(daemon,accepted(daemon,'server.start',params,profile),profile)
         second = accepted(daemon,'server.status',params,profile)
         assert second['running'] and second['containerId'] != first['containerId']
+        wait_job(daemon,accepted(daemon,'server.restart',params,profile),profile)
+        assert accepted(daemon,'server.status',params,profile)['running'] is True
     finally:
         daemon.close()
         subprocess.run(['docker','rm','-f','alphagsm-'+name],capture_output=True,timeout=30)
