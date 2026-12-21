@@ -20,6 +20,12 @@ if sys.argv[1:2] == ["--_agent-runtime"]:
     from agent.runtime_helper import main
     sys.exit(main(sys.argv[2:]))
 
+if sys.argv[1:2] == ["control"]:
+    from core.control.cli import dispatch
+    control_result = dispatch(sys.argv[2:])
+    if control_result is not None:
+        sys.exit(control_result)
+
 if sys.argv[1:2] == ["desktop"]:
     from core.desktop import dispatch
     desktop_result = dispatch(sys.argv[2:])
