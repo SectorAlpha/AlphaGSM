@@ -25,6 +25,9 @@ if sys.argv[1:2] == ["qa"]:
     qa_result = dispatch(sys.argv[2:])
     if qa_result is not None:
         sys.exit(qa_result)
+    # A legacy server may itself be named qa.
+    from core.main import main
+    sys.exit(main(sys.argv[0], sys.argv[1:]))
 
 if sys.argv[1:2] == ["control"]:
     from core.control.cli import dispatch

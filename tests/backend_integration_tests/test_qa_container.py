@@ -54,8 +54,8 @@ def test_candidate_cannot_write_root_or_engine_and_disk_is_bounded(tmp_path):
     data=profile('qa-canary')
     image=data['image']['reference']
     registry=Registry(tmp_path/'private')
-    registry.reserve(data['runId'],'container',30)
-    identity=container.command(*container.create_arguments(data,image)[1:])
+    record=registry.reserve(data['runId'],'container',30)
+    identity=container.command(*container.create_arguments(data,image,record['ownershipToken'])[1:])
     registry.attach(data['runId'],identity)
     output=io.StringIO(); reporter=Reporter(output,data['runId'])
     try:
@@ -91,8 +91,8 @@ def test_parent_exit_watcher_cleans_owned_container(tmp_path):
 from core.qa.runs import Registry
 from core.qa.providers import container
 from core.qa.supervisor import _start_watcher
-m=json.loads(sys.stdin.read());r=Registry(sys.argv[1]);r.reserve(m['runId'],'container',30)
-i=container.command(*container.create_arguments(m,m['image']['reference'])[1:]);r.attach(m['runId'],i)
+m=json.loads(sys.stdin.read());r=Registry(sys.argv[1]);record=r.reserve(m['runId'],'container',30)
+i=container.command(*container.create_arguments(m,m['image']['reference'],record['ownershipToken'])[1:]);r.attach(m['runId'],i)
 container.command('start',i);_start_watcher(r,m['runId'])
 os._exit(0)
 '''

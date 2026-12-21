@@ -15,13 +15,14 @@ def command(*args):
     return result.stdout.strip()
 
 
-def create_arguments(manifest, image_id):
+def create_arguments(manifest, image_id, ownership_token=None):
     if not re.fullmatch(r'sha256:[0-9a-f]{64}', image_id):
         raise ValueError('immutable-image-required')
     if manifest['network'] != 'none':
         raise ValueError('network-policy-unsupported')
     limits = manifest['limits']
-    return ['docker', 'create', '--label=net.sector-alpha.qa=' + manifest['runId'],
+    labels = ['--label=net.sector-alpha.qa-owner=' + ownership_token] if ownership_token else []
+    return ['docker', 'create', *labels, '--label=net.sector-alpha.qa=' + manifest['runId'],
             '--read-only', '--cap-drop=ALL', '--security-opt=no-new-privileges',
             '--network=none', '--pids-limit=' + str(limits['processes']),
             '--cpus=' + str(limits['cpu']), '--memory=' + str(limits['memoryMiB']) + 'm',
@@ -103,6 +104,8 @@ def cleanup(record):
         raise ValueError('immutable-container-required')
     # Exact ID plus owner label: never look up an arbitrary replacement by name.
     item = inspect(container_id)
-    if item.get('Config', {}).get('Labels', {}).get('net.sector-alpha.qa') != record['runId']:
+    labels = item.get('Config', {}).get('Labels', {})
+    if (labels.get('net.sector-alpha.qa') != record['runId'] or
+            labels.get('net.sector-alpha.qa-owner') != record['ownershipToken']):
         raise ValueError('cleanup-ownership-denied')
     command('rm', '-f', container_id)

@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import sqlite3
 import time
 
@@ -32,9 +33,9 @@ class Registry:
     def reserve(self, run_id, provider, lease, now=None):
         if not re.fullmatch(r'qa-[a-z0-9-]{1,48}', run_id) or provider != 'container':
             raise ValueError('unsupported-run-identity')
-        if type(lease) is not int or not 30 <= lease <= 3600:
+        if not isinstance(lease, int) or isinstance(lease, bool) or not 30 <= lease <= 3600:
             raise ValueError('invalid-lease')
-        record = dict(runId=run_id, provider=provider, providerId=None,
+        record = dict(runId=run_id, provider=provider, providerId=None, ownershipToken=secrets.token_hex(32),
                       expiresAt=(time.time() if now is None else now) + lease, status='reserved')
         try:
             with self.connect() as connection:

@@ -52,13 +52,7 @@ jobs:
       - name: Record unavailable dedicated acceptance lanes
         run: |
           mkdir -p evidence
-          python - <<'PY' > evidence/virtualization.jsonl
-          from core.qa.events import Reporter
-          import sys
-          report=Reporter(sys.stdout,'qa-hosted-availability')
-          report.emit('preflight',provider='multipass',decision='unsupported',reason='dedicated-trusted-runner-unconfigured')
-          report.emit('preflight',provider='windows-sandbox',decision='unsupported',reason='native-windows-sandbox-runner-unconfigured')
-          PY
+          python alphagsm qa availability > evidence/virtualization.jsonl
           echo '### VM and Windows Sandbox acceptance: unavailable' >> "$GITHUB_STEP_SUMMARY"
           echo 'Hosted policy tests are not live VM or native GUI acceptance.' >> "$GITHUB_STEP_SUMMARY"
         env: {PYTHONPATH: '.:src'}

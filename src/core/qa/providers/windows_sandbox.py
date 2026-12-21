@@ -26,3 +26,27 @@ def configuration(input_folder, memory_mib, network=False):
     ET.SubElement(mapped, 'SandboxFolder').text = r'C:\QA-Input'
     ET.SubElement(mapped, 'ReadOnly').text = 'true'
     return ET.tostring(root, encoding='unicode')
+
+
+def detect_support(runner=None):
+    """Query Windows facts only on explicit request; imports never probe the host."""
+    import json
+    import subprocess
+    import sys
+    if sys.platform != 'win32':
+        return {'status': 'unsupported', 'reason': 'windows-host-required'}
+    script = r'''$ErrorActionPreference='Stop';
+$edition=(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').EditionID;
+$feature=(Get-WindowsOptionalFeature -Online -FeatureName Containers-DisposableClientVM).State -eq 'Enabled';
+$hypervisor=(Get-CimInstance Win32_ComputerSystem).HypervisorPresent;
+@{edition=$edition;feature=$feature;virtualization=$hypervisor;architecture=$env:PROCESSOR_ARCHITECTURE}|ConvertTo-Json -Compress'''
+    try:
+        if runner:
+            value = runner(script)
+        else:
+            completed = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', script],
+                                       capture_output=True, text=True, timeout=20, check=True)
+            value = json.loads(completed.stdout)
+        return support(value['edition'], value['feature'], value['virtualization'], value['architecture'])
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError):
+        return {'status': 'unsupported', 'reason': 'windows-capability-evidence-unavailable'}

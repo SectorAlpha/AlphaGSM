@@ -7,7 +7,7 @@ import sys
 
 from .events import Reporter
 from .manifest import load_manifest
-from .providers.windows_sandbox import configuration
+from .providers.windows_sandbox import configuration, detect_support
 from .runs import Registry
 from . import supervisor
 
@@ -17,7 +17,7 @@ def _default_state():
 
 
 def dispatch(arguments):
-    commands = {'capabilities', 'preflight', 'run', 'list', 'report', 'cleanup', 'reap', 'wsb', '_watch'}
+    commands = {'capabilities', 'preflight', 'run', 'list', 'report', 'cleanup', 'reap', 'wsb', 'windows-capabilities', 'availability', '_watch'}
     if not arguments or arguments[0] not in commands:
         return None
     parser = argparse.ArgumentParser(prog='alphagsm qa')
@@ -34,6 +34,15 @@ def dispatch(arguments):
                               liveAcceptance={'container': 'github', 'multipass': 'unavailable', 'windows-sandbox': 'unavailable'})))
         return 0
     reporter = Reporter(sys.stdout, 'qa-preflight')
+    if args.command == 'availability':
+        for provider, reason in [('multipass', 'dedicated-trusted-runner-unconfigured'),
+                                 ('windows-sandbox', 'native-windows-sandbox-runner-unconfigured')]:
+            reporter.emit('preflight', provider=provider, decision='unsupported', reason=reason)
+        return 0
+    if args.command == 'windows-capabilities':
+        result = detect_support()
+        print(json.dumps(result))
+        return 0 if result['status'] == 'available' else 1
     try:
         if args.command == 'wsb':
             print(configuration(args.input or '', args.memory, args.network))

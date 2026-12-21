@@ -15,6 +15,15 @@ def cleanup(registry, run_id):
     record = registry.get(run_id)
     if record['status'] == 'cleaned':
         return
+    if record['providerId'] is None:
+        # Recover a crash after Engine create but before attaching its returned ID.
+        ids = container.command('ps', '-aq', '--no-trunc',
+                                '--filter', 'label=net.sector-alpha.qa=' + record['runId'],
+                                '--filter', 'label=net.sector-alpha.qa-owner=' + record['ownershipToken']).splitlines()
+        if len(ids) > 1:
+            raise ValueError('ambiguous-owned-creation')
+        if ids:
+            record = registry.attach(run_id, ids[0])
     if record['providerId']:
         container.cleanup(record)
     registry.finish(run_id)
@@ -45,6 +54,13 @@ def _start_watcher(registry, run_id):
 
 
 def preflight(manifest, reporter):
+    limits = manifest['limits']
+    requested = {name: {'requested': limits[field], 'status': 'requested'}
+                 for name, field in [('cpu', 'cpu'), ('memory', 'memoryMiB'), ('disk', 'diskMiB'),
+                                     ('processes', 'processes'), ('lease', 'leaseSeconds')]}
+    for name, value in [('mounts', 'none'), ('network', manifest['network']), ('brokerGrants', 'none')]:
+        requested[name] = {'requested': value, 'status': 'requested'}
+    reporter.emit('preflight', controls=requested, provider=manifest['provider'], decision='requested')
     if manifest['provider'] != 'container':
         reason = ('immutable-instance-observer-unavailable' if manifest['provider'] == 'multipass'
                   else 'native-sandbox-acceptance-unavailable')
@@ -76,11 +92,11 @@ def preflight(manifest, reporter):
 
 def run(manifest, registry, reporter):
     run_id = manifest['runId']
-    registry.reserve(run_id, 'container', manifest['limits']['leaseSeconds'])
+    record = registry.reserve(run_id, 'container', manifest['limits']['leaseSeconds'])
     watcher = None
     try:
         image_id, rootless = preflight(manifest, reporter)
-        arguments = container.create_arguments(manifest, image_id)
+        arguments = container.create_arguments(manifest, image_id, record['ownershipToken'])
         container_id = container.command(*arguments[1:])
         registry.attach(run_id, container_id)
         watcher = _start_watcher(registry, run_id)
