@@ -37,7 +37,8 @@ class BinaryTf2WorkflowTests(unittest.TestCase):
                         if item.get("uses", "").startswith("actions/download-artifact@"))
         workflow = yaml.load((REPO / ".github/workflows/binary.yml").read_text(), Loader=yaml.BaseLoader)
         producer = next(step for step in workflow["jobs"]["binary"]["steps"]
-                        if step.get("uses", "").startswith("actions/upload-artifact@"))
+                        if step.get("uses", "").startswith("actions/upload-artifact@")
+                        and step.get("with", {}).get("path") == "release-artifacts/*")
         linux_artifact = producer["with"]["name"].replace("${{ matrix.platform }}", "linux").replace(
             "${{ matrix.arch }}", "X64")
         self.assertEqual(download["with"]["name"], linux_artifact)
