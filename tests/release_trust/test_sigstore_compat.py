@@ -18,7 +18,7 @@ from sigstore.errors import VerificationError
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = ROOT/'tests/fixtures/release-trust'
-IDENTITY = 'https://github.com/malancas/attest-demo/.github/workflows/shared.yml@refs/heads/main'
+IDENTITY = 'https://github.com/github/artifact-attestations-workflows/.github/workflows/attest.yml@09b495c3f12c7881b3cc17209a327792065c1a1d0'
 ISSUER = 'https://token.actions.githubusercontent.com'
 
 
@@ -74,7 +74,7 @@ def test_valid_upstream_proof_does_not_authorize_alphagsm_release():
 @pytest.mark.timeout(90)
 def test_official_gh_cross_checks_fixture_and_rejects_modified_artifact(tmp_path):
     args = ['gh', 'attestation', 'verify', str(FIXTURE/'upstream.whl'), '--bundle', str(FIXTURE/'upstream.sigstore.json'),
-            '--repo', 'malancas/attest-demo', '--cert-identity', IDENTITY, '--cert-oidc-issuer', ISSUER]
+            '--repo', 'malancas/attest-demo', '--signer-workflow', 'github/artifact-attestations-workflows/.github/workflows/attest.yml', '--cert-identity', IDENTITY, '--cert-oidc-issuer', ISSUER]
     result = subprocess.run(args, capture_output=True, text=True, timeout=60, check=False)
     assert result.returncode == 0, result.stdout+result.stderr
     bad = tmp_path/'changed.whl'

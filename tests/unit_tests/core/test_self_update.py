@@ -280,3 +280,30 @@ def test_rejected_release_proof_preserves_installed_executable(monkeypatch, stag
         self_update._replace_current_binary('binary', 'manifest', 'bundle', expected_version='1.2.3')
     assert staged_update.read_bytes() == b'old executable'
     assert list(staged_update.parent.iterdir()) == [staged_update]
+
+
+def test_rejected_redirect_is_stopped_before_network_access():
+    handler = self_update._ReleaseRedirectHandler()
+    with pytest.raises(self_update.SelfUpdateError, match='URL'):
+        handler.redirect_request(None, None, 302, 'found', {}, 'https://untrusted.invalid/payload')
+
+
+def test_download_rejects_oversized_response_before_read(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    class Response:
+        headers = {'Content-Length': str(1024*1024+1)}
+        def __enter__(self):
+            return self
+        def __exit__(self, *_):
+            return False
+        def geturl(self):
+            return 'https://release-assets.githubusercontent.com/payload'
+        def read(self, *_):
+            pytest.fail('Oversized response must not be read')
+    def open_response(_request, *, timeout):
+        assert timeout == 30
+        return Response()
+    monkeypatch.setattr(self_update.urllib.request, 'build_opener', lambda *_: SimpleNamespace(open=open_response))
+    with pytest.raises(self_update.SelfUpdateError, match='size limit'):
+        self_update._download('https://github.com/SectorAlpha/AlphaGSM/releases/download/v1.2.3/release-manifest.json',
+                              tmp_path/'manifest', max_bytes=1024*1024)
