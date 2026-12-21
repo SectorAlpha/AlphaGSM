@@ -161,3 +161,39 @@ def test_missing_verifier_has_explicit_fail_closed_diagnostic(release):
     with pytest.raises(module.ReleaseTrustError, match='unavailable'):
         module.verify_release_manifest(encode(release[0]), b'proof', expected_version='1.2.3',
                                        expected_target='linux-x86_64', verifier=unavailable)
+
+
+def test_read_only_verification_mode_returns_authenticated_identity(monkeypatch, tmp_path, capsys):
+    module = trust()
+    assert hasattr(module, 'run_verification'), 'Read-only release proof mode is missing'
+    manifest, bundle = tmp_path/'manifest.json', tmp_path/'bundle.json'
+    manifest.write_bytes(b'manifest')
+    bundle.write_bytes(b'bundle')
+    calls = []
+    def verified(first, second, **kwargs):
+        calls.append((first, second, kwargs))
+        return module.VerifiedRelease('1.2.3', 'a'*40, 'linux-x86_64', 'alphagsm', 'b'*64)
+    monkeypatch.setattr(module, 'verify_release_manifest', verified)
+    assert module.run_verification([str(manifest), str(bundle), '1.2.3', 'linux-x86_64']) == 0
+    assert calls == [(b'manifest', b'bundle', {'expected_version':'1.2.3', 'expected_target':'linux-x86_64'})]
+    assert json.loads(capsys.readouterr().out)['revision'] == 'a'*40
+    assert manifest.read_bytes() == b'manifest' and bundle.read_bytes() == b'bundle'
+    assert sorted(file.name for file in tmp_path.iterdir()) == ['bundle.json', 'manifest.json']
+
+
+@pytest.mark.parametrize('args', [[], ['one'], ['one', 'two', 'version', 'target', '--trust-root']])
+def test_read_only_verification_mode_has_no_trust_override_arguments(args, capsys):
+    module = trust()
+    assert hasattr(module, 'run_verification'), 'Read-only release proof mode is missing'
+    assert module.run_verification(args) == 2
+    assert 'Invalid' in capsys.readouterr().err
+
+
+def test_read_only_verification_rejects_oversized_metadata(monkeypatch, tmp_path):
+    module = trust()
+    assert hasattr(module, 'run_verification'), 'Read-only release proof mode is missing'
+    manifest, bundle = tmp_path/'manifest', tmp_path/'bundle'
+    manifest.write_bytes(b'x'*(module.MAX_METADATA_BYTES+1))
+    bundle.write_bytes(b'{}')
+    monkeypatch.setattr(module, 'verify_release_manifest', lambda *_args, **_kwargs: pytest.fail('oversized proof reached verifier'))
+    assert module.run_verification([str(manifest), str(bundle), '1.2.3', 'linux-x86_64']) == 1

@@ -327,6 +327,7 @@ def test_acceptance_uses_read_only_unicode_binary_directory_and_restores_permiss
         assert "é" in str(runner.binary)
         assert runner.binary.parent.stat().st_mode & 0o222 == 0
 
+    monkeypatch.setattr(verify_binary, "verify_release_proof_runtime", lambda *_args: {"untrustedProofRejection":"passed"}, raising=False)
     monkeypatch.setattr(verify_binary, "verify_resources", check_permissions)
     monkeypatch.setattr(verify_binary, "verify_desktop_protocol", lambda *_args: None)
     monkeypatch.setattr(verify_binary, "verify_installation_folder", lambda *_args: None)
@@ -393,3 +394,30 @@ def test_folder_acceptance_checks_persisted_state_and_no_downloads(tmp_path, fai
         verify_binary.verify_installation_folder(runner)
         assert len(calls) == 2
     assert env["PATH"] == "original-path"
+
+
+@pytest.mark.parametrize('system,arch', [('linux','X64'),('linux','ARM64'),('windows','X64'),('windows','ARM64'),('macos','X64'),('macos','ARM64')])
+def test_every_native_target_executes_bundled_pinned_verifier(tmp_path, system, arch):
+    assert hasattr(verify_binary, 'verify_release_proof_runtime'), 'All-target frozen verifier acceptance is missing'
+    calls = []
+    def run(*args, **kwargs):
+        calls.append((args, kwargs))
+        assert args[0] == '--_verify-release-proof'
+        assert Path(args[1]).read_bytes() == b'{}'
+        assert json.loads(Path(args[2]).read_text())['dsseEnvelope']
+        assert args[3] == '1.2.3'
+        assert args[4] == system+'-'+('x86_64' if arch=='X64' else 'aarch64')
+        return subprocess.CompletedProcess(args, 1, '', 'Release proof failed trusted identity or signature verification.')
+    runner = SimpleNamespace(work=tmp_path, run=run)
+    report = verify_binary.verify_release_proof_runtime(runner, {'platform':system,'architecture':arch})
+    assert report['untrustedProofRejection'] == 'passed'
+    assert report['authenticatedReplacement'] == 'requires-official-release-proof'
+    assert calls[0][1]['check'] is False
+
+
+@pytest.mark.parametrize('message,code', [('Maintained release verifier is unavailable',1),('TUF root download failed',1),('',0)])
+def test_frozen_verifier_acceptance_never_counts_missing_library_or_unexpected_success(tmp_path, message, code):
+    assert hasattr(verify_binary, 'verify_release_proof_runtime'), 'All-target frozen verifier acceptance is missing'
+    runner = SimpleNamespace(work=tmp_path, run=lambda *args, **kwargs: subprocess.CompletedProcess(args,code,'',message))
+    with pytest.raises(RuntimeError):
+        verify_binary.verify_release_proof_runtime(runner, {'platform':'linux','architecture':'X64'})
