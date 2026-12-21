@@ -248,3 +248,31 @@ def test_internal_helper_rejects_invalid_arguments(args, capsys):
 def test_architecture_aliases(monkeypatch, machine, expected):
     monkeypatch.setattr(self_update.platform, "machine", lambda: machine)
     assert self_update._arch_slug() == expected
+
+
+def test_unsigned_release_cannot_select_update_assets(monkeypatch):
+    monkeypatch.setattr(self_update, '_platform_slug', lambda: 'linux')
+    monkeypatch.setattr(self_update, '_arch_slug', lambda: 'X64')
+    assets = [{'name': name, 'browser_download_url': 'https://github.com/SectorAlpha/AlphaGSM/releases/download/v1.2.3/'+name}
+              for name in ('alphagsm-1.2.3-linux-X64', 'alphagsm-1.2.3-linux-X64.sha256')]
+    with pytest.raises(self_update.SelfUpdateError, match='authenticated'):
+        self_update._select_release_assets({'assets': assets}, '1.2.3')
+
+
+@pytest.mark.parametrize('url', ['http://github.com/SectorAlpha/AlphaGSM/releases/download/v1.2.3/a',
+                                'https://evil.invalid/a', 'https://github.com@evil.invalid/a',
+                                'https://github.com:444/a'])
+def test_update_download_rejects_unsafe_urls(url, tmp_path):
+    with pytest.raises(self_update.SelfUpdateError, match='URL'):
+        self_update._download(url, tmp_path/'payload')
+
+
+def test_rejected_release_proof_preserves_installed_executable(monkeypatch, staged_update):
+    trust = importlib.import_module('core.release_trust')
+    def reject(*_args, **_kwargs):
+        raise trust.ReleaseTrustError('untrusted release')
+    monkeypatch.setattr(trust, 'verify_release_manifest', reject)
+    with pytest.raises(self_update.SelfUpdateError, match='authenticated'):
+        self_update._replace_current_binary('binary', 'manifest', 'bundle', expected_version='1.2.3')
+    assert staged_update.read_bytes() == b'old executable'
+    assert list(staged_update.parent.iterdir()) == [staged_update]
