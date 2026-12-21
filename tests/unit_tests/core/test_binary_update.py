@@ -28,8 +28,9 @@ def update_job(tmp_path, monkeypatch):
     trust = importlib.import_module('core.release_trust')
     monkeypatch.setattr(trust, 'verify_release_manifest', lambda *_args, **_kwargs:
                         trust.VerifiedRelease('1.2.3', 'a'*40, 'windows-x86_64', 'alphagsm.exe', hashlib.sha256(b'new').hexdigest()))
-    self_update = importlib.import_module('core.self_update')
-    monkeypatch.setattr(self_update, '_release_target', lambda: 'windows-x86_64')
+    from types import SimpleNamespace
+    monkeypatch.setattr(helper(), 'sys', SimpleNamespace(platform='win32'))
+    monkeypatch.setattr(helper(), 'platform', SimpleNamespace(machine=lambda: 'AMD64'))
     return job, target
 
 

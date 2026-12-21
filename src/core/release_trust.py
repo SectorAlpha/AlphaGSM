@@ -124,12 +124,13 @@ def _validate_provenance(statement, policy, version, revision):
     workflow = definition['externalParameters']['workflow']
     repository = 'https://github.com/'+policy['repository']
     ref = workflow['ref']
-    if (statement['_type'] != policy['statementType'] or statement['predicateType'] != policy['predicateType']
-            or definition['buildType'] != policy['buildType'] or ref not in _refs(version, policy)
-            or workflow['repository'] != repository or workflow['path'] != policy['workflow']
-            or definition['internalParameters']['github']['runner_environment'] != policy['runnerEnvironment']
-            or definition['resolvedDependencies'] != [{'uri': 'git+'+repository+'@'+ref, 'digest': {'gitCommit': revision}}]
-            or statement['predicate']['runDetails']['builder']['id'] != repository+'/'+policy['workflow']+'@'+ref):
+    if any((statement['_type'] != policy['statementType'],
+            statement['predicateType'] != policy['predicateType'],
+            definition['buildType'] != policy['buildType'], ref not in _refs(version, policy),
+            workflow['repository'] != repository, workflow['path'] != policy['workflow'],
+            definition['internalParameters']['github']['runner_environment'] != policy['runnerEnvironment'],
+            definition['resolvedDependencies'] != [{'uri': 'git+'+repository+'@'+ref, 'digest': {'gitCommit': revision}}],
+            statement['predicate']['runDetails']['builder']['id'] != repository+'/'+policy['workflow']+'@'+ref)):
         raise ReleaseTrustError('Release provenance does not match the trusted workflow and source.')
 
 
@@ -171,9 +172,10 @@ def verify_release_manifest(manifest_bytes, bundle_bytes, *, expected_version, e
             raise ReleaseTrustError('Release manifest is not bound to the authenticated attestation.')
         manifest = _json(manifest_bytes)
         revision = manifest['revision']
-        if (type(manifest['schemaVersion']) is not int or manifest['schemaVersion'] != 1
-                or manifest['version'] != expected_version or not isinstance(revision, str)
-                or not re.fullmatch('[0-9a-f]{40}', revision) or manifest['targets'] != sorted(TARGETS)):
+        if any((not isinstance(manifest['schemaVersion'], int), isinstance(manifest['schemaVersion'], bool),
+                manifest['schemaVersion'] != 1, manifest['version'] != expected_version,
+                not isinstance(revision, str), not re.fullmatch('[0-9a-f]{40}', revision),
+                manifest['targets'] != sorted(TARGETS))):
             raise ReleaseTrustError('Authenticated release manifest identity is invalid.')
         _validate_provenance(statement, _policy(), expected_version, revision)
         _validate_signing(manifest['nativeSigning'])
@@ -184,9 +186,9 @@ def verify_release_manifest(manifest_bytes, bundle_bytes, *, expected_version, e
         files = {}
         for row in rows:
             name, digest, size = row['name'], row['sha256'], row['size']
-            if (name not in names or name in files or not isinstance(digest, str)
-                    or not re.fullmatch('[0-9a-f]{64}', digest) or type(size) is not int
-                    or not 0 < size <= MAX_PAYLOAD_BYTES or subjects.get(name) != digest):
+            if any((name not in names, name in files, not isinstance(digest, str),
+                    not re.fullmatch('[0-9a-f]{64}', digest), not isinstance(size, int), isinstance(size, bool),
+                    not 0 < size <= MAX_PAYLOAD_BYTES, subjects.get(name) != digest)):
                 raise ReleaseTrustError('Invalid authenticated release file inventory or digest.')
             files[name] = digest
         if set(subjects) != names | {'release-manifest.json'}:

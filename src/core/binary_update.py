@@ -13,10 +13,12 @@ from ctypes import wintypes
 import hashlib
 import json
 import os
+import platform
 from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import time
 
 
@@ -98,10 +100,11 @@ def complete_update(job_path):
     try:
         _wait_for_parent_exit(job["parent_pid"], PARENT_TIMEOUT)
         from .release_trust import verify_release_manifest
-        from .self_update import _release_target
         # The mutable job checksum is diagnostic only, never an authority.
         # Bind verification to the helper's own native platform and architecture.
-        if job['release_target'] != _release_target():
+        system = {'win32': 'windows', 'linux': 'linux', 'darwin': 'macos'}.get(sys.platform)
+        arch = {'amd64': 'x86_64', 'x86_64': 'x86_64', 'arm64': 'aarch64', 'aarch64': 'aarch64'}.get(platform.machine().lower())
+        if system is None or arch is None or job['release_target'] != system+'-'+arch:
             raise ValueError('Deferred update target does not match this executable.')
         manifest = stage / 'release-manifest.json'
         bundle = stage / 'release-manifest.sigstore.json'

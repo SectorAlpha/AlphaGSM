@@ -330,8 +330,8 @@ def _validate_url(url):
     """Restrict every request and redirect to GitHub's HTTPS release transport."""
     value = urllib.parse.urlsplit(url)
     hosts = {'github.com', 'api.github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com'}
-    if (value.scheme != 'https' or value.hostname not in hosts or value.username or value.password
-            or value.port not in (None, 443) or value.fragment):
+    if any((value.scheme != 'https', value.hostname not in hosts, value.username, value.password,
+            value.port not in (None, 443), value.fragment)):
         raise SelfUpdateError('Unsafe release download URL.')
     if value.hostname == 'github.com' and not value.path.startswith('/SectorAlpha/AlphaGSM/releases/download/'):
         raise SelfUpdateError('Unsafe release download URL path.')
