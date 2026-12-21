@@ -1,7 +1,7 @@
 name: QA sandbox boundaries
 on:
   pull_request:
-    paths: ['src/core/qa/**', 'tests/unit_tests/core/test_control_qa*', 'tests/backend_integration_tests/test_control_qa*', '.github/workflows/qa-sandbox.yml', 'alphagsm']
+    paths: ['src/core/qa/**', 'tests/unit_tests/core/test_control_qa*', 'tests/backend_integration_tests/test_qa*', '.github/workflows/qa-sandbox.yml', 'qa/**', 'requirements*.txt', 'src/core/__init__.py', 'alphagsm']
   workflow_dispatch:
 permissions:
   contents: read

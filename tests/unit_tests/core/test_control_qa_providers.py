@@ -155,3 +155,10 @@ def test_unsupported_provider_run_records_requested_limits_without_engine(tmp_pa
     with pytest.raises(ValueError,match='immutable-instance'):
         supervisor.run(data,Registry(tmp_path/'private'),Reporter(output,data['runId']))
     assert json.loads(output.getvalue().splitlines()[0])['controls']['disk']['status']=='requested'
+
+
+def test_dead_lease_helper_cannot_certify_enforcement(tmp_path):
+    from types import SimpleNamespace
+    from core.qa.supervisor import _start_watcher
+    with pytest.raises(ValueError,match='lease-helper-unavailable'):
+        _start_watcher(SimpleNamespace(directory=tmp_path/'missing-record'),'qa-missing')
