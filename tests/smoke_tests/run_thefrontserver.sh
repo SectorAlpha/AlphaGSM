@@ -30,7 +30,19 @@ source "$REPO_ROOT/tests/smoke_tests/steamcmd_helpers.sh"
 
 
 cleanup() {
+  local result=$?
   set +e
+  if [[ "$result" -ne 0 && "$result" -ne 77 && -n "${INSTALL_DIR:-}" ]]; then
+    local binary="$INSTALL_DIR/ProjectWar/Binaries/Linux/TheFrontServer"
+    local manifest="$INSTALL_DIR/steamapps/appmanifest_2334200.acf"
+    awk '/^model name[[:space:]]*:/{print "[diagnostic] " substr($0, 1, 160); exit}' /proc/cpuinfo >&2
+    if [[ -f "$binary" && "$(realpath -- "$binary")" == "$INSTALL_DIR/"* ]]; then
+      sha256sum -- "$binary" >&2
+    fi
+    if [[ -f "$manifest" && "$(realpath -- "$manifest")" == "$INSTALL_DIR/"* ]]; then
+      head -c 65536 -- "$manifest" | awk '$1 == "\"buildid\"" && $2 ~ /^"[0-9]+"$/ {print "[diagnostic] Steam 2334200 build", $2; exit}' >&2
+    fi
+  fi
   if [[ "${SERVER_STARTED:-0}" == "1" ]] && [[ -n "${CONFIG_PATH:-}" && -f "${CONFIG_PATH:-}" ]]; then
     ALPHAGSM_CONFIG_LOCATION="$CONFIG_PATH" PYTHONPATH="$REPO_ROOT/src" "$PYTHON_BIN" "$ALPHAGSM_SCRIPT" "$SERVER_NAME" stop
   fi
@@ -77,7 +89,10 @@ run_setup_or_skip_steamcmd "$SERVER_NAME" setup -n "$PORT" "$INSTALL_DIR"
 
 run_alphagsm "$SERVER_NAME" start
 SERVER_STARTED=1
+deadline=$((SECONDS + START_TIMEOUT_SECONDS))
+query_port="$("$PYTHON_BIN" -c 'import json, sys; print(int(json.load(sys.stdin)["queryport"]))' < "$HOME_DIR/conf/$SERVER_NAME.json")"
 wait_for_ready "$LOG_PATH" "$START_TIMEOUT_SECONDS"
+wait_for_info_protocol "$SERVER_NAME" a2s "$((deadline - SECONDS))" "$query_port" ProjectWar
 run_alphagsm "$SERVER_NAME" status
 run_stop_or_skip "$SERVER_NAME"
 SERVER_STARTED=0

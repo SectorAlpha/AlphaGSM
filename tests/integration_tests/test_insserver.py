@@ -66,10 +66,12 @@ def test_insserver_lifecycle(tmp_path, workshop_source=None, workshop_identifier
         runtime_backend=runtime_backend,
         module_name=module_name,
     )
+    env = alphagsm_env(config_path)
     if workshop_source:
+        # Valve prestart links this client into ~/.steam; keep those links with the fixture.
+        env["HOME"] = str(home_dir)
         steamcmd_path = os.environ.get("ALPHAGSM_INSSERVER_STEAMCMD_PATH", str(tmp_path / "steamcmd"))
         configure_steamcmd_path(config_path, steamcmd_path)
-    env = alphagsm_env(config_path)
     port = pick_free_tcp_port_group(3)
 
     # create

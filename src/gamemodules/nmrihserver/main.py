@@ -66,6 +66,7 @@ commands = MODULE.commands + MOD_SUPPORT.commands
 command_args = {**MODULE.command_args, **MOD_SUPPORT.command_args}
 command_descriptions = {**MODULE.command_descriptions, **MOD_SUPPORT.command_descriptions}
 command_functions = {**MODULE.command_functions, **MOD_SUPPORT.command_functions}
+mod_command.curated_mod_registry = MOD_SUPPORT.command_functions["mod"].curated_mod_registry
 command_functions["mod"] = mod_command
 command_descriptions["mod"] = "Manage archive addons and native Workshop IDs/URLs or collections."
 _mod_args = command_args["mod"]

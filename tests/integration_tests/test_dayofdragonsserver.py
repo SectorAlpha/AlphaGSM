@@ -10,13 +10,14 @@ from conftest import (
     require_steamcmd_opt_in,
     require_command_for_runtime,
     pick_free_tcp_port,
+    pick_free_udp_port,
     write_config,
     alphagsm_env,
     run_and_assert_ok,
     run_alphagsm,
     log_command_result,
     skip_for_known_steamcmd_issue,
-    wait_for_runtime_log_marker,
+    wait_for_info_protocol,
     wait_for_tcp_closed,
     wait_for_udp_closed,
 )
@@ -56,9 +57,13 @@ def test_dayofdragonsserver_lifecycle(tmp_path):
     )
     env = alphagsm_env(config_path)
     port = pick_free_tcp_port()
+    queryport = pick_free_udp_port()
+    while queryport == port:
+        queryport = pick_free_udp_port()
 
     # create
     run_and_assert_ok(env, server_name, "create", module_name)
+    run_and_assert_ok(env, server_name, "set", "queryport", str(queryport))
 
     # setup
     result = run_and_assert_ok(env, server_name, "setup", "-n", str(port), str(install_dir))
@@ -69,13 +74,8 @@ def test_dayofdragonsserver_lifecycle(tmp_path):
     run_and_assert_ok(env, server_name, "start")
 
     try:
-        # wait for readiness
-        wait_for_runtime_log_marker(
-            env,
-            server_name,
-            ["ready", "started", "listening", "Done"],
-            START_TIMEOUT,
-        )
+        # Startup logs and an open TCP port can precede the native A2S service.
+        wait_for_info_protocol(env, server_name, "a2s", START_TIMEOUT, expected_port=queryport)
 
         # status
         run_and_assert_ok(env, server_name, "status")
@@ -108,3 +108,4 @@ def test_dayofdragonsserver_lifecycle(tmp_path):
 
     # verify stopped
     wait_for_tcp_closed("127.0.0.1", port, STOP_TIMEOUT)
+    wait_for_udp_closed("127.0.0.1", queryport, STOP_TIMEOUT)

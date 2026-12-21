@@ -492,17 +492,53 @@ def test_bungeecord_configure_replaces_stale_manager_only_install_dir(monkeypatc
     assert server.data["dir"] == "/srv/alphagsm/servers/proxy"
 
 
-def test_bungeecord_resolve_download_uses_latest_successful_build(monkeypatch):
-    monkeypatch.setattr(
-        bungeecord,
-        "_read_json",
-        lambda url: {"lastSuccessfulBuild": {"number": 2069}},
-    )
+def _bungeecord_release(build="2118", assets=True):
+    tag = "build/b" + build
+    return {"tag_name": tag, "assets": [{
+        "name": "BungeeCord.jar",
+        "browser_download_url": "https://github.com/SpigotMC/BungeeCord/releases/download/" + tag + "/BungeeCord.jar",
+    }] if assets else []}
 
+
+def test_bungeecord_resolve_download_uses_official_latest_release(monkeypatch):
+    observed = []
+    def read_release(url):
+        observed.append(url)
+        return _bungeecord_release()
+    monkeypatch.setattr(bungeecord, "_read_json", read_release)
     version, url = bungeecord.resolve_download()
+    assert observed == ["https://api.github.com/repos/SpigotMC/BungeeCord/releases/latest"]
+    assert version == "2118"
+    assert url == "https://github.com/SpigotMC/BungeeCord/releases/download/build/b2118/BungeeCord.jar"
 
-    assert version == "2069"
-    assert url.endswith("/job/BungeeCord/2069/artifact/bootstrap/target/BungeeCord.jar")
+
+def test_bungeecord_explicit_build_queries_only_its_release(monkeypatch):
+    observed = []
+    def read_release(url):
+        observed.append(url)
+        return _bungeecord_release("2117")
+    monkeypatch.setattr(bungeecord, "_read_json", read_release)
+    version, url = bungeecord.resolve_download("2117")
+    assert observed == ["https://api.github.com/repos/SpigotMC/BungeeCord/releases/tags/build%2Fb2117"]
+    assert version == "2117"
+    assert "/build/b2117/" in url
+
+
+@pytest.mark.parametrize("payload", [
+    _bungeecord_release(assets=False),
+    {"tag_name": "arbitrary", "assets": []},
+    {"tag_name": "build/b2118", "assets": [{"name": "BungeeCord.jar", "browser_download_url": "https://example.invalid/BungeeCord.jar"}]},
+])
+def test_bungeecord_rejects_missing_or_mismatched_release_jar(monkeypatch, payload):
+    monkeypatch.setattr(bungeecord, "_read_json", lambda _url: payload)
+    with pytest.raises(ServerError):
+        bungeecord.resolve_download()
+
+
+def test_bungeecord_requested_build_never_silently_resolves_another(monkeypatch):
+    monkeypatch.setattr(bungeecord, "_read_json", lambda _url: _bungeecord_release("2118"))
+    with pytest.raises(ServerError):
+        bungeecord.resolve_download("2117")
 
 
 def test_bungeecord_configure_sets_download_defaults(tmp_path, monkeypatch):

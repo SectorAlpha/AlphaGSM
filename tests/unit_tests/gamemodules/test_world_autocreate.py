@@ -25,7 +25,7 @@ def world_server(request, tmp_path):
 
 
 @pytest.mark.parametrize("existing_world", [False, True])
-def test_plain_start_leaves_world_selection_to_console(world_server, existing_world, tmp_path):
+def test_plain_start_reopens_terraria_world_or_leaves_selection_to_console(world_server, existing_world, tmp_path):
     module, server = world_server
     if existing_world:
         directory = tmp_path / ("saves" if module.__name__.endswith("necserver") else "Worlds")
@@ -36,7 +36,10 @@ def test_plain_start_leaves_world_selection_to_console(world_server, existing_wo
     spec = module.get_container_spec(server)
 
     for args in (command, spec["command"]):
-        assert "-world" not in args
+        if existing_world and not module.__name__.endswith("necserver"):
+            assert Path(args[args.index("-world") + 1]).name == server.data["world"]
+        else:
+            assert "-world" not in args
         assert "-autocreate" not in args
         assert "-worldname" not in args
 
@@ -51,10 +54,10 @@ def test_cli_autocreate_reaches_process_and_docker_launch(world_server, runtime)
     command, _ = module.get_start_command(server, *args, **options)
     spec = module.get_container_spec(server, *args, **options)
 
-    expected_world = server.data["world"]
-    if not module.__name__.endswith("necserver"):
-        expected_world = "Worlds/" + expected_world
-    for launch in (command, spec["command"]):
+    world = server.data["world"]
+    paths = [world, world] if module.__name__.endswith("necserver") else [
+        str(Path(server.data["dir"]) / "Worlds" / world), "/srv/server/Worlds/" + world]
+    for launch, expected_world in zip((command, spec["command"]), paths):
         assert launch[launch.index("-world") + 1] == expected_world
         if not module.__name__.endswith("necserver"):
             assert launch[launch.index("-autocreate") + 1] == "1"
@@ -75,8 +78,11 @@ def test_autocreate_is_noop_when_world_exists(world_server, runtime, tmp_path):
     command, _ = module.get_start_command(server, autocreate=True)
     spec = module.get_container_spec(server, autocreate=True)
 
-    for launch in (command, spec["command"]):
-        assert "-world" not in launch
+    for launch, path in ((command, str(world)), (spec["command"], "/srv/server/Worlds/" + world.name)):
+        if module.__name__.endswith("necserver"):
+            assert "-world" not in launch
+        else:
+            assert launch[launch.index("-world") + 1] == path
         assert "-autocreate" not in launch
         assert "-worldname" not in launch
     assert (command, _) == module.get_start_command(server)

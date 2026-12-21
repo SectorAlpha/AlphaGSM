@@ -14,7 +14,8 @@ ARG DEBIAN_FRONTEND=noninteractive
 #
 #   screen                              — AlphaGSM's process supervisor
 #   p7zip-full                          — .7z archive support
-#   unzip bzip2 xz-utils                — archive formats used by some servers
+#   zip unzip                          — real CLI backup and restore coverage
+#   bzip2 xz-utils                     — archive formats used by some servers
 #   libc++1                             — LLVM C++ runtime used by newer native
 #                                         Linux dedicated servers such as Pavlov VR
 #   libpulse-dev                         — PulseAudio development surface required
@@ -36,7 +37,7 @@ RUN apt-get update -qq \
  && apt-get install -y --no-install-recommends \
         screen \
         p7zip-full \
-        unzip bzip2 xz-utils \
+        zip unzip bzip2 xz-utils \
         libc++1 \
         libpulse-dev \
         libcurl3t64-gnutls \

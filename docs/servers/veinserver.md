@@ -63,8 +63,8 @@ proves:
 - runtime launch through `VeinServer.sh`
 - non-root container execution with the Steam bootstrap mounted into
   `~/.steam/sdk64/steamclient.so`
-- `query`, `info`, and `info --json` on generic `tcp` at the managed main
-  game port
+- `query`, `info`, and `info --json` through native Steam A2S at the managed
+  `queryport`; acceptance requires this endpoint rather than a TCP-only response
 
 ## Useful Commands
 

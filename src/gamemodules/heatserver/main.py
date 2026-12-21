@@ -274,6 +274,8 @@ def _wrap_linux_command(command, wineprefix=None):
         wineprefix=wineprefix,
         prefer_proton=False,
     )
+    # Heat's Steam DLL embeds OpenSSL 1.0.2j. Its Intel SHA path fails login.
+    wrapped = proton.prepend_env_assignments(wrapped, OPENSSL_ia32cap=":~0x20000000")
     if shutil.which("xvfb-run") is None:
         return proton.prepend_env_assignments(wrapped, TERM="screen")
     wrapper = wrapped[:-len(command)]
@@ -305,6 +307,7 @@ def _container_runtime_env(_server):
 
     return {
         "TERM": "screen",
+        "OPENSSL_ia32cap": ":~0x20000000",
         "ALPHAGSM_XVFB": "1",
         "ALPHAGSM_XVFB_DISPLAY": ":99",
         "ALPHAGSM_XVFB_SERVER_ARGS": _XVFB_SERVER_ARGS,

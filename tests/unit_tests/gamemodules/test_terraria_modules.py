@@ -1,3 +1,5 @@
+import pytest
+from server import ServerError
 import tarfile
 
 import gamemodules.terraria.common as terraria_common
@@ -146,7 +148,7 @@ def test_terraria_vanilla_configure_sets_defaults(tmp_path, monkeypatch):
 def test_tshock_configure_sets_native_defaults(tmp_path, monkeypatch):
     server = DummyServer("shock")
     monkeypatch.setattr(
-        tshock, "resolve_tshock_download", lambda: ("v5.2.3", "http://example.com/tshock.zip")
+        tshock, "resolve_tshock_download", lambda version=None: ("v5.2.3", "http://example.com/tshock.zip")
     )
 
     tshock.configure(server, ask=False, port=7778, dir=str(tmp_path))
@@ -241,7 +243,7 @@ def test_terraria_vanilla_start_command_autocreates_missing_world(tmp_path):
     assert cwd == str(tmp_path)
 
 
-def test_terraria_vanilla_start_command_uses_relative_paths_for_docker(tmp_path):
+def test_terraria_vanilla_start_command_maps_paths_through_docker_mounts(tmp_path):
     server = DummyServer("terra")
     exe_path = tmp_path / "Linux" / "TerrariaServer.bin.x86_64"
     exe_path.parent.mkdir(parents=True)
@@ -259,24 +261,26 @@ def test_terraria_vanilla_start_command_uses_relative_paths_for_docker(tmp_path)
         }
     )
 
-    cmd, cwd = vanilla.get_start_command(server, autocreate=True)
+    spec = vanilla.get_container_spec(server, autocreate=True)
+    cmd = spec["command"]
 
     assert cmd == [
         "./Linux/TerrariaServer.bin.x86_64",
+        "-noupnp",
         "-port",
         "7777",
         "-maxplayers",
         "8",
         "-worldpath",
-        "Worlds",
+        "/srv/server/Worlds",
         "-autocreate",
         "2",
         "-world",
-        "Worlds/terra.wld",
+        "/srv/server/Worlds/terra.wld",
         "-worldname",
         "terra",
     ]
-    assert cwd == str(tmp_path)
+    assert spec["working_dir"] == "/srv/server"
 
 
 def test_tshock_start_command_uses_native_binary(tmp_path):
@@ -431,3 +435,63 @@ def test_tshock_query_and_info_use_tcp(tmp_path):
 
     assert tshock.get_query_address(server) == ("127.0.0.1", 7779, "tcp")
     assert tshock.get_info_address(server) == ("127.0.0.1", 7779, "tcp")
+
+
+def test_vanilla_process_existing_world_uses_native_path_without_autocreate(tmp_path):
+    server = DummyServer("saved")
+    server.data.update(dir=str(tmp_path), exe_name="TerrariaServer", port=7777, maxplayers=8)
+    (tmp_path / "TerrariaServer").touch()
+    world = tmp_path / "Worlds" / "saved.wld"
+    world.parent.mkdir()
+    world.write_bytes(b"existing world")
+    for autocreate in (False, True):
+        cmd, cwd = vanilla.get_start_command(server, autocreate=autocreate)
+        assert cmd[cmd.index("-world") + 1] == str(world)
+        assert cmd[cmd.index("-worldpath") + 1] == str(world.parent)
+        assert cwd == str(tmp_path)
+        assert "-autocreate" not in cmd
+        assert "-noupnp" in cmd
+    assert world.read_bytes() == b"existing world"
+
+
+def test_windows_vanilla_config_selects_native_executable_and_input(tmp_path, monkeypatch):
+    monkeypatch.setattr(vanilla, "PLATFORM", "windows", raising=False)
+    server = DummyServer("windows")
+    vanilla.configure(server, False, 7777, str(tmp_path), url="https://example.invalid/terraria.zip")
+    assert server.data["exe_name"] == "Windows/TerrariaServer.exe"
+    assert vanilla.get_process_input_encoding(server) == "utf-16-le"
+
+
+@pytest.mark.parametrize("requested", [None, "latest", "v5.2.3"])
+def test_tshock_configure_resolves_the_selected_release(tmp_path, monkeypatch, requested):
+    calls = []
+    def release(url):
+        calls.append(url)
+        version = "v5.2.3" if "/tags/" in url else "v6.1.0"
+        return {"tag_name": version, "assets": [{"name": "TShock-linux-x64-release.zip",
+                "browser_download_url": "https://example.com/" + version + ".zip"}]}
+    monkeypatch.setattr(terraria_common_impl, "_read_json", release)
+    server = DummyServer("shock")
+    tshock.configure(server, False, port=7778, dir=str(tmp_path), version=requested)
+    expected = "v5.2.3" if requested == "v5.2.3" else "v6.1.0"
+    assert server.data["version"] == expected
+    assert server.data["url"] == "https://example.com/" + expected + ".zip"
+    assert calls == [terraria_common_impl.TSHOCK_LATEST_RELEASE_API.replace(
+        "/latest", "/tags/v5.2.3") if requested == "v5.2.3" else terraria_common_impl.TSHOCK_LATEST_RELEASE_API]
+
+
+@pytest.mark.parametrize("failure", ["not-found", "wrong-tag", "no-assets"])
+def test_tshock_unavailable_pinned_version_never_falls_back_to_latest(tmp_path, monkeypatch, failure):
+    calls = []
+    def release(url):
+        calls.append(url)
+        if failure == "not-found":
+            raise OSError("HTTP 404")
+        return {"tag_name": "v6.1.0" if failure == "wrong-tag" else "v5.2.3", "assets": []}
+    monkeypatch.setattr(terraria_common_impl, "_read_json", release)
+    server = DummyServer("shock")
+    with pytest.raises(ServerError):
+        tshock.configure(server, False, port=7778, dir=str(tmp_path), version="v5.2.3")
+    assert len(calls) == 1
+    assert calls[0].endswith("/tags/v5.2.3")
+    assert not server.data

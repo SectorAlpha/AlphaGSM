@@ -52,11 +52,17 @@ class ManagedSubprocessBackend(SubprocessBackend):
         except (OSError, ValueError, KeyError) as error:
             raise ProcessError("Cannot contact server supervisor: " + str(error)) from error
 
-    def start(self, name, command, cwd=None):
+    supports_input_encoding = True
+
+    def start(self, name, command, cwd=None, *, input_encoding="utf-8"):
+        if input_encoding not in ("utf-8", "utf-16-le"):
+            raise ProcessError("Unsupported process input encoding")
         self._ensure_log_dir()
         try:
             with state_lock(self._session_path(name), timeout=0):
-                return self._start_locked(name, command, cwd)
+                if input_encoding == "utf-8":
+                    return self._start_locked(name, command, cwd)
+                return self._start_locked(name, command, cwd, input_encoding=input_encoding)
         except (OSError, ValueError) as error:
             raise ProcessError("Cannot start supervisor: " + str(error)) from error
 
@@ -64,7 +70,9 @@ class ManagedSubprocessBackend(SubprocessBackend):
         if not session.exists():
             return
         try:
-            with state_lock(session / "owner", timeout=0):
+            # A stopped child may be reported before its supervisor retires
+            # the endpoint. Wait for bounded cleanup before inspecting it.
+            with state_lock(session / "owner", timeout=5):
                 endpoint_path = session / "endpoint.json"
                 if endpoint_path.exists():
                     endpoint = json.loads(endpoint_path.read_text(encoding="utf-8"))
@@ -74,7 +82,9 @@ class ManagedSubprocessBackend(SubprocessBackend):
         except TimeoutError as error:
             raise ProcessError("Server supervisor is already starting or running") from error
 
-    def _start_locked(self, name, command, cwd):
+    def _start_locked(self, name, command, cwd, *, input_encoding="utf-8"):
+        if input_encoding not in ("utf-8", "utf-16-le"):
+            raise ProcessError("Unsupported process input encoding")
         if self.is_running(name):
             raise ProcessError("Session '%s' is already running" % name)
         session = self._session_path(name)
@@ -86,13 +96,13 @@ class ManagedSubprocessBackend(SubprocessBackend):
             request_path = session / "request.json"
             write_private_json(request_path, {"command": list(command), "cwd": os.path.abspath(cwd or os.getcwd()),
                                              "log": os.path.abspath(self.logpath(name)), "token": secrets.token_hex(32),
-                                             "name": name})
+                                             "name": name, "input_encoding": input_encoding})
             env = os.environ.copy()
             if getattr(sys, "frozen", False):
                 launch = [sys.executable, "--_supervise-process", str(request_path.resolve())]
                 env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
             else:
-                launch = [sys.executable, "-m", "screen.supervisor", str(request_path.resolve())]
+                launch = [sys.executable, "-B", "-m", "screen.supervisor", str(request_path.resolve())]
                 env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1])
             options = helper_launch_options()
             with open(self.logpath(name), "a", encoding="utf-8") as log:

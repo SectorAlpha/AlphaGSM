@@ -52,6 +52,8 @@ Setup configures:
 - SteamCMD downloads the server files
 - default configuration and backup settings
 
+SteamCMD can interrupt a partially downloaded HLDS installation. AlphaGSM resumes recognized partial-download failures with bounded retries, keeping the chosen game and folder. Setup still fails if SteamCMD does not confirm installation success.
+
 ## Useful Commands
 
 ```bash

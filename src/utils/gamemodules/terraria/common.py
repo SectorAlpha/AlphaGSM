@@ -10,6 +10,7 @@ import re
 import shutil
 import tarfile
 import urllib.request
+import urllib.parse
 
 import downloader
 from server import ServerError
@@ -108,8 +109,19 @@ def resolve_terraria_download(version=None):
     return version, TERRARIA_DOWNLOAD_TEMPLATE % (tag,)
 
 
-def resolve_tshock_download():
-    release_data = _read_json(TSHOCK_LATEST_RELEASE_API)
+def resolve_tshock_download(version=None):
+    """Resolve the selected release tag without silently substituting latest."""
+    pinned = version not in (None, "", "latest")
+    api = TSHOCK_LATEST_RELEASE_API
+    if pinned:
+        api = api.rsplit("/", 1)[0] + "/tags/" + urllib.parse.quote(str(version), safe="")
+    try:
+        release_data = _read_json(api)
+    except (OSError, ValueError, TypeError) as exc:
+        raise ServerError("Unable to resolve TShock release: " + str(version or "latest")) from exc
+    tag = release_data.get("tag_name")
+    if not tag or (pinned and tag != version):
+        raise ServerError("TShock release does not match selected version: " + str(version))
     assets = release_data.get("assets", [])
     zip_assets = []
     for asset in assets:
@@ -258,7 +270,7 @@ def configure_base(
 
 
 def get_world_path(server):
-    return os.path.join(server.data["dir"], "Worlds", server.data["world"])
+    return os.path.join(server.data["dir"], "Worlds", server.data.get("world", server.name + ".wld"))
 
 
 def get_wipe_paths(server):
@@ -271,11 +283,25 @@ def get_wipe_paths(server):
     return [world, world + ".bak", world + ".bak2"]
 
 
-def _autocreate_world_args(server, autocreate):
+def _world_launch_paths(server, mounts):
+    """Return the host save path and its actual runtime-visible paths."""
+    host_world = os.path.abspath(get_world_path(server))
+    host_worlds = os.path.dirname(host_world)
+    if mounts is None:
+        return host_world, host_world, host_worlds
+    world = runtime_module.map_host_path_into_container(mounts, host_world)
+    worlds = runtime_module.map_host_path_into_container(mounts, host_worlds)
+    if world is None or worlds is None:
+        raise ServerError("The configured world folder is not mounted in the game container")
+    return host_world, world, worlds
+
+
+def _autocreate_world_args(server, autocreate, host_world, world):
     """Opt into native world creation without changing existing worlds."""
 
-    world = os.path.join("Worlds", server.data.get("world", server.name + ".wld"))
-    if not autocreate or os.path.lexists(os.path.join(server.data["dir"], world)):
+    if os.path.lexists(host_world):
+        return ["-world", world]
+    if not autocreate:
         return []
     return [
         "-autocreate", str(server.data.get("worldsize", "2")),
@@ -284,36 +310,39 @@ def _autocreate_world_args(server, autocreate):
     ]
 
 
-def get_vanilla_start_command(server, *, autocreate=False):
+def get_vanilla_start_command(server, *, autocreate=False, mounts=None):
     exe_path = os.path.join(server.data["dir"], server.data["exe_name"])
     if not os.path.isfile(exe_path):
         raise ServerError("Executable file not found")
+    host_world, world, world_directory = _world_launch_paths(server, mounts)
     cmd = [
         "./" + server.data["exe_name"],
+        "-noupnp",
         "-port",
         str(server.data["port"]),
         "-maxplayers",
         str(server.data["maxplayers"]),
         "-worldpath",
-        "Worlds",
+        world_directory,
     ]
-    cmd.extend(_autocreate_world_args(server, autocreate))
+    cmd.extend(_autocreate_world_args(server, autocreate, host_world, world))
     if server.data.get("serverpassword"):
         cmd.extend(["-password", server.data["serverpassword"]])
     return cmd, server.data["dir"]
 
 
-def get_tshock_start_command(server, *, autocreate=False):
+def get_tshock_start_command(server, *, autocreate=False, mounts=None):
     exe_path = os.path.join(server.data["dir"], server.data["exe_name"])
     if not os.path.isfile(exe_path):
         raise ServerError("Executable file not found")
+    host_world, world, world_directory = _world_launch_paths(server, mounts)
     if server.data["exe_name"].endswith(".dll"):
         dotnet = server.data.get("dotnetpath", "dotnet")
         cmd = [dotnet, server.data["exe_name"], "-port", str(server.data["port"])]
     else:
         cmd = ["./" + server.data["exe_name"], "-port", str(server.data["port"])]
-    cmd.extend(_autocreate_world_args(server, autocreate))
-    cmd.extend(["-worldpath", "Worlds", "-maxplayers", str(server.data.get("maxplayers", "8"))])
+    cmd.extend(_autocreate_world_args(server, autocreate, host_world, world))
+    cmd.extend(["-worldpath", world_directory, "-maxplayers", str(server.data.get("maxplayers", "8"))])
     if server.data.get("serverpassword"):
         cmd.extend(["-password", server.data["serverpassword"]])
     return cmd, server.data["dir"]

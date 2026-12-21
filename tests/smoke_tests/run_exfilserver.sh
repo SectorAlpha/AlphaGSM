@@ -88,7 +88,7 @@ run_alphagsm "$SERVER_NAME" set queryport "$QUERY_PORT"
 
 run_alphagsm "$SERVER_NAME" start
 SERVER_STARTED=1
-wait_for_ready "$LOG_PATH" "$START_TIMEOUT_SECONDS" "IpNetDriver listening on port ${PORT}"
+wait_for_ready "$LOG_PATH" "$START_TIMEOUT_SECONDS" "(IpNetDriver listening on port |GameNetDriver SteamSocketsNetDriver_[0-9]+ started listening on )${PORT}([^0-9]|$)"
 wait_for_info_protocol "$SERVER_NAME" "a2s" "$START_TIMEOUT_SECONDS" "$QUERY_PORT"
 run_alphagsm "$SERVER_NAME" status
 run_alphagsm "$SERVER_NAME" query

@@ -111,8 +111,9 @@ def test_conanexiles_lifecycle(tmp_path, runtime_backend):
             log_dir, "*.log", ["[StorageReachExpanded] Active!"], START_TIMEOUT,
             env=env, server_name=server_name,
         )
-        assert re.search(r"LogModManager:.*Mounting mod pak file:.*"
-                         r"3733835102[/\\]StorageReachExpanded\.pak", native_log), native_log[-8000:]
+        assert re.search(r"LogModManager:.*(?:Mounting mod pak file:|mounted successfully from )"
+                         r".*[/\\]3733835102[/\\]StorageReachExpanded\.pak(?:[.'\"])?(?:\s|$)",
+                         native_log), native_log[-8000:]
 
         run_and_assert_ok(env, server_name, "status")
 
@@ -165,6 +166,8 @@ def test_conanexiles_lifecycle(tmp_path, runtime_backend):
         )
         assert not re.search(r"(?:Mounting mod pak file:|Mounted (?:container|IoStore container|Pak file))"
                              r".*StorageReachExpanded", unloaded_log), unloaded_log[-8000:]
+        assert not re.search(r"LogModManager:.*StorageReachExpanded.*mounted successfully from ",
+                             unloaded_log), unloaded_log[-8000:]
         assert "[StorageReachExpanded] Active!" not in unloaded_log
         assert "AddActiveModControllerClass: /Game/Mods/StorageReachExpanded/" not in unloaded_log
     finally:

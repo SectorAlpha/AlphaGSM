@@ -35,3 +35,16 @@ def test_server_wildcard_excludes_secret_sidecars(tmp_path, monkeypatch):
     (tmp_path / ".provenance").mkdir()
     monkeypatch.setattr(module.servermodule, "DATAPATH", str(tmp_path))
     assert module.get_all_user_servers() == [(None, "demo")]
+
+
+def test_create_preserves_existing_server_definition(tmp_path, monkeypatch):
+    module = import_module("core.main")
+    monkeypatch.setattr(module.servermodule, "DATAPATH", str(tmp_path))
+    definition = tmp_path / "demo.json"
+    definition.write_text('{"module": "existing"}', encoding="utf-8")
+    def unexpected_create(*_args):
+        raise AssertionError("create attempted to replace a registered server")
+
+    monkeypatch.setattr(module, "Server", unexpected_create)
+    assert module.run_one("alphagsm", (None, "demo"), "create", ["terraria.vanilla"]) == 1
+    assert definition.read_text(encoding="utf-8") == '{"module": "existing"}'

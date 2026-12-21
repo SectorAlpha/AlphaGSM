@@ -2,7 +2,6 @@ import importlib
 import os
 import sys
 import urllib.error
-import shutil
 import zipfile
 
 import pytest
@@ -35,9 +34,9 @@ def test_download_rejects_unknown_decompression(url_module, tmp_path):
         url_module.download(str(tmp_path), ("http://example.com/file", "server.jar", "rar"))
 
 
-@pytest.mark.skipif(shutil.which('unzip') is None, reason='Native unzip is required for this regression')
 def test_zip_extracts_unattended_in_bracketed_cache_directory(url_module, tmp_path, monkeypatch):
     """A retry must refresh cache files without an interactive overwrite prompt."""
+    monkeypatch.setenv('PATH', '')
     cache = tmp_path / 'cache[process]'
     cache.mkdir()
     (cache / 'nested').mkdir()
@@ -236,11 +235,10 @@ def test_download_accepts_custom_timeout(url_module, tmp_path, monkeypatch):
 
     def fake_download_url(url, targetname, timeout=url_module.URL_TIMEOUT_SECONDS):
         calls.append((url, timeout))
-        with open(targetname, "wb"):
+        with zipfile.ZipFile(targetname, "w"):
             pass
 
     monkeypatch.setattr(url_module, "_download_url", fake_download_url)
-    monkeypatch.setattr(url_module.sp, "call", lambda cmd, stdout, **_kwargs: 0)
 
     url_module.download(str(tmp_path), ("http://example.com/file", "server.zip", "zip", "300"))
 
@@ -264,14 +262,16 @@ def test_download_uses_curl_transport_with_clean_retries(url_module, tmp_path, m
 
     def fake_download_url_with_curl(url, targetname, timeout, resume=False, retries=url_module.URL_RETRIES):
         calls.append((url, targetname, timeout, resume, retries))
-        with open(targetname, "ab") as handle:
-            handle.write(b"data")
         if len(calls) < 2:
+            with open(targetname, "wb") as handle:
+                handle.write(b"partial")
             raise OSError("Remote end closed connection without response")
+        assert not os.path.exists(targetname)
+        with zipfile.ZipFile(targetname, "w") as archive:
+            archive.writestr("payload", "complete")
 
     monkeypatch.setattr(url_module, "_download_url_with_curl", fake_download_url_with_curl)
     monkeypatch.setattr(url_module.time, "sleep", lambda seconds: sleeps.append(seconds))
-    monkeypatch.setattr(url_module.sp, "call", lambda cmd, stdout, **_kwargs: 0)
 
     url_module.download(
         str(tmp_path),
@@ -323,7 +323,6 @@ def test_download_with_curl_transport_removes_partial_after_each_failure(url_mod
 @pytest.mark.parametrize(
     ("compression", "expected_cmd"),
     [
-        ("zip", ["unzip"]),
         ("tar", ["tar", "-xf"]),
         ("tar.gz", ["tar", "-xf"]),
         ("tgz", ["tar", "-xfz"]),
@@ -359,7 +358,7 @@ def test_download_raises_when_extractor_fails(url_module, tmp_path, monkeypatch)
     monkeypatch.setattr(url_module.sp, "call", lambda cmd, stdout, **_kwargs: 1)
 
     with pytest.raises(url_module.DownloaderError, match="Error extracting download"):
-        url_module.download(str(tmp_path), ("http://example.com/file", "server", "zip"))
+        url_module.download(str(tmp_path), ("http://example.com/file", "server", "tar"))
 
 
 def test_getfilter_filters_by_active_and_url(url_module):
@@ -373,3 +372,31 @@ def test_getfilter_filters_by_active_and_url(url_module):
 def test_getfilter_allows_unsorted_requests(url_module):
     with pytest.raises(url_module.DownloaderError, match="Unknown sort key"):
         url_module.getfilter()
+
+
+def test_zip_checks_all_members_before_replacing_cached_files(url_module, tmp_path, monkeypatch):
+    cached = tmp_path / "first.txt"
+    cached.write_bytes(b"previous")
+    def download_zip(_url, destination, timeout=None):
+        with zipfile.ZipFile(destination, "w") as archive:
+            archive.writestr("first.txt", b"replacement")
+            archive.writestr("First.txt", b"ambiguous")
+    monkeypatch.setattr(url_module, "_download_url", download_zip)
+    with pytest.raises(url_module.DownloaderError, match="ZIP"):
+        url_module.download(str(tmp_path), ("https://example.invalid/game.zip", "game.zip", "zip"))
+    assert cached.read_bytes() == b"previous"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX archive execute bits")
+def test_zip_preserves_executable_bits_without_privilege_bits(url_module, tmp_path, monkeypatch):
+    import stat
+
+    def download_zip(_url, destination, timeout=None):
+        with zipfile.ZipFile(destination, "w") as archive:
+            info = zipfile.ZipInfo("bin/server")
+            info.external_attr = (stat.S_IFREG | 0o6755) << 16
+            archive.writestr(info, b"server")
+    monkeypatch.setattr(url_module, "_download_url", download_zip)
+    url_module.download(str(tmp_path), ("https://example.invalid/game.zip", "game.zip", "zip"))
+    binary = tmp_path / "bin" / "server"
+    assert stat.S_IMODE(binary.stat().st_mode) == 0o755

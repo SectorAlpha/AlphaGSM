@@ -76,7 +76,8 @@ def test_native_windows_lane_is_called_and_required_by_summary(jobs):
     assert download["with"]["pattern"] == "*-results-*"
     assert download["with"]["merge-multiple"] == "false"
     validate = step(summary, "Validate required jobs and summarize test results")
-    assert validate["env"]["CI_NEEDS_JSON"] == "${{ toJson(needs) }}"
+    assert '"windows-native-unit": "${{ needs.windows-native-unit.result }}"' in validate["env"]["CI_JOB_RESULTS_JSON"]
+    assert "toJson(needs)" not in validate["env"]["CI_JOB_RESULTS_JSON"]
 
 
 @pytest.mark.parametrize("job_name,step_name", [
@@ -85,7 +86,16 @@ def test_native_windows_lane_is_called_and_required_by_summary(jobs):
 ])
 def test_linux_unit_lanes_deselect_cases_assigned_to_native_windows(jobs, job_name, step_name):
     job = jobs[job_name]
-    assert job["runs-on"] == "ubuntu-latest"
+    assert job["runs-on"] == "ubuntu-24.04"
     command = step(job, step_name)["run"]
     assert 'pytest tests/unit_tests -' in command
     assert '-m "not native_windows"' in command
+
+
+@pytest.mark.parametrize('runner_class', ['standard', 'heavy'])
+def test_smoke_proton_setup_authenticates_both_release_metadata_clients(jobs, runner_class):
+    setup = step(jobs[f'smoke-test-{runner_class}'],
+                 'Install Proton-GE for Sons Of The Forest smoke coverage')
+    assert setup['env']['GITHUB_TOKEN'] == '${{ secrets.GITHUB_TOKEN }}'
+    assert setup['run'].strip() == 'bash scripts/install_proton.sh proton'
+    assert 'run_sonsoftheforestserver.sh' in setup['if']

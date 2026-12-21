@@ -107,16 +107,19 @@ def assert_workshop_loaded(log_text):
     assert not re.search(r"(?i)\b(?:unknown command|error|failed to load|not found)\b", log_text), (
         "Native track capture contains a command or load error")
     header = None
-    for match in re.finditer(r"(?m)^[ \t]*>?[ \t]*Tracks:[ \t]*\r?(?:\n|$)", log_text):
+    # A native input prompt may redraw once inside the exact header. Keep its
+    # tolerance here; event identifiers below must remain unmodified.
+    for match in re.finditer(r"(?m)^[ \t]*(?:>?[ \t]*Tracks:|T>racks:|Tr>acks:|Tra>cks:|"
+                             r"Trac>ks:|Track>s:|Tracks>:)[ \t]*\r?(?:\n|$)", log_text):
         header = match
     assert header is not None, "Native Tracks: registry section is missing"
     found = False
     row_count = 0
     for line in log_text[header.end():].splitlines():
-        # The native input prompt can redraw inside an earlier stock identifier.
+        # The native prompt may redraw inside a stock row or after its closing parenthesis.
         # Keep reading that row without repairing it: the requested event must
         # still appear later as its exact, unmodified native identifier.
-        row = re.fullmatch(r"[ \t]*>?[ \t]+([A-Za-z0-9_-]+(?:>[A-Za-z0-9_-]*)?)[ \t]+\(([^()\r\n]+)\)[ \t]*", line)
+        row = re.fullmatch(r"[ \t]*>?[ \t]+([A-Za-z0-9_-]+(?:>[A-Za-z0-9_-]*)?)[ \t]+\(([^()\r\n]+)\)>?[ \t]*", line)
         if row is None:
             break
         assert row_count < 1024, "Native Tracks: registry exceeds 1024 rows"

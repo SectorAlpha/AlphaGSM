@@ -102,6 +102,18 @@ def do_stop(server, j):
     runtime_module.send_to_server(server, "\003")
 
 
+def get_query_address(server):
+    """Query VEIN's native Steam endpoint rather than accepting TCP fallback."""
+
+    return runtime_module.resolve_query_host(server), int(server.data["queryport"]), "a2s"
+
+
+def get_info_address(server):
+    """Use the same managed native endpoint for server details."""
+
+    return get_query_address(server)
+
+
 def status(server, verbose):
     """Detailed VEIN status is not implemented yet."""
 
