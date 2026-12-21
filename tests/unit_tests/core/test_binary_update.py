@@ -9,7 +9,7 @@ import pytest
 
 
 @pytest.fixture
-def update_job(tmp_path):
+def update_job(tmp_path, monkeypatch):
     target = tmp_path / "AlphaGSM & spaces.exe"
     target.write_bytes(b"old")
     stage = tmp_path / ".alphagsm-self-update-test"
@@ -20,7 +20,16 @@ def update_job(tmp_path):
         "target": str(target),
         "sha256": hashlib.sha256(b"new").hexdigest(),
         "parent_pid": 1234,
+        "version": "1.2.3",
+        "release_target": "windows-x86_64",
     }), encoding="utf-8")
+    for name in ('release-manifest.json', 'release-manifest.sigstore.json'):
+        (stage/name).write_bytes(b'{}')
+    trust = importlib.import_module('core.release_trust')
+    monkeypatch.setattr(trust, 'verify_release_manifest', lambda *_args, **_kwargs:
+                        trust.VerifiedRelease('1.2.3', 'a'*40, 'windows-x86_64', 'alphagsm.exe', hashlib.sha256(b'new').hexdigest()))
+    self_update = importlib.import_module('core.self_update')
+    monkeypatch.setattr(self_update, '_release_target', lambda: 'windows-x86_64')
     return job, target
 
 
@@ -139,7 +148,7 @@ def test_schedule_uses_argv_and_independent_frozen_environment(monkeypatch, upda
     launches = []
     monkeypatch.setattr(module.subprocess, "Popen", lambda args, **kwargs: launches.append((args, kwargs)))
     checksum = hashlib.sha256(b"new").hexdigest()
-    result = module.schedule_update(target, job.parent, checksum)
+    result = module.schedule_update(target, job.parent, checksum, version="1.2.3", release_target="windows-x86_64")
     assert result == job.parent / "result.txt"
     args, kwargs = launches[0]
     assert args == [str(job.parent / "helper.exe"), "--_complete-self-update", str(job)]

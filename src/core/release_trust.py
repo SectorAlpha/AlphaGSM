@@ -1,0 +1,220 @@
+"""Authenticate release metadata using the maintained public Sigstore verifier.
+
+This module deliberately has no application imports. Source/git users do not
+need Sigstore; frozen builds carry it and fail closed if it is unavailable.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import hashlib
+import json
+from pathlib import Path
+import re
+
+MAX_METADATA_BYTES = 1024 * 1024
+MAX_PAYLOAD_BYTES = 512 * 1024**2
+TARGETS = frozenset(f'{system}-{arch}' for system in ('linux', 'macos', 'windows')
+                    for arch in ('x86_64', 'aarch64'))
+
+
+class ReleaseTrustError(ValueError):
+    """Release authentication or its pinned provenance policy failed."""
+
+
+@dataclass(frozen=True)
+class VerifiedRelease:
+    """The selected executable identity, derived only from authenticated metadata."""
+    version: str
+    revision: str
+    target: str
+    asset_name: str
+    sha256: str
+
+
+def _unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ReleaseTrustError('Duplicate release metadata key.')
+        result[key] = value
+    return result
+
+
+def _json(data):
+    if not isinstance(data, bytes) or not 0 < len(data) <= MAX_METADATA_BYTES:
+        raise ReleaseTrustError('Release metadata is missing or oversized.')
+    return json.loads(data, object_pairs_hook=_unique_object)
+
+
+def _policy():
+    return _json(Path(__file__).with_name('release_trust_policy.json').read_bytes())
+
+
+def _refs(version, policy):
+    return (policy['branch'], 'refs/tags/v'+version)
+
+
+def _certificate_policy(version, policy):
+    # Import lazily: Python 3.10 git self-update must not load this dependency.
+    from sigstore.verify import policy as sigpolicy  # pylint: disable=import-outside-toplevel
+
+    repository = 'https://github.com/'+policy['repository']
+    return sigpolicy.AnyOf([
+        sigpolicy.AllOf([
+            sigpolicy.Identity(identity=repository+'/'+policy['workflow']+'@'+ref,
+                               issuer=policy['issuer']),
+            sigpolicy.OIDCIssuerV2(policy['issuer']),
+            sigpolicy.OIDCBuildSignerURI(repository+'/'+policy['workflow']+'@'+ref),
+            sigpolicy.OIDCSourceRepositoryURI(repository),
+            sigpolicy.OIDCSourceRepositoryRef(ref),
+            sigpolicy.OIDCRunnerEnvironment(policy['runnerEnvironment']),
+        ]) for ref in _refs(version, policy)
+    ])
+
+
+def _verify_dsse(bundle_bytes, version):
+    from sigstore.models import Bundle  # pylint: disable=import-outside-toplevel
+    from sigstore.verify import Verifier  # pylint: disable=import-outside-toplevel
+
+    bundle = Bundle.from_json(bundle_bytes)
+    result = Verifier.production().verify_dsse(bundle, _certificate_policy(version, _policy()))
+    # Bind source revision and ref in the authenticated payload to certificate
+    # claims too. No certificate parsing or cryptographic primitives live here.
+    statement = _json(result[1])
+    definition = statement['predicate']['buildDefinition']
+    revision = definition['resolvedDependencies'][0]['digest']['gitCommit']
+    ref = definition['externalParameters']['workflow']['ref']
+    from sigstore.verify.policy import AllOf, OIDCSourceRepositoryDigest, OIDCSourceRepositoryRef  # pylint: disable=import-outside-toplevel
+    AllOf([OIDCSourceRepositoryDigest(revision), OIDCSourceRepositoryRef(ref)]).verify(bundle.signing_certificate)
+    return result
+
+
+def asset_names(version):
+    """Return the complete six-target public payload inventory."""
+    names = set()
+    binaries = {}
+    for target in TARGETS:
+        system, arch = target.split('-')
+        raw = f'alphagsm-{version}-{system}-'+('X64' if arch == 'x86_64' else 'ARM64')
+        binary = raw+('.exe' if system == 'windows' else '')
+        archive = f'alphagsm-{version}-{target}.zip'
+        names.update((binary, binary+'.sha256', raw+'.dependencies.txt', archive, archive+'.sha256'))
+        binaries[target] = binary
+    return names, binaries
+
+
+def _subjects(statement):
+    subjects = statement['subject']
+    if not isinstance(subjects, list) or len(subjects) != 31:
+        raise ReleaseTrustError('Authenticated manifest and all 30 payload subjects are required.')
+    result = {}
+    for row in subjects:
+        name = row['name']
+        if not isinstance(name, str) or name in result:
+            raise ReleaseTrustError('Duplicate or invalid attestation subject.')
+        digest = row['digest']['sha256']
+        if not isinstance(digest, str) or not re.fullmatch('[0-9a-f]{64}', digest):
+            raise ReleaseTrustError('Invalid attestation digest.')
+        result[name] = digest
+    return result
+
+
+def _validate_provenance(statement, policy, version, revision):
+    definition = statement['predicate']['buildDefinition']
+    workflow = definition['externalParameters']['workflow']
+    repository = 'https://github.com/'+policy['repository']
+    ref = workflow['ref']
+    if (statement['_type'] != policy['statementType'] or statement['predicateType'] != policy['predicateType']
+            or definition['buildType'] != policy['buildType'] or ref not in _refs(version, policy)
+            or workflow['repository'] != repository or workflow['path'] != policy['workflow']
+            or definition['internalParameters']['github']['runner_environment'] != policy['runnerEnvironment']
+            or definition['resolvedDependencies'] != [{'uri': 'git+'+repository+'@'+ref, 'digest': {'gitCommit': revision}}]
+            or statement['predicate']['runDetails']['builder']['id'] != repository+'/'+policy['workflow']+'@'+ref):
+        raise ReleaseTrustError('Release provenance does not match the trusted workflow and source.')
+
+
+def _validate_signing(signing):
+    if set(signing) != TARGETS:
+        raise ReleaseTrustError('Native signing disclosures must cover every target.')
+    for target, record in signing.items():
+        system = target.split('-')[0]
+        allowed = {'linux': {('not-applicable', None)},
+                   'macos': {('unsigned-disclosed', None)},
+                   'windows': {('unsigned-bootstrap', None), ('authenticode', 'signpath')}}[system]
+        if (record['status'], record['provider']) not in allowed:
+            raise ReleaseTrustError('Unsupported native signing disclosure.')
+        if 'receiptSha256' in record and not re.fullmatch('[0-9a-f]{64}', record['receiptSha256']):
+            raise ReleaseTrustError('Invalid native signing receipt digest.')
+
+
+def verify_release_manifest(manifest_bytes, bundle_bytes, *, expected_version, expected_target, verifier=None):
+    """Authenticate the manifest before trusting any identity or payload fields.
+
+    ``verifier`` is an internal unit-test callback taking (bundle_bytes, version)
+    and returning verified (media_type, payload_bytes). Production always uses
+    the maintained Sigstore Bundle + Verifier.verify_dsse APIs and public roots.
+    """
+    try:
+        if (not isinstance(expected_version, str)
+                or not re.fullmatch(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)', expected_version)
+                or expected_target not in TARGETS):
+            raise ReleaseTrustError('Invalid expected release identity.')
+        if not isinstance(bundle_bytes, bytes) or not 0 < len(bundle_bytes) <= MAX_METADATA_BYTES:
+            raise ReleaseTrustError('Release attestation is missing or oversized.')
+        media_type, payload = (verifier or _verify_dsse)(bundle_bytes, expected_version)
+        if media_type != 'application/vnd.in-toto+json':
+            raise ReleaseTrustError('Unsupported attestation payload type.')
+        statement = _json(payload)
+        subjects = _subjects(statement)
+        if (not isinstance(manifest_bytes, bytes) or not 0 < len(manifest_bytes) <= MAX_METADATA_BYTES
+                or subjects.get('release-manifest.json') != hashlib.sha256(manifest_bytes).hexdigest()):
+            raise ReleaseTrustError('Release manifest is not bound to the authenticated attestation.')
+        manifest = _json(manifest_bytes)
+        revision = manifest['revision']
+        if (type(manifest['schemaVersion']) is not int or manifest['schemaVersion'] != 1
+                or manifest['version'] != expected_version or not isinstance(revision, str)
+                or not re.fullmatch('[0-9a-f]{40}', revision) or manifest['targets'] != sorted(TARGETS)):
+            raise ReleaseTrustError('Authenticated release manifest identity is invalid.')
+        _validate_provenance(statement, _policy(), expected_version, revision)
+        _validate_signing(manifest['nativeSigning'])
+        names, binaries = asset_names(expected_version)
+        rows = manifest['files']
+        if not isinstance(rows, list) or len(rows) != len(names):
+            raise ReleaseTrustError('Incomplete authenticated release inventory.')
+        files = {}
+        for row in rows:
+            name, digest, size = row['name'], row['sha256'], row['size']
+            if (name not in names or name in files or not isinstance(digest, str)
+                    or not re.fullmatch('[0-9a-f]{64}', digest) or type(size) is not int
+                    or not 0 < size <= MAX_PAYLOAD_BYTES or subjects.get(name) != digest):
+                raise ReleaseTrustError('Invalid authenticated release file inventory or digest.')
+            files[name] = digest
+        if set(subjects) != names | {'release-manifest.json'}:
+            raise ReleaseTrustError('Attestation subjects differ from the complete release inventory.')
+        name = binaries[expected_target]
+        return VerifiedRelease(expected_version, revision, expected_target, name, files[name])
+    except ReleaseTrustError:
+        raise
+    except Exception as error:  # Dependency, network, JSON and verification failures all fail closed.
+        raise ReleaseTrustError('Release authentication failed; no executable was replaced.') from error
+
+
+def main():
+    """Verify publication evidence without importing application configuration."""
+    import argparse  # pylint: disable=import-outside-toplevel
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--manifest', type=Path, required=True)
+    parser.add_argument('--bundle', type=Path, required=True)
+    parser.add_argument('--version', required=True)
+    parser.add_argument('--target', required=True, choices=sorted(TARGETS))
+    parser.add_argument('--revision')
+    args = parser.parse_args()
+    verified = verify_release_manifest(args.manifest.read_bytes(), args.bundle.read_bytes(),
+                                       expected_version=args.version, expected_target=args.target)
+    if args.revision is not None and verified.revision != args.revision:
+        raise ReleaseTrustError('Release revision does not match the trusted publication source.')
+    print('Authenticated release '+verified.version+' from '+verified.revision)
+
+
+if __name__ == '__main__':
+    main()

@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-import hashlib
+import io
+import json
 import os
 import platform
 import shutil
@@ -12,12 +13,14 @@ import stat
 import subprocess as sp
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.request
+import urllib.parse
 
 from utils.cmdparse import cmdparse
 from utils.cmdparse.cmdspec import CmdSpec, OptSpec
-from utils.github_releases import HTTP_USER_AGENT, read_json
+from utils.github_releases import HTTP_USER_AGENT
 
 from .version import REPO_ROOT, get_version
 
@@ -227,10 +230,12 @@ def _run_binary_self_update(*, check=False):
         )
 
     try:
-        binary_asset, checksum_asset = _select_release_assets(release_data, latest_version)
+        binary_asset, manifest_asset, bundle_asset = _select_release_assets(release_data, latest_version)
         deferred_result = _replace_current_binary(
             binary_asset["browser_download_url"],
-            checksum_asset["browser_download_url"],
+            manifest_asset["browser_download_url"],
+            bundle_asset["browser_download_url"],
+            expected_version=latest_version,
         )
     except (OSError, urllib.error.URLError, ValueError) as ex:
         raise SelfUpdateError("Binary self-update failed.") from ex
@@ -243,49 +248,62 @@ def _run_binary_self_update(*, check=False):
     return 0
 
 
+def _release_target():
+    """Map release asset architecture names to the canonical target identity."""
+    return _platform_slug()+'-'+{'X64': 'x86_64', 'ARM64': 'aarch64'}[_arch_slug()]
+
+
 def _select_release_assets(release_data, latest_version):
-    """Select the binary and checksum assets for the current platform."""
+    """Require a binary plus authenticated manifest and public Sigstore bundle."""
+    raw = 'alphagsm-%s-%s-%s' % (latest_version, _platform_slug(), _arch_slug())
+    if _platform_slug() == 'windows':
+        raw += '.exe'
+    names = (raw, 'release-manifest.json', 'release-manifest.sigstore.json')
+    assets = {}
+    for asset in release_data.get('assets', []):
+        name = asset.get('name')
+        if name in names:
+            if name in assets:
+                raise SelfUpdateError('Duplicate authenticated release assets.')
+            expected = 'https://github.com/SectorAlpha/AlphaGSM/releases/download/v'+latest_version+'/'+name
+            if asset.get('browser_download_url') != expected:
+                raise SelfUpdateError('Release asset URL does not match the selected version.')
+            assets[name] = asset
+    if set(assets) != set(names):
+        raise SelfUpdateError('Unable to locate authenticated release assets for this platform.')
+    return tuple(assets[name] for name in names)
 
-    platform_slug = _platform_slug()
-    arch_slug = _arch_slug()
-    expected_prefix = "alphagsm-%s-%s-%s" % (latest_version, platform_slug, arch_slug)
-    binary_asset = None
-    checksum_asset = None
-    for asset in release_data.get("assets", []):
-        name = str(asset.get("name", ""))
-        if name == expected_prefix or name == expected_prefix + ".exe":
-            binary_asset = asset
-        elif name == expected_prefix + ".sha256" or name == expected_prefix + ".exe.sha256":
-            checksum_asset = asset
-    if binary_asset is None or checksum_asset is None:
-        raise SelfUpdateError(
-            "Unable to locate release assets for %s/%s in the latest GitHub release." % (platform_slug, arch_slug)
-        )
-    return binary_asset, checksum_asset
 
-
-def _replace_current_binary(binary_url, checksum_url):
-    """Download, verify, and atomically replace the current executable."""
+def _replace_current_binary(binary_url, manifest_url, bundle_url, *, expected_version):
+    """Authenticate metadata and bytes before touching the installed executable."""
+    from .release_trust import ReleaseTrustError, verify_release_manifest  # pylint: disable=import-outside-toplevel
 
     current_path = Path(sys.executable).resolve()
-    if not current_path.exists():
-        raise SelfUpdateError("Current executable path does not exist: %s" % (current_path,))
-
-    # Atomic rename requires staging on the same filesystem as the executable.
-    temp_dir = Path(tempfile.mkdtemp(prefix=".alphagsm-self-update-", dir=current_path.parent))
+    if not current_path.is_file():
+        raise SelfUpdateError('Current executable path does not exist: %s' % (current_path,))
+    temp_dir = Path(tempfile.mkdtemp(prefix='.alphagsm-self-update-', dir=current_path.parent))
     deferred = False
     try:
-        downloaded_binary = temp_dir / "replacement.exe"
-        downloaded_checksum = temp_dir / "replacement.sha256"
+        downloaded_binary = temp_dir / 'replacement.exe'
+        manifest = temp_dir / 'release-manifest.json'
+        bundle = temp_dir / 'release-manifest.sigstore.json'
+        _download(manifest_url, manifest, max_bytes=1024*1024)
+        _download(bundle_url, bundle, max_bytes=1024*1024)
+        target = _release_target()
+        try:
+            verified = verify_release_manifest(manifest.read_bytes(), bundle.read_bytes(),
+                                               expected_version=expected_version, expected_target=target)
+        except ReleaseTrustError as error:
+            raise SelfUpdateError('Release could not be authenticated; current executable retained.') from error
         _download(binary_url, downloaded_binary)
-        _download(checksum_url, downloaded_checksum)
-        checksum = _verify_checksum(downloaded_binary, downloaded_checksum)
-        current_mode = stat.S_IMODE(current_path.stat().st_mode)
-        os.chmod(downloaded_binary, current_mode)
-        if sys.platform.startswith("win"):
-            from .binary_update import schedule_update
-
-            result = schedule_update(current_path, temp_dir, checksum)
+        from .binary_update import file_sha256  # pylint: disable=import-outside-toplevel
+        if file_sha256(downloaded_binary) != verified.sha256:
+            raise SelfUpdateError('Downloaded binary failed authenticated SHA256 verification.')
+        os.chmod(downloaded_binary, stat.S_IMODE(current_path.stat().st_mode))
+        if sys.platform.startswith('win'):
+            from .binary_update import schedule_update  # pylint: disable=import-outside-toplevel
+            result = schedule_update(current_path, temp_dir, verified.sha256,
+                                     version=expected_version, release_target=target)
             deferred = True
             return result
         os.replace(downloaded_binary, current_path)
@@ -308,23 +326,63 @@ def run_deferred_update(args, *, stderr=None):
     return complete_update(Path(args[0]))
 
 
-def _download(url, target_path):
-    """Download *url* to *target_path* using AlphaGSM's HTTP user agent."""
+def _validate_url(url):
+    """Restrict every request and redirect to GitHub's HTTPS release transport."""
+    value = urllib.parse.urlsplit(url)
+    hosts = {'github.com', 'api.github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com'}
+    if (value.scheme != 'https' or value.hostname not in hosts or value.username or value.password
+            or value.port not in (None, 443) or value.fragment):
+        raise SelfUpdateError('Unsafe release download URL.')
+    if value.hostname == 'github.com' and not value.path.startswith('/SectorAlpha/AlphaGSM/releases/download/'):
+        raise SelfUpdateError('Unsafe release download URL path.')
+    if value.hostname == 'api.github.com' and url != LATEST_RELEASE_API:
+        raise SelfUpdateError('Unsafe release metadata URL.')
 
-    request = urllib.request.Request(url, headers={"User-Agent": HTTP_USER_AGENT})
-    with urllib.request.urlopen(request) as response, open(target_path, "wb") as handle:
-        handle.write(response.read())
+
+class _ReleaseRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Validate redirects before urllib opens the redirected endpoint."""
+    max_redirections = 5
+    max_repeats = 1
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        _validate_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def _verify_checksum(binary_path, checksum_path):
-    """Verify a staged binary against its release checksum sidecar."""
+def _fetch_url(url, handle, max_bytes):
+    _validate_url(url)
+    request = urllib.request.Request(url, headers={'User-Agent': HTTP_USER_AGENT, 'Accept-Encoding': 'identity'})
+    opener = urllib.request.build_opener(_ReleaseRedirectHandler())
+    started, total = time.monotonic(), 0
+    with opener.open(request, timeout=30) as response:
+        _validate_url(response.geturl())
+        length = response.headers.get('Content-Length')
+        if length is not None and (not length.isdecimal() or int(length) > max_bytes):
+            raise SelfUpdateError('Release download exceeds its size limit.')
+        while True:
+            if time.monotonic()-started > 180:
+                raise SelfUpdateError('Release download timed out.')
+            chunk = response.read(min(1024*1024, max_bytes-total+1))
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_bytes:
+                raise SelfUpdateError('Release download exceeds its size limit.')
+            handle.write(chunk)
 
-    checksum_line = checksum_path.read_text(encoding="utf-8").strip()
-    expected_hash = checksum_line.split()[0] if checksum_line else ""
-    actual_hash = hashlib.sha256(binary_path.read_bytes()).hexdigest()
-    if not expected_hash or actual_hash != expected_hash:
-        raise SelfUpdateError("Downloaded binary failed SHA256 verification.")
-    return expected_hash
+
+def read_json(url):
+    """Read bounded unauthenticated discovery metadata; it never authorizes bytes."""
+    handle = io.BytesIO()
+    _fetch_url(url, handle, 1024*1024)
+    return json.loads(handle.getvalue())
+
+
+def _download(url, target_path, *, max_bytes=512*1024**2):
+    """Download a bounded release asset with validated HTTPS redirects."""
+    _validate_url(url)
+    with open(target_path, 'wb') as handle:
+        _fetch_url(url, handle, max_bytes)
 
 
 def _platform_slug():

@@ -1,4 +1,4 @@
-"""Standalone Windows update worker; uses only the standard library.
+"""Standalone Windows update worker with authenticated release proof revalidation.
 
 A copy of the installed executable runs this worker so Windows can release the
 original executable. Each job has a private directory beside the installation.
@@ -35,7 +35,7 @@ def file_sha256(path):
     return digest.hexdigest()
 
 
-def schedule_update(target, stage, checksum):
+def schedule_update(target, stage, checksum, *, version, release_target):
     """Launch an independent copy of the current executable to finish an update."""
 
     helper = stage / "helper.exe"
@@ -44,6 +44,8 @@ def schedule_update(target, stage, checksum):
     job_path.write_text(json.dumps({
         "target": str(target),
         "sha256": checksum,
+        "version": version,
+        "release_target": release_target,
         "parent_pid": os.getpid(),
     }), encoding="utf-8")
     result = stage / "result.txt"
@@ -95,7 +97,20 @@ def complete_update(job_path):
         return 1
     try:
         _wait_for_parent_exit(job["parent_pid"], PARENT_TIMEOUT)
-        if file_sha256(replacement) != job["sha256"]:
+        from .release_trust import verify_release_manifest
+        from .self_update import _release_target
+        # The mutable job checksum is diagnostic only, never an authority.
+        # Bind verification to the helper's own native platform and architecture.
+        if job['release_target'] != _release_target():
+            raise ValueError('Deferred update target does not match this executable.')
+        manifest = stage / 'release-manifest.json'
+        bundle = stage / 'release-manifest.sigstore.json'
+        for proof in (manifest, bundle):
+            if proof.is_symlink() or not proof.is_file() or proof.stat().st_size > 1024*1024:
+                raise ValueError('Missing or invalid authenticated release proof.')
+        verified = verify_release_manifest(manifest.read_bytes(), bundle.read_bytes(),
+                                           expected_version=job['version'], expected_target=job['release_target'])
+        if file_sha256(replacement) != verified.sha256:
             raise ValueError("Downloaded binary failed SHA256 verification.")
         _install_with_rollback(replacement, target, stage / "backup.exe")
     except (OSError, ValueError, KeyError, TypeError) as ex:
