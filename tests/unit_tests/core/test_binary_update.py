@@ -201,3 +201,25 @@ def test_wait_for_real_windows_process_exit():
     with subprocess.Popen([sys.executable, "-c", "import time; time.sleep(0.2)"]) as process:
         module._wait_for_parent_exit(process.pid, 10)
         assert process.wait(timeout=1) == 0
+
+
+def test_mutable_job_checksum_cannot_authorize_deferred_update(monkeypatch, update_job):
+    module = helper()
+    job, target = update_job
+    monkeypatch.setattr(module, '_wait_for_parent_exit', lambda *_args: None)
+    (job.parent/'replacement.exe').write_bytes(b'tampered')
+    data = json.loads(job.read_text())
+    data['sha256'] = hashlib.sha256(b'tampered').hexdigest()
+    job.write_text(json.dumps(data))
+    assert module.complete_update(job) == 1
+    assert target.read_bytes() == b'old'
+
+
+def test_deferred_update_rejects_missing_authenticated_proof(monkeypatch, update_job):
+    module = helper()
+    job, target = update_job
+    monkeypatch.setattr(module, '_wait_for_parent_exit', lambda *_args: None)
+    for name in ('release-manifest.json', 'release-manifest.sigstore.json'):
+        (job.parent/name).unlink(missing_ok=True)
+    assert module.complete_update(job) == 1
+    assert target.read_bytes() == b'old'
