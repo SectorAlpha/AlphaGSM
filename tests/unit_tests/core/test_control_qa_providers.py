@@ -72,3 +72,47 @@ def test_qa_dispatch_preserves_legacy_server_names(capsys):
     value=json.loads(capsys.readouterr().out)
     assert value['schemaVersion']==1
     assert value['providers']==['container','multipass','windows-sandbox']
+
+
+def test_registry_creation_intent_can_recover_interrupted_attach(tmp_path, monkeypatch):
+    from core.qa.runs import Registry
+    from core.qa import supervisor
+    from core.qa.providers import container
+    registry=Registry(tmp_path/'private')
+    record=registry.reserve('qa-orphan','container',60)
+    assert len(record['ownershipToken'])==64
+    calls=[]
+    def command(*args):
+        calls.append(args)
+        if args[0]=='ps': return 'a'*64
+        if args[0]=='inspect':
+            return json.dumps([dict(Id='a'*64,Config=dict(Labels={
+                'net.sector-alpha.qa':'qa-orphan','net.sector-alpha.qa-owner':record['ownershipToken']}))])
+        return ''
+    monkeypatch.setattr(container,'command',command)
+    supervisor.cleanup(registry,'qa-orphan')
+    assert registry.get('qa-orphan')['providerId']=='a'*64
+    assert ('rm','-f','a'*64) in calls
+    assert all('prune' not in call and 'purge' not in call for call in calls)
+
+
+def test_windows_detection_reports_nonwindows_without_probing(monkeypatch):
+    from core.qa.providers.windows_sandbox import detect_support
+    import sys
+    monkeypatch.setattr(sys,'platform','linux')
+    def forbidden(*_,**__):
+        raise AssertionError('must not probe Windows on Linux')
+    assert detect_support(runner=forbidden)['status']=='unsupported'
+
+
+def test_requested_controls_do_not_masquerade_as_effective_preflight(monkeypatch):
+    from core.qa.supervisor import preflight
+    from core.qa.events import Reporter
+    import io
+    output=io.StringIO()
+    data=manifest();data['provider']='multipass'
+    with pytest.raises(ValueError): preflight(data,Reporter(output,'qa-test'))
+    event=json.loads(output.getvalue().splitlines()[0])
+    assert event['controls']['cpu']['status']=='requested'
+    assert event['controls']['disk']['status']=='requested'
+    assert event['controls']['lease']['status']=='requested'
