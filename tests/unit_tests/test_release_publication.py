@@ -39,7 +39,8 @@ def artifacts(tmp_path):
         binary = output/raw_name
         binary.write_bytes(('tested native '+target).encode())
         (output/(raw_name+'.sha256')).write_text(package.digest(binary)+'  '+raw_name+'\n')
-        (output/(raw_name+'.dependencies.txt')).write_text('dependency==1.0\n')
+        inventory_name = raw_name.removesuffix('.exe')+'.dependencies.txt'
+        (output/inventory_name).write_text('dependency==1.0\n')
         package.package(binary,VERSION,REVISION,target,output,notices,source)
     return output
 
@@ -167,3 +168,19 @@ def test_existing_draft_must_match_source_and_expected_asset_names(tmp_path):
     client.release['assets']=[];client.release['target_commitish']='b'*40
     with pytest.raises(ValueError): module.promote(directory,VERSION,REVISION,client)
     assert not client.mutations
+
+
+def test_github_client_looks_up_drafts_then_reads_the_exact_release_id(monkeypatch):
+    from subprocess import CompletedProcess
+    module=implementation();client=module.GitHub('example/repo');calls=[]
+    def run(args,**_kwargs):
+        calls.append(args)
+        return CompletedProcess(args,0,'{"databaseId":41}','')
+    monkeypatch.setattr(module.subprocess,'run',run)
+    def api(method,path,payload=None):
+        calls.append((method,path,payload))
+        return {'id':41,'draft':True,'tag_name':'v'+VERSION,'target_commitish':REVISION,'assets':[]}
+    monkeypatch.setattr(client,'api',api)
+    assert client.get_release('v'+VERSION)['id']==41
+    assert calls[-1]==('GET','repos/example/repo/releases/41',None)
+    assert calls[0][:3]==['gh','release','view']
