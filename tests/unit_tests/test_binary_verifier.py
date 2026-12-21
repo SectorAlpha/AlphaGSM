@@ -284,18 +284,23 @@ def test_windows_updater_probe_boots_the_copied_native_executable(tmp_path, monk
     calls = []
 
     def run(command, **kwargs):
-        import json
         calls.append((command, kwargs))
         manifest = Path(command[-1])
         payload = json.loads(manifest.read_text())
         assert payload["parent_pid"] == 12345
+        assert payload['version'] == '1.2.3'
+        assert payload['release_target'] in {'windows-x86_64', 'windows-aarch64'}
         stage = manifest.parent
-        (stage / "replacement.exe").replace(payload["target"])
-        (stage / "result.txt").write_text("Updated AlphaGSM binary successfully")
-        return subprocess.CompletedProcess(command, 0, "", "")
+        assert (stage/'release-manifest.sigstore.json').is_file()
+        assert json.loads((stage/'release-manifest.sigstore.json').read_text())['dsseEnvelope']
+        (stage / "result.txt").write_text("Update failed: Release proof failed trusted identity or signature verification.")
+        (stage / "replacement.exe").unlink()
+        return subprocess.CompletedProcess(command, 1, "", "")
 
     monkeypatch.setattr(verify_binary.subprocess, "run", run)
-    verify_binary.verify_windows_updater(runner)
+    report = verify_binary.verify_windows_updater(runner)
+    assert report['untrustedProofRejection'] == 'passed'
+    assert report['authenticatedReplacement'] == 'requires-official-release-proof'
     command, kwargs = calls[0]
     assert command[1] == "--_complete-self-update"
     assert Path(command[0]).name == "helper.exe"
