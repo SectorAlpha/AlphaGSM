@@ -35,3 +35,37 @@ jobs:
           PYTHONPATH: .:src
           ALPHAGSM_RUN_BACKEND_INTEGRATION: '1'
           ALPHAGSM_WORK_DIR: ${{ runner.temp }}/alphagsm-delegation
+  source-regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - run: python -m pip install -r requirements.txt
+      - run: bash lint.sh
+      - run: python -m pytest tests/unit_tests -n auto -m 'not native_windows' -q
+        env:
+          PYTHONPATH: .:src
+  frozen-control:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt pyinstaller
+      - run: python scripts/build_binary.py --version 0.0.0-control-ci
+      - run: dist-binary/alphagsm control capabilities
+      - run: python -m pytest -q tests/backend_integration_tests/test_delegated_control.py
+        env:
+          PYTHONPATH: .:src
+          ALPHAGSM_RUN_BACKEND_INTEGRATION: '1'
+          ALPHAGSM_CONTROL_EXECUTABLE: ${{ github.workspace }}/dist-binary/alphagsm
+          ALPHAGSM_WORK_DIR: ${{ runner.temp }}/control-frozen

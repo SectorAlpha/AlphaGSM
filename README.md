@@ -620,3 +620,9 @@ directory belong on https://sector-alpha.net/.
 
 Use the owner dashboard and `alphagsm agent replace-credential reporting` or
 `management` for independent key rotation; enter secrets only at hidden prompts.
+
+### Limited access for apps and containers
+
+[Delegated container control](docs/delegated-control.md) grants selected lifecycle
+and log actions on Linux nodes without sharing the Docker socket. Desktop and
+development tools use the same versioned stdin JSON protocol.

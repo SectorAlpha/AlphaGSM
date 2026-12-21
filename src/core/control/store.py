@@ -442,7 +442,16 @@ class Store:
                         self._resource_row(connection, resource_id), False))
                     resource["actions"] = sorted(set(resource.get("actions", [])) | set(grant["actions"]))
                     resource.setdefault("grants", []).append(grant["id"])
-            return {"resources": list(by_resource.values()), "grants": grants}
+            issued = []
+            for row in connection.execute("SELECT * FROM grants WHERE issuer = ? ORDER BY id", (actor,)):
+                item = self._grant(row)
+                try:
+                    self._chain(connection, item["id"])
+                    item["active"] = True
+                except ControlError:
+                    item["active"] = False
+                issued.append(item)
+            return {"resources": list(by_resource.values()), "grants": grants, "issuedGrants": issued}
 
     @staticmethod
     def _job(row):
