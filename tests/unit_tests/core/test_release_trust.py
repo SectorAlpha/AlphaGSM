@@ -1,0 +1,130 @@
+"""Policy tests; injected DSSE callback does not establish signature validity."""
+import copy
+import hashlib
+import importlib
+import importlib.util
+import json
+
+import pytest
+
+
+def trust():
+    assert importlib.util.find_spec('core.release_trust') is not None, 'Authenticated release verification is missing'
+    return importlib.import_module('core.release_trust')
+
+
+def encode(value):
+    return json.dumps(value, separators=(',', ':')).encode()
+
+
+@pytest.fixture
+def release():
+    version, revision = '1.2.3', 'a' * 40
+    targets = sorted(f'{s}-{a}' for s in ('linux', 'macos', 'windows') for a in ('x86_64', 'aarch64'))
+    files, signing = [], {}
+    for target in targets:
+        system, arch = target.split('-')
+        raw = f'alphagsm-{version}-{system}-' + ('X64' if arch == 'x86_64' else 'ARM64')
+        binary = raw + ('.exe' if system == 'windows' else '')
+        archive = f'alphagsm-{version}-{target}.zip'
+        for name in (binary, binary+'.sha256', raw+'.dependencies.txt', archive, archive+'.sha256'):
+            files.append({'name': name, 'size': 3, 'sha256': hashlib.sha256(b'new').hexdigest()})
+        signing[target] = {'status': {'linux':'not-applicable','macos':'unsigned-disclosed','windows':'unsigned-bootstrap'}[system], 'provider': None}
+    manifest = {'schemaVersion': 1, 'version': version, 'revision': revision, 'targets': targets,
+                'files': files, 'nativeSigning': signing}
+    ref = 'refs/tags/v'+version
+    statement = {'_type': 'https://in-toto.io/Statement/v1',
+                 'predicateType': 'https://slsa.dev/provenance/v1',
+                 'subject': [], 'predicate': {
+                     'buildDefinition': {'buildType': 'https://actions.github.io/buildtypes/workflow/v1',
+                                         'externalParameters': {'workflow': {'repository': 'https://github.com/SectorAlpha/AlphaGSM',
+                                                                            'path': '.github/workflows/release.yml', 'ref': ref}},
+                                         'internalParameters': {'github': {'runner_environment': 'github-hosted'}},
+                                         'resolvedDependencies': [{'uri': 'git+https://github.com/SectorAlpha/AlphaGSM@'+ref,
+                                                                   'digest': {'gitCommit': revision}}]},
+                     'runDetails': {'builder': {'id': 'https://github.com/SectorAlpha/AlphaGSM/.github/workflows/release.yml@'+ref}}}}
+    return manifest, statement
+
+
+def verify(manifest, statement, *, bind=True):
+    data = encode(manifest)
+    if bind:
+        statement = copy.deepcopy(statement)
+        statement['subject'] = [{'name': 'release-manifest.json', 'digest': {'sha256': hashlib.sha256(data).hexdigest()}},
+                                *({'name': row['name'], 'digest': {'sha256': row['sha256']}} for row in manifest['files'])]
+    return trust().verify_release_manifest(data, b'unit-proof', expected_version='1.2.3', expected_target='linux-x86_64',
+                                           verifier=lambda *_: ('application/vnd.in-toto+json', encode(statement)))
+
+
+def test_verified_manifest_selects_exact_case_sensitive_raw_payload(release):
+    result = verify(*release)
+    assert (result.version, result.revision, result.target, result.asset_name, result.sha256) == (
+        '1.2.3', 'a'*40, 'linux-x86_64', 'alphagsm-1.2.3-linux-X64', hashlib.sha256(b'new').hexdigest())
+
+
+@pytest.mark.parametrize('field,value', [('version','2.0.0'), ('revision','evil'), ('schemaVersion',2), ('targets',['linux-x86_64'])])
+def test_rejects_invalid_authenticated_manifest_identity(release, field, value):
+    manifest, statement = release
+    manifest[field] = value
+    with pytest.raises(trust().ReleaseTrustError):
+        verify(manifest, statement)
+
+
+def test_rejects_manifest_not_bound_to_signed_subject(release):
+    manifest, statement = release
+    statement['subject'] = [{'name': 'release-manifest.json', 'digest': {'sha256': '0'*64}}]
+    with pytest.raises(trust().ReleaseTrustError, match='manifest'):
+        verify(manifest, statement, bind=False)
+
+
+@pytest.mark.parametrize('field,value', [('repository','https://github.com/attacker/AlphaGSM'), ('path','.github/workflows/binary.yml'),
+                                        ('ref','refs/heads/feature'), ('ref','refs/tags/v2.0.0')])
+def test_rejects_wrong_provenance_workflow(release, field, value):
+    manifest, statement = release
+    statement['predicate']['buildDefinition']['externalParameters']['workflow'][field] = value
+    with pytest.raises(trust().ReleaseTrustError):
+        verify(manifest, statement)
+
+
+def test_rejects_self_hosted_provenance(release):
+    manifest, statement = release
+    statement['predicate']['buildDefinition']['internalParameters']['github']['runner_environment'] = 'self-hosted'
+    with pytest.raises(trust().ReleaseTrustError):
+        verify(manifest, statement)
+
+
+def test_rejects_provenance_revision_mismatch(release):
+    manifest, statement = release
+    statement['predicate']['buildDefinition']['resolvedDependencies'][0]['digest']['gitCommit'] = 'b'*40
+    with pytest.raises(trust().ReleaseTrustError):
+        verify(manifest, statement)
+
+
+@pytest.mark.parametrize('mutation', ['duplicate','unsafe','missing','digest'])
+def test_rejects_ambiguous_or_incomplete_file_inventory(release, mutation):
+    manifest, statement = release
+    if mutation == 'duplicate':
+        manifest['files'].append(manifest['files'][0])
+    elif mutation == 'unsafe':
+        manifest['files'][0]['name'] = '../alphagsm'
+    elif mutation == 'missing':
+        manifest['files'].pop()
+    else:
+        manifest['files'][0]['sha256'] = 'invalid'
+    with pytest.raises(trust().ReleaseTrustError):
+        verify(manifest, statement)
+
+
+def test_signature_verifier_failure_is_closed(release):
+    module = trust()
+    def rejected(*_):
+        raise ValueError('invalid signature')
+    with pytest.raises(module.ReleaseTrustError):
+        module.verify_release_manifest(encode(release[0]), b'bad', expected_version='1.2.3',
+                                       expected_target='linux-x86_64', verifier=rejected)
+
+
+def test_rejects_non_dsse_bundle_before_interpreting_manifest():
+    module = trust()
+    with pytest.raises(module.ReleaseTrustError):
+        module.verify_release_manifest(b'{}', b'{}', expected_version='1.2.3', expected_target='linux-x86_64')
