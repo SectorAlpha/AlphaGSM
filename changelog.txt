@@ -8,7 +8,7 @@ Historical detail lives in git history. Keep this file focused on release-facing
 
 2026-12-21
 - CI now grants the reusable binary checks read access to Actions and limits runtime image jobs to the same Actions access.
-- Windows ARM64 builds now compile native dependencies in a shorter temporary path to avoid MSVC path errors.
+- Binary builds use short paths and native Perl on Windows ARM64 and statically link OpenSSL for the Intel Mac verifier.
 - Self-update: reject replayed releases against the updater executable version and verify pinned release proof in every native acceptance target.
 - Self-update: authenticate release manifests with public Sigstore provenance and reverify deferred Windows replacement proof before installing.
 - EXFIL: stream the game listener message promptly in Docker so readiness checks do not wait for unrelated log output.
