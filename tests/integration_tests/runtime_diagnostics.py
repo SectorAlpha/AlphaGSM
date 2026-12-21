@@ -80,10 +80,18 @@ def collect_process_diagnostics(proc_root="/proc", home_roots=None):
             steam_state.append(row)
     log_rows = []
     seen = set()
+    game_ports = sorted({
+        argument["port"] for process in process_rows for argument in process["port_arguments"]
+        if argument["option"] == "-port"
+    })[:8]
+    log_names = (
+        "workshop_log.txt", "content_log.txt", "connection_log.txt",
+        "console_log.txt", "stderr.txt", "appinfo_log.txt",
+        *(f"connection_log_{port}.txt" for port in game_ports),
+    )
     for home in home_roots:
         for relative in (".steam/steam/logs", ".steam/steamcmd/logs", "Steam/logs", ".local/share/Steam/logs"):
-            for filename in ("workshop_log.txt", "content_log.txt", "connection_log.txt",
-                             "console_log.txt", "stderr.txt", "appinfo_log.txt"):
+            for filename in log_names:
                 path = Path(home) / relative / filename
                 if len(log_rows) >= 8 or str(path) in seen:
                     continue
@@ -132,7 +140,7 @@ def collect_process_diagnostics(proc_root="/proc", home_roots=None):
 
 
 def collect_source_stacks(proc_root="/proc"):
-    """Briefly attach to stalled Source engines; omit arguments and locals."""
+    """Briefly attach to supported stalled native engines; omit arguments and locals."""
 
     results = []
     for process in sorted(Path(proc_root).glob("[0-9]*"))[:32]:
@@ -140,7 +148,7 @@ def collect_source_stacks(proc_root="/proc"):
             name = (process / "comm").read_text().strip()
         except OSError:
             continue
-        if name not in ("srcds_linux", "srcds_linux64", "hlds_linux"):
+        if name not in ("srcds_linux", "srcds_linux64", "hlds_linux", "ExfilServer-Lin"):
             continue
         command = [
             "gdb", "-q", "-nx", "-nh", "-batch",
@@ -202,7 +210,7 @@ def collect_docker_runtime_diagnostics(container_name, *, run_command=subprocess
         except (ValueError, AttributeError):
             processes = []
         if image and any(isinstance(row, dict) and row.get("comm") in (
-            "srcds_linux", "srcds_linux64", "hlds_linux"
+            "srcds_linux", "srcds_linux64", "hlds_linux", "ExfilServer-Lin"
         ) for row in processes):
             results.append(("Docker daemon version", run([
                 "docker", "version", "--format", "{{json .Server}}",
@@ -216,7 +224,7 @@ def collect_docker_runtime_diagnostics(container_name, *, run_command=subprocess
             # retains its original capabilities, seccomp profile and network.
             probe_name = "alphagsm-diagnostic-" + uuid.uuid4().hex
             try:
-                results.append(("Source native stack traces", run([
+                results.append(("Native engine stack traces", run([
                     "docker", "run", "--rm", "--pull", "never", "--name", probe_name,
                     "--pid", "container:" + container_name, "--network", "none",
                     "--cap-drop", "ALL", "--cap-add", "SYS_PTRACE",

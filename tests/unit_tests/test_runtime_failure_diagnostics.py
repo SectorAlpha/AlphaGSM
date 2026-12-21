@@ -220,8 +220,9 @@ def test_exec_timeout_retains_container_state():
     assert results[1][1].returncode == 124
 
 
+@pytest.mark.parametrize("process_name", ["srcds_linux", "ExfilServer-Lin"])
 @pytest.mark.parametrize("times_out", [False, True])
-def test_source_stack_probe_is_isolated_and_always_cleaned_up(monkeypatch, times_out):
+def test_native_stack_probe_is_isolated_and_always_cleaned_up(monkeypatch, times_out, process_name):
     helpers = _helpers()
     monkeypatch.setenv("ALPHAGSM_DIAGNOSTIC_IMAGE", "ci-image:fixture")
     calls = []
@@ -231,7 +232,7 @@ def test_source_stack_probe_is_isolated_and_always_cleaned_up(monkeypatch, times
         if command[1] == "inspect":
             output = '{"Running":true}'
         elif command[1] == "exec":
-            output = '{"processes":[{"pid":34,"comm":"srcds_linux"}]}'
+            output = json.dumps({"processes": [{"pid": 34, "comm": process_name}]})
         elif command[1] == "run":
             if times_out:
                 raise subprocess.TimeoutExpired(command, 30)
@@ -258,11 +259,12 @@ def test_source_stack_probe_is_isolated_and_always_cleaned_up(monkeypatch, times
     compile(command[-1], "stack-probe", "exec")
 
 
-def test_stack_probe_disables_debugger_execution_and_argument_output(tmp_path, monkeypatch):
+@pytest.mark.parametrize("process_name", ["srcds_linux", "ExfilServer-Lin"])
+def test_stack_probe_disables_debugger_execution_and_argument_output(tmp_path, monkeypatch, process_name):
     helpers = _helpers()
     process = tmp_path / "34"
     process.mkdir()
-    (process / "comm").write_text("srcds_linux\n")
+    (process / "comm").write_text(process_name + "\n")
     calls = []
 
     def run(command, **kwargs):
@@ -276,9 +278,52 @@ def test_stack_probe_disables_debugger_execution_and_argument_output(tmp_path, m
     assert "-nx" in command and "-nh" in command
     assert "set auto-load off" in command
     assert "set print frame-arguments none" in command
+    assert "set print entry-values no" in command
     assert "thread apply all bt 12" in command
     assert "detach" in command
     assert kwargs["timeout"] == 8
+
+
+def test_process_probe_reads_only_port_logs_matching_observed_game_ports(tmp_path):
+    process = tmp_path / "proc/17"
+    process.mkdir(parents=True)
+    (process / "cmdline").write_bytes(b"ExfilServer\0-Port=17770\0-QueryPort=27015\0")
+    logs = tmp_path / "home/.steam/steam/logs"
+    logs.mkdir(parents=True)
+    (logs / "connection_log_17770.txt").write_text("old-line\n" * 200 + "native-game-logged-on\n")
+    for name in ("connection_log_27015.txt", "connection_log_secret.txt", "connection_log_65536.txt"):
+        (logs / name).write_text("credential-never-read")
+
+    result = _helpers().collect_process_diagnostics(
+        proc_root=tmp_path / "proc", home_roots=[tmp_path / "home"],
+    )
+
+    assert [Path(row["path"]).name for row in result["steam_logs"]] == ["connection_log_17770.txt"]
+    assert result["steam_logs"][0]["tail"].endswith("native-game-logged-on\n")
+    assert len(result["steam_logs"][0]["tail"].splitlines()) <= 30
+    assert "credential-never-read" not in json.dumps(result)
+
+
+def test_process_probe_port_logs_share_existing_eight_log_budget(tmp_path):
+    process = tmp_path / "proc/17"
+    process.mkdir(parents=True)
+    (process / "cmdline").write_bytes(b"ExfilServer\0-Port=17770\0-Port=17771\0-Port=17772\0")
+    logs = tmp_path / "home/.steam/steam/logs"
+    logs.mkdir(parents=True)
+    for name in ("workshop_log.txt", "content_log.txt", "connection_log.txt", "console_log.txt",
+                 "stderr.txt", "appinfo_log.txt", "connection_log_17770.txt",
+                 "connection_log_17771.txt", "connection_log_17772.txt"):
+        (logs / name).write_text("bounded-native-evidence\n")
+
+    result = _helpers().collect_process_diagnostics(
+        proc_root=tmp_path / "proc", home_roots=[tmp_path / "home"],
+    )
+
+    assert len(result["steam_logs"]) == 8
+    assert {Path(row["path"]).name for row in result["steam_logs"]} >= {
+        "connection_log_17770.txt", "connection_log_17771.txt",
+    }
+    assert "connection_log_17772.txt" not in {Path(row["path"]).name for row in result["steam_logs"]}
 
 
 def test_ci_debugger_image_survives_switch_to_test_user():

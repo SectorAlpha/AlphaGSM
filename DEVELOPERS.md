@@ -895,7 +895,7 @@ must be claimed in both process and Docker runtimes. A port definition's
 continues to omit the mapping. Project CARS uses this to retain its native
 Steam authentication port for older records without mutating their datastore.
 
-For Source readiness failures, CI tries `query` and `info --json` before debugger
+For Source and EXFIL readiness failures, CI tries `query` and `info --json` before debugger
 attachment. This separates a missing console marker from an unresponsive engine.
 `ALPHAGSM_DIAGNOSTIC_IMAGE` enables native stack capture using the already-loaded
 integration image (which includes GDB). A temporary container joins only the
@@ -903,8 +903,10 @@ target's PID namespace, has no network, uses a read-only root, drops all
 capabilities except `SYS_PTRACE`, and keeps the default seccomp profile. The game
 container's permissions remain unchanged. GDB skips initialization files,
 auto-loading and debuginfod; it prints stack frames without arguments or locals.
-Each attachment is limited to eight seconds, with at most two Source engine
-processes and thirty seconds for the debugger container. Cleanup removes the
+Each attachment is limited to eight seconds, with at most two supported native engine
+processes and thirty seconds for the debugger container. EXFIL is selected only by
+its exact `ExfilServer-Lin` process name. Steam connection logs whose numeric suffix
+matches an observed game port share the existing eight-log output budget. Cleanup removes the
 temporary container even after a Docker CLI timeout. Capture briefly pauses the
 failed engine; native queries therefore happen first. Existing redaction also
 applies to debugger output, and diagnostic failures never replace test failures.

@@ -8,6 +8,7 @@ Historical detail lives in git history. Keep this file focused on release-facing
  high-level milestones.
 
 2026-12-21
+- CI diagnostics: capture bounded argument-free EXFIL native stacks and port-scoped Steam connection logs when readiness fails.
 - SteamCMD: resume observed interrupted HLDS partial-validation downloads with the same mod and folder, bounded retries and explicit success required.
 
 2026-12-20
