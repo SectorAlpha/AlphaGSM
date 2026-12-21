@@ -4,6 +4,7 @@ on:
     branches: [codex/core-update-trust]
     paths:
       - requirements-release-trust.txt
+      - requirements-runtime.txt
       - .github/workflows/release-trust-lock.yml
 permissions:
   contents: read
