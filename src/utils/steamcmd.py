@@ -208,9 +208,22 @@ def _steamcmd_state_2_flake(output, app_id):
 
 
 def _hlds_partial_update_stalled(output, app_id):
-    """Recognize app 90's partial download followed by a stalled reconfigure."""
+    """Recognize observed app 90 interruptions without treating them as success."""
     if str(app_id) != "90" or "ERROR!" in output:
         return False
+    validation_state = "Error! App '90' state is 0x10E after update job."
+    if validation_state in output:
+        # HLDS can stop partway through fetching its mod content. Resume the
+        # identical request, but never retry a permanent error or a bare state.
+        if re.search(r"\berror[!:]", output.replace(validation_state, ""), re.IGNORECASE):
+            return False
+        progress = re.findall(
+            r"Update state \(0x61\) downloading, progress: (\d+\.\d+) \((\d+) / (\d+)\)", output
+        )
+        if not progress:
+            return False
+        percent, downloaded, total = progress[-1]
+        return 0 < float(percent) < 100 and 0 < int(downloaded) < int(total)
     progress, _, final_state = output.rpartition(_ZERO_PROGRESS_RECONFIGURE)
     if "Error! App '90' state is 0x206 after update job." not in final_state:
         return False

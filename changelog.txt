@@ -7,6 +7,9 @@ server support, CI, packaging, or workflow defaults.
 Historical detail lives in git history. Keep this file focused on release-facing notes and
  high-level milestones.
 
+2026-12-21
+- SteamCMD: resume observed interrupted HLDS partial-validation downloads with the same mod and folder, bounded retries and explicit success required.
+
 2026-12-20
 - Empires: resume the observed interrupted partial SteamCMD download within the existing retry limit, and still require explicit installation success.
 - Desktop: add a guarded installation-folder operation shared by source and native executables for per-server create/setup paths.

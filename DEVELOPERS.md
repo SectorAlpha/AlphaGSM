@@ -680,6 +680,12 @@ The download subsystem is split between:
   any app after a zero-progress reconfigure), state 0x2 when the update job
   leaves that app Update Required, Missing configuration for that app, or a
   first-run `Steam Console Client` bootstrap that exits 0 without `ERROR!`.
+  Observed interrupted partial downloads also resume for HLDS app 90
+  (`0x206` after a stalled reconfigure, or partial validation `0x10E`) and
+  Empires app 460040 (`0x402`). Partial-validation retries require exit 8,
+  positive incomplete download progress and no other fatal diagnostic.
+  Every retry preserves the original app/mod/folder request, stays within the
+  existing retry limit, and requires that app's explicit SteamCMD success.
   Other SteamCMD failures raise on the first attempt.
   `skip_for_known_steamcmd_issue` is unchanged.
   `set memory` and `set cpus` are Docker run limits, not game-config keys.

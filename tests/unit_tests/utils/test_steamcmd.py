@@ -936,3 +936,58 @@ def test_empires_resume_requires_steamcmd_success_for_this_app(monkeypatch):
     with pytest.raises(sp.CalledProcessError):
         steamcmd_module.download("/srv/empires", 460040, True)
     assert len([call for call in calls if isinstance(call, list)]) == 2
+
+
+_HLDS_PARTIAL_VALIDATION = (
+    " Update state (0x61) downloading, progress: 9.14 (13521956 / 147867421)\n"
+    " Update state (0x0) unknown, progress: 0.00 (0 / 0)\n"
+    "Error! App '90' state is 0x10E after update job.\n"
+)
+
+
+def test_hlds_resumes_partial_validation_with_same_dmc_request(monkeypatch):
+    calls = _patch_steamcmd_download(monkeypatch, [
+        sp.CompletedProcess([], 8, _HLDS_PARTIAL_VALIDATION),
+        sp.CompletedProcess([], 0, "Success! App '90' fully installed.\n"),
+    ])
+    monkeypatch.setattr(steamcmd_module, "_ensure_steamclient_symlinks", lambda: None)
+    steamcmd_module.download("/srv/dmc", 90, True, validate=False, mod="dmc")
+    expected = ["/steam/steamcmd.sh", "+force_install_dir", "/srv/dmc", "+login", "anonymous",
+                "+app_set_config", "90", "mod", "dmc", "+app_update", "90", "+quit"]
+    assert calls == [expected, ("sleep", steamcmd_module.STEAMCMD_RETRY_DELAY_RECONFIG_SECONDS), expected]
+
+
+def test_hlds_partial_validation_is_bounded_and_never_claims_success(monkeypatch):
+    calls = _patch_steamcmd_download(monkeypatch, [
+        sp.CompletedProcess([], 8, _HLDS_PARTIAL_VALIDATION)
+    ] * steamcmd_module.STEAMCMD_RETRIES)
+    with pytest.raises(sp.CalledProcessError) as failure:
+        steamcmd_module.download("/srv/dmc", 90, True, validate=False, mod="dmc")
+    assert len([call for call in calls if isinstance(call, list)]) == steamcmd_module.STEAMCMD_RETRIES
+    assert failure.value.returncode == 8
+    assert failure.value.output == _HLDS_PARTIAL_VALIDATION
+
+
+@pytest.mark.parametrize("output,app_id,code", [
+    ("Error! App '90' state is 0x10E after update job.", 90, 8),
+    (_HLDS_PARTIAL_VALIDATION, 90, 5),
+    (_HLDS_PARTIAL_VALIDATION, 232250, 8),
+    (_HLDS_PARTIAL_VALIDATION.replace("state is 0x10E", "state is 0x10F"), 90, 8),
+    (_HLDS_PARTIAL_VALIDATION.replace("13521956 /", "0 /"), 90, 8),
+    (_HLDS_PARTIAL_VALIDATION.replace("9.14", "100.00"), 90, 8),
+    (_HLDS_PARTIAL_VALIDATION.replace("147867421", "13521956"), 90, 8),
+    ("ERROR! Disk write failure\n" + _HLDS_PARTIAL_VALIDATION, 90, 8),
+    ("ERROR! Failed to install app '90' (No subscription)\n" + _HLDS_PARTIAL_VALIDATION, 90, 8),
+])
+def test_hlds_partial_validation_retry_requires_observed_nonfatal_download(output, app_id, code):
+    assert not steamcmd_module._steamcmd_should_retry(output, app_id, code)
+
+
+def test_hlds_partial_validation_resume_needs_explicit_success_for_app_90(monkeypatch):
+    calls = _patch_steamcmd_download(monkeypatch, [
+        sp.CompletedProcess([], 8, _HLDS_PARTIAL_VALIDATION),
+        sp.CompletedProcess([], 0, "Success! App '70' fully installed.\n"),
+    ])
+    with pytest.raises(sp.CalledProcessError):
+        steamcmd_module.download("/srv/dmc", 90, True, validate=False, mod="dmc")
+    assert len([call for call in calls if isinstance(call, list)]) == 2
