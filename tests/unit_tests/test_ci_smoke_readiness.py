@@ -150,6 +150,36 @@ run_stop_or_skip() { :; }
     assert (result.returncode == 0) == (listener_port == 27015 and query_rc == 0)
 
 
+@pytest.mark.parametrize("log_line,query_rc,expected_rc", [
+    ("INF StartGame done", 0, 0),
+    ("INF StartGame done", 2, 2),
+    ("INF Net: GameSense", 0, 1),
+])
+def test_sevendaystodie_smoke_readiness(tmp_path, log_line, query_rc, expected_rc):
+    script = (REPO_ROOT / "tests/smoke_tests/run_sevendaystodie.sh").read_text()
+    lifecycle = script[script.index('run_setup_or_skip_steamcmd "$SERVER_NAME"'):]
+    prelude = '''set -Eeuo pipefail
+SERVER_NAME=test
+START_TIMEOUT_SECONDS=1
+PORT=26900
+run_setup_or_skip_steamcmd() { echo crossplatform=EOS > "$INSTALL_DIR/platform.cfg"; }
+pick_free_port() { echo 26910; }
+run_alphagsm() {
+  if [[ "$2" == start ]]; then
+    grep -qx 'crossplatform=NONE' "$INSTALL_DIR/platform.cfg"
+    echo "$LOG_LINE" > "$INSTALL_DIR/output_log__today.txt"
+  fi
+}
+wait_for_glob_ready() { grep -Eq "$3" "$INSTALL_DIR/output_log__today.txt"; }
+wait_for_info_protocol() { [[ "$2" == a2s && "$4" == 26910 ]]; return "$QUERY_RC"; }
+run_stop_or_skip() { :; }
+'''
+    result = subprocess.run(["bash", "-c", prelude + lifecycle], capture_output=True,
+                            env=dict(os.environ, INSTALL_DIR=str(tmp_path), REPO_ROOT=str(REPO_ROOT),
+                                     LOG_LINE=log_line, QUERY_RC=str(query_rc)), check=False)
+    assert result.returncode == expected_rc, result.stderr
+
+
 def test_palworld_accepts_its_listening_message(tmp_path):
     script = (REPO_ROOT / "tests/smoke_tests/run_palworld.sh").read_text()
     readiness = next(line for line in script.splitlines() if line.startswith("wait_for_ready "))
