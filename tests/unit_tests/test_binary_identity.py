@@ -68,6 +68,8 @@ def test_main_records_verified_artifact_identity_without_claiming_a_game_lifecyc
     monkeypatch.setattr(verify_binary.BinaryRunner, "run", lambda _runner, *args, **kwargs: desktop_cli_responses(*args, **kwargs))
     monkeypatch.setattr(verify_binary, "verify_resources", lambda runner: None)
     monkeypatch.setattr(verify_binary, "verify_windows_updater", lambda runner: None)
+    monkeypatch.setattr(verify_binary, "verify_release_proof_runtime", lambda *_args:
+                        {"authenticatedReplacement": "requires-official-release-proof"})
     monkeypatch.setattr(verify_binary, "verify_installation_folder", lambda runner: None)
     verify_binary.main()
     report = json.loads((work / "evidence/acceptance.json").read_text())
@@ -77,6 +79,7 @@ def test_main_records_verified_artifact_identity_without_claiming_a_game_lifecyc
     assert report["lifecycle"] is None
     assert report["mode"] == "resources-only"
     assert report["desktopProtocolVersion"] == 1
+    assert report["selfUpdate"]["authenticatedReplacement"] == "requires-official-release-proof"
 
 
 def test_main_rejects_wrong_cpu_before_executing_and_records_failed_stage(tmp_path, monkeypatch):

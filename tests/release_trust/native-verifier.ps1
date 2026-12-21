@@ -59,3 +59,5 @@ try {
     if (Test-Path $privateCertificatePath) { Remove-Item -LiteralPath $privateCertificatePath -DeleteKey -Force }
     Remove-Item -LiteralPath $work -Recurse -Force
 }
+# Clear the deliberately rejected child's status only after assertions/cleanup.
+exit 0
