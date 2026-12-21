@@ -145,7 +145,7 @@ def _validate_signing(signing):
     for target, record in signing.items():
         system = target.split('-')[0]
         allowed = {'linux': {('not-applicable', None)},
-                   'macos': {('unsigned-disclosed', None)},
+                   'macos': {('unsigned-disclosed', None), ('developer-id-notarized', 'apple')},
                    'windows': {('unsigned-bootstrap', None), ('authenticode', 'signpath')}}[system]
         if (record['status'], record['provider']) not in allowed:
             raise ReleaseTrustError('Unsupported native signing disclosure.')
