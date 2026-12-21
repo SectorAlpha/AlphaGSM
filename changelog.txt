@@ -10,6 +10,7 @@ Historical detail lives in git history. Keep this file focused on release-facing
 2026-12-21
 - Add delegated container control with expiring grants, explicit narrower sharing, isolated owner/client sockets and exact runtime identity checks.
 - EXFIL: stream the game listener message promptly in Docker so readiness checks do not wait for unrelated log output.
+- 7 Days to Die: test disposable Steam servers without an Epic login and require a loaded world and an A2S reply on the selected port.
 - SteamCMD: resume observed interrupted HLDS partial-validation downloads with the same mod and folder, bounded retries and explicit success required.
 
 2026-12-20
