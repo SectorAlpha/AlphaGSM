@@ -45,8 +45,8 @@ class Broker:
         if operation == "capabilities":
             return {"protocolVersion": 1, "operations": sorted(ACTIONS), "delegation": True, "owner": owner, "managedModules": ["mumbleserver"]}
         if operation == "access.list":
-            self.params(p)
-            return self.store.effective_access(actor)
+            self.params(p, optional=("offset", "limit") if owner else ())
+            return self.store.effective_access(actor, offset=p.get("offset", 0), limit=p.get("limit", 64))
         if operation == "client.create":
             self.owner(actor)
             self.params(p, ("name",))

@@ -133,7 +133,7 @@ stop on denial or an unsupported version.
 | Operation | Parameters | Result |
 | --- | --- | --- |
 | `capabilities` | none | version, actions, listener mode, managed modules |
-| `access.list` | none | accessible resources and grants; no private runtime profile |
+| `access.list` | none for delegated clients; owner may set offset/limit | accessible resources and grants; no private runtime profile |
 | `server.status` | resourceId, grantId | containerId and running |
 | `server.logs` | resourceId, grantId, optional lines (1–200) | stdout and stderr text |
 | `server.start`, `server.stop`, `server.restart` | resourceId, grantId | accepted job |
@@ -155,7 +155,11 @@ readers. Each stream lasts at most 60 seconds or 1 MiB before reauthorization.
 Requests are limited to 64 KiB and connections to 32 per listener. Each delegated
 identity can receive and issue up to 256 active grants, with at most 256 accessible
 resources. Issued history includes every active grant and the latest 128 inactive
-grants; audit listing returns the latest 500 records. The initial
+grants; audit listing returns the latest 500 records. New grants are admitted only
+when each affected delegated access snapshot fits a 512 KiB serialized byte
+budget. This includes graph edges and escaped Unicode, with headroom below the
+transport limit. Owner listings use pages of at most 64 resources/grants; follow
+`page.nextOffset` with the same `limit` until it is null. The initial
 Desktop page refreshes status and recent log snapshots using bounded requests;
 the protocol also supports streaming subscriptions for other clients.
 

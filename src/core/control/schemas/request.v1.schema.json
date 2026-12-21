@@ -79,7 +79,17 @@
           "params": {
             "type": "object",
             "additionalProperties": false,
-            "properties": {}
+            "properties": {
+              "offset": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 64
+              }
+            }
           }
         }
       }

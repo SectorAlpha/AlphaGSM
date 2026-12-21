@@ -373,6 +373,12 @@ class Store:
                 actions, expires_at, can_delegate, depth) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                                (grant_id, actor, recipient, parent_id, json.dumps(resource_ids),
                                 json.dumps(action_ids), expires_at, int(can_delegate), depth))
+            # Bound the complete graph, including repeated resource/grant edges and
+            # escaped Unicode, before committing authority that clients cannot list.
+            for principal in {recipient, actor} - {OWNER}:
+                view = self._effective_access(connection, principal)
+                if len(json.dumps(view, separators=(",", ":"), allow_nan=False).encode("utf-8")) > 512 * 1024:
+                    raise ControlError("conflict")
             self._audit(connection, actor, "grant-issued", grant_id)
             return self._grant(self._grant_row(connection, grant_id))
 
@@ -430,49 +436,62 @@ class Store:
             self._audit(connection, actor, "resource-reconciled", resource_id)
             return self._resource(self._resource_row(connection, resource_id), False)
 
-    def effective_access(self, actor):
+    def effective_access(self, actor, offset=0, limit=64):
         with self._transaction(actor) as connection:
-            if actor == OWNER:
-                grants = [self._grant(row) for row in connection.execute("SELECT * FROM grants ORDER BY id")]
-                for grant in grants:
-                    try:
-                        self._chain(connection, grant["id"])
-                        grant["active"] = True
-                    except ControlError:
-                        grant["active"] = False
-                resources = [self._resource(row, False) for row in connection.execute("SELECT * FROM resources ORDER BY id")]
-                for resource in resources:
-                    resource.update(actions=sorted(ACTIONS), grants=[item["id"] for item in grants
-                                                                    if item["active"] and resource["id"] in item["resources"]])
-                return {"resources": resources, "grants": grants}
-            self._active_client(connection, actor)
-            grants = []
-            for row in connection.execute("SELECT * FROM grants WHERE recipient = ? ORDER BY id", (actor,)):
-                try:
-                    grants.append(self._chain(connection, row["id"])[0])
-                except ControlError:
-                    continue
-            by_resource = {}
+            return self._effective_access(connection, actor, offset, limit)
+
+    def _effective_access(self, connection, actor, offset=0, limit=64):
+        if (not isinstance(offset, int) or isinstance(offset, bool) or offset < 0
+                or not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 64):
+            raise ControlError("invalid")
+        if actor != OWNER and (offset != 0 or limit != 64):
+            raise ControlError("denied")
+        if actor == OWNER:
+            grants = [self._grant(row) for row in connection.execute("SELECT * FROM grants ORDER BY rowid LIMIT ? OFFSET ?", (limit, offset))]
             for grant in grants:
-                for resource_id in grant["resources"]:
-                    resource = by_resource.setdefault(resource_id, self._resource(
-                        self._resource_row(connection, resource_id), False))
-                    resource["actions"] = sorted(set(resource.get("actions", [])) | set(grant["actions"]))
-                    resource.setdefault("grants", []).append(grant["id"])
-            issued = []
-            for row in connection.execute("SELECT * FROM grants WHERE issuer = ? ORDER BY id", (actor,)):
-                item = self._grant(row)
                 try:
-                    self._chain(connection, item["id"])
-                    item["active"] = True
+                    self._chain(connection, grant["id"])
+                    grant["active"] = True
                 except ControlError:
-                    item["active"] = False
-                issued.append(item)
-            active_issued = [item for item in issued if item["active"]]
-            inactive_issued = [item for item in issued if not item["active"]]
-            return {"resources": list(by_resource.values()), "grants": grants,
-                    "issuedGrants": active_issued + inactive_issued[-128:],
-                    "issuedHistoryTruncated": len(inactive_issued) > 128}
+                    grant["active"] = False
+            resources = [self._resource(row, False) for row in connection.execute("SELECT * FROM resources ORDER BY rowid LIMIT ? OFFSET ?", (limit, offset))]
+            for resource in resources:
+                resource.update(actions=sorted(ACTIONS), grants=[item["id"] for item in grants
+                                                                if item["active"] and resource["id"] in item["resources"]])
+            count = max(connection.execute("SELECT count(*) FROM resources").fetchone()[0],
+                        connection.execute("SELECT count(*) FROM grants").fetchone()[0])
+            return {"resources": resources, "grants": grants,
+                    "page": {"offset": offset, "limit": limit,
+                             "nextOffset": offset + limit if offset + limit < count else None}}
+        self._active_client(connection, actor)
+        grants = []
+        for row in connection.execute("SELECT * FROM grants WHERE recipient = ? ORDER BY id", (actor,)):
+            try:
+                grants.append(self._chain(connection, row["id"])[0])
+            except ControlError:
+                continue
+        by_resource = {}
+        for grant in grants:
+            for resource_id in grant["resources"]:
+                resource = by_resource.setdefault(resource_id, self._resource(
+                    self._resource_row(connection, resource_id), False))
+                resource["actions"] = sorted(set(resource.get("actions", [])) | set(grant["actions"]))
+                resource.setdefault("grants", []).append(grant["id"])
+        issued = []
+        for row in connection.execute("SELECT * FROM grants WHERE issuer = ? ORDER BY rowid", (actor,)):
+            item = self._grant(row)
+            try:
+                self._chain(connection, item["id"])
+                item["active"] = True
+            except ControlError:
+                item["active"] = False
+            issued.append(item)
+        active_issued = [item for item in issued if item["active"]]
+        inactive_issued = [item for item in issued if not item["active"]]
+        return {"resources": list(by_resource.values()), "grants": grants,
+                "issuedGrants": active_issued + inactive_issued[-128:],
+                "issuedHistoryTruncated": len(inactive_issued) > 128}
+
 
     @staticmethod
     def _job(row):
