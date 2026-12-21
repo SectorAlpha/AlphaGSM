@@ -5,6 +5,7 @@ from pathlib import Path
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import pytest
@@ -37,7 +38,9 @@ def request(path, operation, params=None, profile=None, env=None):
 
 class Daemon:
     def __init__(self, state, env=None):
-        self.state, self.env, self.child = state, env, None
+        # Linux AF_UNIX paths are limited to 108 bytes; test names are longer.
+        self.state = Path(tempfile.mkdtemp(prefix="ctl-", dir=os.environ["ALPHAGSM_WORK_DIR"]))
+        self.env, self.child = env, None
         self.start()
 
     @property
@@ -50,10 +53,11 @@ class Daemon:
 
     def start(self):
         self.child = subprocess.Popen([*cli(), 'control', 'serve', '--state', str(self.state)],
-                                      env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                                      env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         deadline = time.monotonic()+15
         while time.monotonic() < deadline:
-            assert self.child.poll() is None, 'Node broker exited before readiness'
+            if self.child.poll() is not None:
+                pytest.fail('Node broker startup failed: '+self.child.stdout.read().decode(errors='replace'))
             try:
                 if request(self.owner, 'capabilities', env=self.env).get('ok'):
                     return
