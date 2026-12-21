@@ -79,7 +79,6 @@ jobs:
     environment: ${{ inputs.release && 'release-signing' || 'binary-validation' }}
     env:
       RELEASE_VERSION: ${{ inputs.version }}
-      SIGN_RELEASE_BINARY: ${{ inputs.release && matrix.platform == 'macos' && secrets.ALPHAGSM_MACOS_SIGN_PFX != '' }}
       ARTIFACT_NAME: alphagsm-${{ inputs.version }}-${{ matrix.platform }}-${{ matrix.arch }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -153,7 +152,7 @@ jobs:
           SIGNPATH_ARTIFACT_CONFIGURATION_SLUG: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG }}
         run: python scripts/native_signing.py require-provider --target windows-x86_64 --release true
       - name: Prepare macOS release signing identity
-        if: env.SIGN_RELEASE_BINARY == 'true' && runner.os == 'macOS'
+        if: steps.native.outputs.mode == 'developer-id-required'
         env:
           ALPHAGSM_SIGN_PFX: ${{ secrets.ALPHAGSM_MACOS_SIGN_PFX }}
           ALPHAGSM_SIGN_PASSWORD: ${{ secrets.ALPHAGSM_MACOS_SIGN_PASSWORD }}
@@ -201,7 +200,7 @@ jobs:
           --binary "release-artifacts/$ARTIFACT_NAME.exe"
           --output "native-signing-preflight/${{ matrix.arch }}.json"
       - name: Sign and notarize release executable
-        if: env.SIGN_RELEASE_BINARY == 'true' && runner.os != 'Linux'
+        if: steps.native.outputs.mode == 'developer-id-required'
         env:
           ALPHAGSM_APPLE_ID: ${{ secrets.ALPHAGSM_APPLE_ID }}
           ALPHAGSM_APPLE_TEAM_ID: ${{ secrets.ALPHAGSM_APPLE_TEAM_ID }}
@@ -267,7 +266,7 @@ jobs:
             binary-evidence/evidence/
             binary-docker-evidence/evidence/
       - name: Remove temporary signing material
-        if: always() && inputs.release && runner.os != 'Linux'
+        if: always() && steps.native.outputs.mode == 'developer-id-required'
         run: python scripts/sign_release.py cleanup
 
   tf2-binary:
