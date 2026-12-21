@@ -62,3 +62,25 @@ def test_windows_remote_signing_precedes_final_acceptance_and_receipts_are_separ
     assert 'signpath/github-action-submit-signing-request@' in text
     assert text.index('signpath/github-action-submit-signing-request@') < text.index('Test isolated executable and full process lifecycle')
     assert 'native-trust-' in text and 'native-signing/' in text
+
+
+def test_required_policy_interface_preserves_authentication_and_has_no_fallback():
+    module = implementation()
+    policy = module.policy_for('macos-aarch64')
+    assert policy.native_mode == 'unsigned-disclosed'
+    assert policy.require_provenance and policy.require_update_authentication
+    with pytest.raises(module.SigningUnavailable):
+        module.require_native_signing('windows-aarch64', mode='signpath-required', provider_ready=False)
+
+
+def test_native_verifier_receives_trusted_product_version_and_architecture(tmp_path,monkeypatch):
+    from subprocess import CompletedProcess
+    module = implementation()
+    binary = tmp_path/'alphagsm.exe';binary.write_bytes(b'fixture')
+    calls=[]
+    def run(args,**kwargs):
+        calls.append(args)
+        return CompletedProcess(args,0,'','')
+    monkeypatch.setattr(module.subprocess,'run',run)
+    module.verify_windows(binary,'CN=Approved Publisher',expected_version='0.1.0',expected_architecture='aarch64')
+    assert calls[0][-4:] == ['-ExpectedVersion','0.1.0','-ExpectedArchitecture','aarch64']
