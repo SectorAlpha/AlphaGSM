@@ -186,23 +186,42 @@ else: raise AssertionError('oversized response accepted')
     assert result.returncode==0, 'Engine stream exceeded the observer process memory budget'
 
 
+def _seed_runs(registry, prefix, count, *, cleaned=False):
+    """Populate the history in one batch without thousands of durable commits."""
+    first = prefix + '0000'
+    sample = registry.reserve(first, 'container', 30, now=1)
+    if cleaned:
+        registry.finish(first)
+        sample = registry.get(first)
+    ids = (f'{prefix}{index:04d}' for index in range(1, count))
+    with registry.connect() as connection:
+        connection.executemany(
+            'INSERT INTO runs (id, record) VALUES (?, ?)',
+            ((run_id, json.dumps({**sample, 'runId': run_id})) for run_id in ids),
+        )
+
+
 def test_cleaned_history_never_hides_expired_live_records(tmp_path):
     from core.qa.runs import Registry
-    registry=Registry(tmp_path/'private')
-    for index in range(1001):
-        run_id=f'qa-a-{index:04d}'
-        registry.reserve(run_id,'container',30,now=1)
-        registry.finish(run_id)
-    registry.reserve('qa-z-expired','container',30,now=1)
-    assert [row['runId'] for row in registry.expired(now=100)]==['qa-z-expired']
-    assert len(registry.records())<=1001
+    registry = Registry(tmp_path / 'private')
+    _seed_runs(registry, 'qa-a-', 1000, cleaned=True)
+    registry.reserve('qa-z-expired', 'container', 30, now=1)
+    registry.reserve('qa-a-1000', 'container', 30, now=1)
+    registry.finish('qa-a-1000')
+    with pytest.raises(ValueError, match='run-unavailable'):
+        registry.get('qa-a-0000')
+    assert [row['runId'] for row in registry.expired(now=100)] == ['qa-z-expired']
+    records = registry.records()
+    assert len(records) == 1000
+    assert records[0]['runId'] == 'qa-z-expired'
 
 
 def test_expired_reaper_paginates_without_history_limit(tmp_path):
     from core.qa.runs import Registry
-    registry=Registry(tmp_path/'private')
-    for index in range(1003): registry.reserve(f'qa-live-{index:04d}','container',30,now=1)
-    assert len(list(registry.iter_expired(now=100,page_size=73)))==1003
+    registry = Registry(tmp_path / 'private')
+    _seed_runs(registry, 'qa-live-', 1003)
+    expired = registry.iter_expired(now=100, page_size=73)
+    assert [row['runId'] for row in expired] == [f'qa-live-{index:04d}' for index in range(1003)]
 
 
 def test_static_observer_is_pinned_outside_candidate_rootfs(tmp_path):
