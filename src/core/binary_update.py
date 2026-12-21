@@ -100,6 +100,7 @@ def complete_update(job_path):
     try:
         _wait_for_parent_exit(job["parent_pid"], PARENT_TIMEOUT)
         from .release_trust import verify_release_manifest
+        from .version import get_version
         # The mutable job checksum is diagnostic only, never an authority.
         # Bind verification to the helper's own native platform and architecture.
         system = {'win32': 'windows', 'linux': 'linux', 'darwin': 'macos'}.get(sys.platform)
@@ -113,6 +114,7 @@ def complete_update(job_path):
                 raise ValueError('Missing or invalid authenticated release proof.')
         verified = verify_release_manifest(manifest.read_bytes(), bundle.read_bytes(),
                                            expected_version=job['version'], expected_target=job['release_target'])
+        _require_newer_release(verified.version, get_version())
         if file_sha256(replacement) != verified.sha256:
             raise ValueError("Downloaded binary failed SHA256 verification.")
         _install_with_rollback(replacement, target, stage / "backup.exe")
@@ -132,6 +134,19 @@ def complete_update(job_path):
         code = 1
     print(outcome, end="", flush=True)
     return code
+
+
+def _require_newer_release(candidate, current):
+    """Reject replay against the running helper's embedded release version.
+
+    CI/development suffixes never permit replacing the same numeric release.
+    Unknown helper versions fail closed rather than authorizing a downgrade.
+    """
+    installed = re.fullmatch(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-[A-Za-z0-9.-]+)?', current)
+    requested = re.fullmatch(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)', candidate)
+    if (installed is None or requested is None
+            or tuple(map(int, requested.groups())) <= tuple(map(int, installed.groups()))):
+        raise ValueError('Authenticated replacement must be strictly newer than the running updater executable.')
 
 
 def _replace_with_retry(source, target):
