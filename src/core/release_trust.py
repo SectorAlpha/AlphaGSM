@@ -209,7 +209,7 @@ def verify_release_manifest(manifest_bytes, bundle_bytes, *, expected_version, e
 
 
 def run_verification(args, *, stdout=None, stderr=None):
-    """Read and verify bounded local proof files without application state or writes.
+    """Read bounded proof files without application configuration or replacement.
 
     Four positional arguments are accepted: manifest, bundle, release version,
     and native target. There are no alternate roots, policies or trust settings.
@@ -233,7 +233,7 @@ def run_verification(args, *, stdout=None, stderr=None):
             if not 0 < len(data) <= MAX_METADATA_BYTES:
                 raise ReleaseTrustError('Release proof is missing or oversized.')
             contents.append(data)
-        verified = verify_release_manifest(*contents, expected_version=version, expected_target=target)
+        verified = verify_release_manifest(contents[0], contents[1], expected_version=version, expected_target=target)
     except (ReleaseTrustError, OSError) as error:
         print(error, file=stderr)
         return 1
