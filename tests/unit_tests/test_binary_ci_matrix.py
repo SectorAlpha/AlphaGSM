@@ -37,3 +37,20 @@ def test_native_dependencies_build_outside_deep_pip_source_paths():
     install = next(step for step in steps if "pip install -r requirements-build.txt" in step.get("run", ""))
     # Windows ARM64 builds rfc3161-client's vendored OpenSSL with MSVC.
     assert install.get("env", {}).get("CARGO_TARGET_DIR") == "${{ runner.temp }}/cargo"
+
+
+def test_reusable_workflows_stay_within_caller_token_permissions():
+    root = Path(".github/workflows")
+    release = yaml.safe_load((root / "release.yml").read_text())
+    validation = yaml.safe_load((root / "unittest.yaml").read_text())
+    binary = yaml.safe_load((root / "binary.yml").read_text())
+    levels = {"none": 0, "read": 1, "write": 2}
+    for caller, job, called in [
+        (validation, "binary-build-smoke", binary),
+        (release, "build", binary),
+        (release, "validate", validation),
+    ]:
+        granted = caller["jobs"][job].get("permissions", caller["permissions"])
+        for name, spec in called["jobs"].items():
+            for scope, level in spec.get("permissions", called["permissions"]).items():
+                assert levels[level] <= levels[granted.get(scope, "none")], (job, name, scope)

@@ -50,6 +50,7 @@ jobs:
     permissions:
       contents: read
       packages: write
+      actions: read
   build:
     needs: [version, validate]
     uses: ./.github/workflows/binary.yml

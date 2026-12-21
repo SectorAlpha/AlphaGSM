@@ -7,6 +7,7 @@ Historical detail lives in git history. Keep this file focused on release-facing
  high-level milestones.
 
 2026-12-21
+- CI now grants the reusable binary checks read access to Actions and limits runtime image jobs to the same Actions access.
 - Windows ARM64 builds now compile native dependencies in a shorter temporary path to avoid MSVC path errors.
 - Self-update: reject replayed releases against the updater executable version and verify pinned release proof in every native acceptance target.
 - Self-update: authenticate release manifests with public Sigstore provenance and reverify deferred Windows replacement proof before installing.
