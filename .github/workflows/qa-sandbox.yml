@@ -1,0 +1,21 @@
+name: QA sandbox boundaries
+on:
+  pull_request:
+    paths: ['src/core/qa/**', 'tests/unit_tests/core/test_control_qa*', 'tests/backend_integration_tests/test_control_qa*', '.github/workflows/qa-sandbox.yml', 'alphagsm']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: qa-sandbox-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+jobs:
+  policy:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: python -m pip install -r requirements.txt
+      - run: python -m pytest -q tests/unit_tests/core/test_control_qa*.py
+        env: {PYTHONPATH: '.:src'}

@@ -78,3 +78,24 @@ def test_image_proof_pins_publisher_workflow_and_source():
             verify_image(dict(image,reference=ref),runner)
     with pytest.raises(ValueError):
         verify_image(image,lambda _: [])
+
+
+def test_manifest_schema_matches_loader_and_all_control_fields():
+    from core.qa.manifest import validate_manifest
+    root=Path(__file__).resolve().parents[3] / 'src/core/qa/schemas'
+    schema=json.loads((root/'manifest.v1.schema.json').read_text())
+    Draft202012Validator.check_schema(schema)
+    Draft202012Validator(schema).validate(validate_manifest(manifest()))
+    item=manifest(); item['image']['proof']='digest-only'
+    with pytest.raises(ValueError):
+        validate_manifest(item)
+
+
+def test_unavailable_verifier_blocks_required_image_proof():
+    from core.qa.trust import verify_image
+    image=dict(reference='ghcr.io/sectoralpha/alphagsm-java-runtime@sha256:'+'a'*64,
+               proof='github-attestation',sourceCommit='b'*40,sourceRef='refs/heads/master')
+    def missing(_):
+        raise FileNotFoundError('credentials or arbitrary private path')
+    with pytest.raises(ValueError,match='image-proof-unavailable'):
+        verify_image(image,missing)
