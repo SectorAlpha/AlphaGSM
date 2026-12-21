@@ -1,6 +1,5 @@
 AlphaGSM changelog
-==================
-
+===========
 Current release notes should be updated in every PR that changes user-facing behaviour,
 server support, CI, packaging, or workflow defaults.
 
@@ -9,6 +8,7 @@ Historical detail lives in git history. Keep this file focused on release-facing
 
 2026-12-21
 - CI diagnostics: capture bounded argument-free EXFIL native stacks and port-scoped Steam connection logs when readiness fails; allow the isolated debugger to read the game UID's process memory for unwinding.
+- EXFIL: stream the game listener message promptly in Docker so readiness checks do not wait for unrelated log output.
 - SteamCMD: resume observed interrupted HLDS partial-validation downloads with the same mod and folder, bounded retries and explicit success required.
 
 2026-12-20
