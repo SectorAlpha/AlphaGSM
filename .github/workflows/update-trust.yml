@@ -47,3 +47,12 @@ jobs:
           python-version: '3.10'
       - run: pip install -r requirements.txt
       - run: PYTHONPATH=src:. pytest -q tests/unit_tests/core/test_release_trust.py tests/unit_tests/core/test_self_update.py tests/unit_tests/core/test_binary_update.py
+  windows-resource:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt -r requirements-build.txt
+      - run: pytest -q tests/unit_tests/test_binary_packaging.py -k windows

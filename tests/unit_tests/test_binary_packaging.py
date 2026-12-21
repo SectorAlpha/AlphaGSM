@@ -173,3 +173,19 @@ def test_windows_version_resource_rejects_unsafe_or_out_of_range_input(tmp_path)
         with pytest.raises(ValueError):
             build_binary.write_windows_version_file(version, tmp_path/'version-info.txt')
     assert not (tmp_path/'version-info.txt').exists()
+
+
+def test_windows_resource_roundtrips_through_pyinstaller(tmp_path):
+    import pytest
+    if sys.platform != 'win32':
+        pytest.skip('PE resource serialization requires native Windows')
+    from PyInstaller.utils.win32.versioninfo import load_version_info_from_text_file, VSVersionInfo
+    path = build_binary.write_windows_version_file('1.2.3', tmp_path/'version-info.txt')
+    resource = load_version_info_from_text_file(path)
+    serialized = resource.toRaw()
+    decoded = VSVersionInfo()
+    decoded.fromRaw(serialized)
+    strings = {item.name: item.val for item in decoded.kids[0].kids[0].kids}
+    assert strings['ProductName'] == 'AlphaGSM'
+    assert strings['ProductVersion'] == '1.2.3'
+    assert strings['FileVersion'] == '1.2.3.0'
