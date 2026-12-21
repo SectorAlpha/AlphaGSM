@@ -29,3 +29,11 @@ def test_binary_matrix_preserves_existing_targets_and_adds_native_windows_arm():
     assert '--expected-platform "${{ matrix.platform }}"' in verify["run"]
     assert '--expected-architecture "${{ matrix.arch }}"' in verify["run"]
     assert "--resources-only" not in verify["run"]
+
+
+def test_native_dependencies_build_outside_deep_pip_source_paths():
+    workflow = yaml.safe_load(Path(".github/workflows/binary.yml").read_text())
+    steps = workflow["jobs"]["binary"]["steps"]
+    install = next(step for step in steps if "pip install -r requirements-build.txt" in step.get("run", ""))
+    # Windows ARM64 builds rfc3161-client's vendored OpenSSL with MSVC.
+    assert install.get("env", {}).get("CARGO_TARGET_DIR") == "${{ runner.temp }}/cargo"
