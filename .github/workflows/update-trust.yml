@@ -12,7 +12,12 @@ on:
       - scripts/package_binary_release.py
       - tests/unit_tests/core/test_release_trust.py
       - tests/unit_tests/core/test_self_update.py
-      - tests/unit_tests/core/test_binary_update.py tests/unit_tests/test_binary_packaging.py tests/unit_tests/test_binary_release_package.py
+      - tests/unit_tests/core/test_binary_update.py
+      - tests/unit_tests/test_binary_packaging.py
+      - tests/unit_tests/test_binary_release_package.py
+      - tests/release_trust/**
+      - tests/fixtures/release-trust/**
+      - scripts/release_trust_dependencies.py
       - .github/workflows/update-trust.yml
 permissions:
   contents: read
@@ -24,5 +29,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: pip install -r requirements.txt -r requirements-build.txt sigstore==4.6.0
+      - run: pip install -r requirements.txt -r requirements-build.txt
       - run: PYTHONPATH=src:. pytest -q tests/unit_tests/core/test_release_trust.py tests/unit_tests/core/test_self_update.py tests/unit_tests/core/test_binary_update.py tests/unit_tests/test_binary_packaging.py tests/unit_tests/test_binary_release_package.py
+      - name: Verify archived public DSSE with Sigstore and official gh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: PYTHONPATH=src:. pytest -q tests/release_trust/test_sigstore_compat.py
+      - name: Lint changed runtime modules
+        run: PYTHONPATH=src:. pylint --fail-under=10 src/core/release_trust.py src/core/self_update.py src/core/binary_update.py

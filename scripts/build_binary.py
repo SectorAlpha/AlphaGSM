@@ -3,6 +3,7 @@
 
 import argparse
 import hashlib
+import importlib.metadata
 from pathlib import Path
 import os
 import shutil
@@ -55,6 +56,21 @@ def pyinstaller_arguments():
     ]
     for package in (*PACKAGES, "dns"):
         args.extend(["--collect-submodules", package])
+    # Collect non-code roots/TUF bootstrap data and every verifier import seam.
+    args.extend(['--collect-all', 'sigstore', '--collect-all', 'tuf'])
+    try:
+        from scripts.release_trust_dependencies import distributions
+        dependencies = distributions()
+    except importlib.metadata.PackageNotFoundError:
+        # Inspection on Python 3.10 source installs remains supported. main()
+        # requires the complete release verifier before actually building.
+        dependencies = {}
+    mapping = importlib.metadata.packages_distributions()
+    for name in dependencies:
+        args.extend(['--copy-metadata', name])
+    for package, owners in mapping.items():
+        if any(owner.lower().replace('_', '-') in dependencies for owner in owners):
+            args.extend(['--collect-all', package])
     for source, destination in collect_runtime_data():
         args.extend(["--add-data", f"{source}{os.pathsep}{destination}"])
     # Factorio is an unsupported placeholder whose import deliberately raises
@@ -151,6 +167,10 @@ def stage_release_artifact(binary_path, release_dir, artifact_name=None):
 def main():
     from PyInstaller.__main__ import run as pyinstaller_run
 
+    # Running the script directly does not put the repository root on sys.path.
+    sys.path.insert(0, str(REPO_ROOT))
+    from scripts.release_trust_dependencies import distributions
+    distributions()  # Missing verification dependencies must fail the build.
     args = parse_args()
     version = resolve_version(args.version)
     previous_build_version = BUILD_VERSION_FILE.read_text(encoding="utf-8")

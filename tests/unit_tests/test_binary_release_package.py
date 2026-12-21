@@ -77,6 +77,8 @@ def test_native_runtime_notices_and_inventory_travel_with_the_executable(tmp_pat
 
 
 def test_release_dependency_notices_include_complete_sigstore_closure(monkeypatch, tmp_path):
+    import pytest
+    pytest.importorskip("sigstore")
     names = []
     original = package.importlib.metadata.distribution
     def recorded(name):
