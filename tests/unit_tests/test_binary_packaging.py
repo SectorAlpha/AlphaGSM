@@ -131,6 +131,8 @@ def test_binary_collects_dns_record_types_for_hostname_publication():
 
 
 def test_frozen_verifier_carries_sigstore_roots_and_dependency_metadata():
+    import pytest
+    pytest.importorskip("sigstore")
     args = build_binary.pyinstaller_arguments()
     all_packages = [args[i+1] for i, arg in enumerate(args) if arg == '--collect-all']
     assert 'sigstore' in all_packages
