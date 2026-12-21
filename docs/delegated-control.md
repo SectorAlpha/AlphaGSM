@@ -189,3 +189,6 @@ The legacy manager remains a trusted administrator while it has the raw Docker
 socket. This feature does not contain a compromised legacy manager. Hosted
 operations still belong behind platform authentication → controller → node API;
 this Unix broker is not an internet-facing replacement.
+
+See [standards and reused components](control-standards.md) for exact compatibility
+claims, machine-readable schemas and planned sandbox provider integrations.
