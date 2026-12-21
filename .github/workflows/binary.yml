@@ -160,6 +160,9 @@ jobs:
           wait-for-completion: true
           wait-for-completion-timeout-in-seconds: 600
           output-artifact-directory: signed-native
+          parameters: |
+            version: ${{ toJSON(inputs.version) }}
+            architecture: ${{ toJSON(matrix.arch) }}
       - name: Use the returned signed executable for native lifecycle acceptance
         if: steps.native.outputs.mode == 'signpath-required'
         shell: bash
