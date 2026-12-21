@@ -1,7 +1,5 @@
 name: Delegated container control
 on:
-  push:
-    branches: [codex/delegated-container-control]
   pull_request:
     paths: ['src/core/control/**', 'tests/unit_tests/core/test_control*', 'tests/backend_integration_tests/test_delegated_control.py', '.github/workflows/delegated-control.yml']
   workflow_dispatch:
