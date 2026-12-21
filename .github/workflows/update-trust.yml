@@ -39,7 +39,7 @@ jobs:
         run: PYTHONPATH=src:. pytest -q tests/release_trust/test_sigstore_compat.py
       - name: Lint changed runtime modules
         if: always()
-        run: PYTHONPATH=src:. pylint --fail-under=10 src/core/release_trust.py src/core/self_update.py src/core/binary_update.py
+        run: PYTHONPATH=src:. pylint --fail-under=10 src/core/release_trust.py src/core/self_update.py src/core/binary_update.py src/core/version.py
   source-compat:
     runs-on: ubuntu-latest
     steps:
