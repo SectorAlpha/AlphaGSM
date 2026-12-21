@@ -104,6 +104,17 @@ jobs:
             New-Item -ItemType Directory -Force -Path $directory | Out-Null
             "$($entry.Key)=$directory" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           }
+      - name: Install the authenticated verifier dependency closure
+        shell: bash
+        run: |
+          trust_source_args=()
+          if [[ "$RUNNER_OS" == Windows && "$RUNNER_ARCH" == ARM64 ]]; then
+            trust_source_args+=(--no-binary=rfc3161-client)
+          elif [[ "$RUNNER_OS" == macOS && "$RUNNER_ARCH" == X64 ]]; then
+            trust_source_args+=(--no-binary=cryptography)
+          fi
+          python -m pip install --require-hashes --only-binary=:all: \
+            "${trust_source_args[@]}" -r requirements-release-trust.lock
       - name: Install pinned build dependencies
         env:
           # Keep vendored OpenSSL outputs within MSVC's path limit on Windows ARM64.
