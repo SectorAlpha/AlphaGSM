@@ -3158,6 +3158,7 @@ def test_current_container_identity_mount_roots_inspects_docker_without_tty_kwar
         "stderr": runtime_module.sp.STDOUT,
         "shell": False,
         "text": True,
+        "timeout": 15,
     }
 
 
@@ -3188,6 +3189,7 @@ def test_current_container_bind_mounts_exposes_source_destination_pairs(monkeypa
         "stderr": runtime_module.sp.STDOUT,
         "shell": False,
         "text": True,
+        "timeout": 15,
     }
 
 
