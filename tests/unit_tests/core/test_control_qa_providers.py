@@ -1,0 +1,74 @@
+"""Outer provider policy must precede candidate execution."""
+import json
+import xml.etree.ElementTree as ET
+import pytest
+from test_control_qa_contract import manifest
+
+
+def test_container_flags_deny_host_authority_and_bound_scratch():
+    from core.qa.providers.container import create_arguments, controls_from_observation
+    data=manifest()
+    args=create_arguments(data,'sha256:'+'a'*64)
+    assert '--privileged' not in args and '/var/run/docker.sock' not in ' '.join(args)
+    for value in ['--read-only','--cap-drop=ALL','--security-opt=no-new-privileges',
+                  '--network=none','--pids-limit=64','--user=65532:65532']:
+        assert value in args
+    assert 'HOME=/home/qa' in args
+    assert any('size=268435456' in value and '/home/qa' in value for value in args)
+    observations={'cpu':200000,'period':100000,'memory':1073741824,'pids':64,
+                  'disk':268435456,'mounts':'private-tmpfs','network':'none'}
+    controls=controls_from_observation(data, observations)
+    assert all(controls[key]['status']=='enforced' for key in ['cpu','memory','disk','mounts','network'])
+    observations['cpu']='max'
+    assert controls_from_observation(data, observations)['cpu']['status']=='unknown'
+
+
+def test_wsb_is_explicit_readonly_and_not_cpu_disk_proof():
+    from core.qa.providers.windows_sandbox import configuration, support
+    root=ET.fromstring(configuration(r'C:\QA & input',2048,network=False))
+    assert root.findtext('Networking')=='Disable'
+    assert root.findtext('MemoryInMB')=='2048'
+    assert root.findtext('MappedFolders/MappedFolder/ReadOnly')=='true'
+    assert root.findtext('MappedFolders/MappedFolder/HostFolder')==r'C:\QA & input'
+    for field in ['ClipboardRedirection','PrinterRedirection','AudioInput','VideoInput','vGPU']:
+        assert root.findtext(field)=='Disable'
+    assert support('Core',True,True,'AMD64')['status']=='unsupported'
+    assert support('Professional',False,True,'AMD64')['status']=='unsupported'
+    assert support('Professional',True,True,'AMD64')['status']=='available'
+
+
+def test_multipass_plan_has_pinned_image_and_no_mounts(tmp_path):
+    from core.qa.providers.multipass import launch_arguments, observed_controls
+    args=launch_arguments('qa-owned',tmp_path/'ubuntu.img',dict(cpu=4,memoryMiB=8192,diskMiB=81920))
+    assert args[:2]==['multipass','launch']
+    assert '--cpus' in args and '--memory' in args and '--disk' in args
+    assert not any('mount' in x for x in args)
+    assert str((tmp_path/'ubuntu.img').as_uri()) in args
+    controls=observed_controls(dict(cpu=4,memoryMiB=8192,diskMiB=81920),
+                               dict(cpu=4,memoryMiB=7900,diskMiB=81920))
+    assert all(controls[k]['status']=='enforced' for k in ['cpu','memory','disk'])
+
+
+def test_owned_registry_refuses_replacement_cleanup_and_symlinks(tmp_path):
+    from core.qa.runs import Registry
+    state=tmp_path/'registry'; registry=Registry(state)
+    record=registry.reserve('qa-owned','container',60,now=100)
+    assert record['providerId'] is None
+    registry.attach('qa-owned','a'*64)
+    with pytest.raises(ValueError):
+        registry.attach('qa-owned','b'*64)
+    assert registry.expired(now=161)[0]['providerId']=='a'*64
+    with pytest.raises(ValueError):
+        registry.reserve('../escape','container',60)
+    linked=tmp_path/'linked'; linked.symlink_to(state,target_is_directory=True)
+    with pytest.raises(ValueError):
+        Registry(linked)
+
+
+def test_qa_dispatch_preserves_legacy_server_names(capsys):
+    from core.qa.cli import dispatch
+    assert dispatch(['start']) is None
+    assert dispatch(['capabilities'])==0
+    value=json.loads(capsys.readouterr().out)
+    assert value['schemaVersion']==1
+    assert value['providers']==['container','multipass','windows-sandbox']
