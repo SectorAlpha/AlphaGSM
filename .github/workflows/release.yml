@@ -36,7 +36,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.10'
+          python-version: '3.12'
       - id: version
         name: Validate version, source and explicit publication intent
         env:
@@ -47,7 +47,6 @@ jobs:
   validate:
     needs: version
     uses: ./.github/workflows/unittest.yaml
-    secrets: inherit
     permissions:
       contents: read
       packages: write
@@ -97,7 +96,7 @@ jobs:
           echo "Validated all six native target archives for $RELEASE_VERSION." >> "$GITHUB_STEP_SUMMARY"
           echo "Publication requested: $PUBLISH_RELEASE. Dry runs never create a release or tag." >> "$GITHUB_STEP_SUMMARY"
   publish:
-    if: needs.version.outputs.publish == 'true'
+    if: needs.version.outputs.publish == 'true' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     needs: [version, validate, build, stage]
     runs-on: ubuntu-24.04
     concurrency:
@@ -127,18 +126,42 @@ jobs:
           python scripts/release_publication.py verify --directory release-artifacts
           --version "$RELEASE_VERSION" --revision "$RELEASE_REVISION"
           --manifest release-manifest.json
+      - name: Install pinned maintained release verifier
+        run: python -m pip install -r requirements-release-trust.txt
       - name: Attest validated release artifacts
-        uses: actions/attest-build-provenance@v3
+        id: provenance
+        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
         with:
           subject-path: |
             release-artifacts/*
             release-manifest.json
+      - name: Preserve standard public proof beside the authenticated manifest
+        env:
+          BUNDLE_PATH: ${{ steps.provenance.outputs.bundle-path }}
+        run: |
+          mkdir -p release-proof
+          cp release-manifest.json release-proof/release-manifest.json
+          cp "$BUNDLE_PATH" release-proof/release-manifest.sigstore.json
+      - name: Verify standard proof with the actual consumer before any release write
+        env:
+          RELEASE_VERSION: ${{ needs.version.outputs.value }}
+          RELEASE_REVISION: ${{ needs.version.outputs.revision }}
+        run: >-
+          python src/core/release_trust.py --manifest release-proof/release-manifest.json
+          --bundle release-proof/release-manifest.sigstore.json
+          --version "$RELEASE_VERSION" --revision "$RELEASE_REVISION" --target linux-x86_64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: authenticated-release-proof-${{ needs.version.outputs.revision }}
+          path: release-proof/*
+          if-no-files-found: error
       - name: Upload privately, verify uploaded bytes, then publish
+        if: needs.version.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           PUBLISH_RELEASE: ${{ needs.version.outputs.publish }}
           RELEASE_VERSION: ${{ needs.version.outputs.value }}
           RELEASE_REVISION: ${{ needs.version.outputs.revision }}
         run: >-
-          python scripts/release_publication.py publish --directory release-artifacts
+          python scripts/release_publication.py publish --directory release-artifacts --metadata release-proof
           --version "$RELEASE_VERSION" --revision "$RELEASE_REVISION"

@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import shutil
 import sys
+from types import SimpleNamespace
 import zipfile
 
 import pytest
@@ -113,7 +114,7 @@ def test_invalid_or_private_artifacts_fail_before_github_writes(tmp_path,damage)
 class FakeGitHub:
     def __init__(self, directory):
         self.directory=directory;self.release=None;self.tag_revision=None;self.mutations=[]
-        self.fail_upload=False;self.bad_download=False
+        self.fail_upload=False;self.bad_download=False;self.uploaded={}
     def tag_commit(self, _tag): return self.tag_revision
     def get_release(self, _tag): return self.release
     def create_draft(self,tag,revision):
@@ -123,20 +124,30 @@ class FakeGitHub:
     def upload(self,tag,files):
         self.mutations.append('upload')
         if self.fail_upload: raise RuntimeError('upload failed')
+        self.uploaded={path.name:path.read_bytes() for path in files}
         self.release['assets']=[{'name':path.name,'size':path.stat().st_size,'state':'uploaded'} for path in files]
     def download(self,tag,destination):
-        shutil.copytree(self.directory,destination,dirs_exist_ok=True)
+        for name,data in self.uploaded.items(): (destination/name).write_bytes(data)
         if self.bad_download: (destination/f'alphagsm-{VERSION}-linux-X64').write_bytes(b'bad')
     def publish(self,release_id):
         self.mutations.append('publish');self.release['draft']=False;return self.release
 
 
+def publication(module,directory,version,revision,client):
+    metadata=directory.parent/'public-proof';metadata.mkdir(exist_ok=True)
+    (metadata/'release-manifest.json').write_text(json.dumps(module.release_manifest(directory,version,revision)))
+    (metadata/'release-manifest.sigstore.json').write_text('fixture-proof')
+    def accept(_manifest,_bundle,**_kwargs):
+        return SimpleNamespace(revision=revision)
+    return module.promote(directory,version,revision,client,metadata=metadata,verifier=accept)
+
+
 def test_draft_is_verified_before_it_becomes_public_and_published_versions_are_immutable(tmp_path):
     module=implementation();directory=artifacts(tmp_path);client=FakeGitHub(directory)
-    result=module.promote(directory,VERSION,REVISION,client)
+    result=publication(module,directory,VERSION,REVISION,client)
     assert result['draft'] is False and client.mutations==['create','upload','publish']
     client.mutations.clear()
-    with pytest.raises(ValueError): module.promote(directory,VERSION,REVISION,client)
+    with pytest.raises(ValueError): publication(module,directory,VERSION,REVISION,client)
     assert not client.mutations
 
 
@@ -145,7 +156,7 @@ def test_failure_never_exposes_a_partial_release(tmp_path,failure):
     module=implementation();directory=artifacts(tmp_path);client=FakeGitHub(directory)
     client.fail_upload=failure=='upload';client.bad_download=failure=='download'
     if failure=='wrong-tag': client.tag_revision='b'*40
-    with pytest.raises((ValueError,RuntimeError)): module.promote(directory,VERSION,REVISION,client)
+    with pytest.raises((ValueError,RuntimeError)): publication(module,directory,VERSION,REVISION,client)
     assert 'publish' not in client.mutations
     assert client.release is None or client.release['draft'] is True
 
@@ -153,9 +164,9 @@ def test_failure_never_exposes_a_partial_release(tmp_path,failure):
 def test_interrupted_draft_can_retry_without_creating_another_release(tmp_path):
     module=implementation();directory=artifacts(tmp_path);client=FakeGitHub(directory)
     client.fail_upload=True
-    with pytest.raises(RuntimeError): module.promote(directory,VERSION,REVISION,client)
+    with pytest.raises(RuntimeError): publication(module,directory,VERSION,REVISION,client)
     client.fail_upload=False
-    result=module.promote(directory,VERSION,REVISION,client)
+    result=publication(module,directory,VERSION,REVISION,client)
     assert result['draft'] is False and client.mutations.count('create')==1
 
 
@@ -164,10 +175,10 @@ def test_existing_draft_must_match_source_and_expected_asset_names(tmp_path):
     client.create_draft('v'+VERSION,REVISION)
     client.release['assets']=[{'name':'unrelated-private-file','size':1,'state':'uploaded'}]
     client.mutations.clear()
-    with pytest.raises(ValueError): module.promote(directory,VERSION,REVISION,client)
+    with pytest.raises(ValueError): publication(module,directory,VERSION,REVISION,client)
     assert not client.mutations
     client.release['assets']=[];client.release['target_commitish']='b'*40
-    with pytest.raises(ValueError): module.promote(directory,VERSION,REVISION,client)
+    with pytest.raises(ValueError): publication(module,directory,VERSION,REVISION,client)
     assert not client.mutations
 
 
