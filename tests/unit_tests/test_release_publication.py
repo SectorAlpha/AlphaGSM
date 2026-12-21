@@ -1,0 +1,148 @@
+"""Release promotion must be explicit, complete and bound to validated source."""
+import importlib.util
+import json
+from pathlib import Path
+import shutil
+import zipfile
+
+import pytest
+import yaml
+from scripts import package_binary_release as package
+
+ROOT = Path(__file__).resolve().parents[2]
+REVISION = 'a' * 40
+VERSION = '0.1.0'
+
+
+def implementation():
+    path = ROOT / 'scripts/release_publication.py'
+    assert path.is_file(), 'Explicit manual publication and artifact promotion are not implemented'
+    spec = importlib.util.spec_from_file_location('publication_under_test', path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def artifacts(tmp_path):
+    notices = tmp_path/'notices'
+    notices.mkdir()
+    (notices/'LICENSE.txt').write_text('upstream notice')
+    source = tmp_path/'source'
+    source.mkdir()
+    for name in ('LICENSE','CREDITS','alphagsm.conf-template'):
+        (source/name).write_text(name)
+    output = tmp_path/'assets'
+    output.mkdir()
+    for target in sorted(package.TARGETS):
+        system, arch = target.split('-')
+        raw_name = f'alphagsm-{VERSION}-{system}-'+('X64' if arch=='x86_64' else 'ARM64')+('.exe' if system=='windows' else '')
+        binary = output/raw_name
+        binary.write_bytes(('tested native '+target).encode())
+        (output/(raw_name+'.sha256')).write_text(package.digest(binary)+'  '+raw_name+'\n')
+        (output/(raw_name+'.dependencies.txt')).write_text('dependency==1.0\n')
+        package.package(binary,VERSION,REVISION,target,output,notices,source)
+    return output
+
+
+def test_manual_publish_is_available_but_default_stays_build_only():
+    workflow = yaml.load((ROOT/'.github/workflows/release.yml').read_text(),Loader=yaml.BaseLoader)
+    publish = workflow['on']['workflow_dispatch']['inputs'].get('publish')
+    assert publish and publish['type']=='boolean' and publish['default']=='false'
+    assert workflow['jobs']['validate']['needs']=='version'
+    assert 'stage' in workflow['jobs']['publish']['needs']
+
+
+def test_intent_requires_explicit_manual_default_branch_or_matching_tag():
+    module = implementation()
+    common = dict(default_branch='master',revision=REVISION,on_default_history=True)
+    dry = module.plan(VERSION,'workflow_dispatch','refs/heads/review',publish=False,**common)
+    assert dry['publish']=='false' and dry['artifact_prefix']=='binary'
+    live = module.plan(VERSION,'workflow_dispatch','refs/heads/master',publish=True,**common)
+    assert live['publish']=='true' and live['tag']=='v'+VERSION and live['revision']==REVISION
+    assert module.plan('v'+VERSION,'push','refs/tags/v'+VERSION,publish=False,**common)['publish']=='true'
+    for event,ref,publish,history in [('workflow_dispatch','refs/heads/review',True,True),('workflow_dispatch','refs/tags/v'+VERSION,True,True),('push','refs/tags/v0.2.0',False,True),('push','refs/tags/v'+VERSION,False,False),('pull_request','refs/heads/master',True,True)]:
+        with pytest.raises(ValueError):
+            module.plan(VERSION,event,ref,default_branch='master',revision=REVISION,publish=publish,on_default_history=history)
+
+
+@pytest.mark.parametrize('version',['../bad','1.0','01.0.0','0.1.0-rc.1','0.1.0\n','$(anything)'])
+def test_invalid_release_version_is_rejected(version):
+    with pytest.raises(ValueError):
+        implementation().plan(version,'workflow_dispatch','refs/heads/master',default_branch='master',revision=REVISION,publish=True,on_default_history=True)
+
+
+def test_all_six_original_archives_and_checksums_are_required(tmp_path):
+    module = implementation()
+    directory = artifacts(tmp_path)
+    manifest = module.verify_assets(directory,VERSION,REVISION)
+    assert len(manifest['files'])==30
+    assert set(manifest['targets'])==package.TARGETS
+    (directory/f'alphagsm-{VERSION}-linux-aarch64.zip').unlink()
+    with pytest.raises(ValueError):
+        module.verify_assets(directory,VERSION,REVISION)
+
+
+@pytest.mark.parametrize('damage',['checksum','revision','extra-file','binary','zip-traversal'])
+def test_invalid_or_private_artifacts_fail_before_github_writes(tmp_path,damage):
+    module = implementation()
+    directory = artifacts(tmp_path)
+    archive = directory/f'alphagsm-{VERSION}-linux-x86_64.zip'
+    if damage=='checksum':
+        (directory/(archive.name+'.sha256')).write_text('0'*64+'  '+archive.name+'\n')
+    elif damage=='extra-file':
+        (directory/'private-profile.json').write_text('private')
+    elif damage=='binary':
+        (directory/f'alphagsm-{VERSION}-linux-X64').write_bytes(b'changed after acceptance')
+    else:
+        with zipfile.ZipFile(archive) as original:
+            content = {name:original.read(name) for name in original.namelist()}
+        if damage=='revision':
+            record=json.loads(content['release.json']);record['revision']='b'*40
+            content['release.json']=json.dumps(record).encode()
+        else:
+            content['../private']=b'bad'
+        with zipfile.ZipFile(archive,'w') as changed:
+            for name,data in content.items(): changed.writestr(name,data)
+        (directory/(archive.name+'.sha256')).write_text(package.digest(archive)+'  '+archive.name+'\n')
+    with pytest.raises(ValueError):
+        module.verify_assets(directory,VERSION,REVISION)
+
+
+class FakeGitHub:
+    def __init__(self, directory):
+        self.directory=directory;self.release=None;self.tag_revision=None;self.mutations=[]
+        self.fail_upload=False;self.bad_download=False
+    def tag_commit(self, _tag): return self.tag_revision
+    def get_release(self, _tag): return self.release
+    def create_draft(self,tag,revision):
+        self.mutations.append('create')
+        self.release={'id':1,'draft':True,'tag_name':tag,'target_commitish':revision,'assets':[],'html_url':'https://github.com/example/repo/releases/tag/'+tag}
+        return self.release
+    def upload(self,tag,files):
+        self.mutations.append('upload')
+        if self.fail_upload: raise RuntimeError('upload failed')
+        self.release['assets']=[{'name':path.name,'size':path.stat().st_size,'state':'uploaded'} for path in files]
+    def download(self,tag,destination):
+        shutil.copytree(self.directory,destination,dirs_exist_ok=True)
+        if self.bad_download: (destination/f'alphagsm-{VERSION}-linux-X64').write_bytes(b'bad')
+    def publish(self,release_id):
+        self.mutations.append('publish');self.release['draft']=False;return self.release
+
+
+def test_draft_is_verified_before_it_becomes_public_and_published_versions_are_immutable(tmp_path):
+    module=implementation();directory=artifacts(tmp_path);client=FakeGitHub(directory)
+    result=module.promote(directory,VERSION,REVISION,client)
+    assert result['draft'] is False and client.mutations==['create','upload','publish']
+    client.mutations.clear()
+    with pytest.raises(ValueError): module.promote(directory,VERSION,REVISION,client)
+    assert not client.mutations
+
+
+@pytest.mark.parametrize('failure',['upload','download','wrong-tag'])
+def test_failure_never_exposes_a_partial_release(tmp_path,failure):
+    module=implementation();directory=artifacts(tmp_path);client=FakeGitHub(directory)
+    client.fail_upload=failure=='upload';client.bad_download=failure=='download'
+    if failure=='wrong-tag': client.tag_revision='b'*40
+    with pytest.raises((ValueError,RuntimeError)): module.promote(directory,VERSION,REVISION,client)
+    assert 'publish' not in client.mutations
+    assert client.release is None or client.release['draft'] is True
