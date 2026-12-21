@@ -61,3 +61,24 @@ jobs:
           printf '%s  %s\n' "$ACTIONLINT_SHA256" "$archive" | sha256sum --check --strict -
           tar -xzf "$archive" -C "$tool_dir" actionlint
           "$tool_dir/actionlint" -color -shellcheck= -pyflakes= .github/workflows/release.yml .github/workflows/binary.yml .github/workflows/build-runtime-family-images.yml .github/workflows/publication-checks.yml
+  windows-native-verifier:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2022
+            architecture: x86_64
+          - runner: windows-11-arm
+            architecture: aarch64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Exercise native trust with a disposable test certificate
+        shell: pwsh
+        timeout-minutes: 10
+        run: ./tests/release_trust/native-verifier.ps1 -Architecture ${{ matrix.architecture }}
