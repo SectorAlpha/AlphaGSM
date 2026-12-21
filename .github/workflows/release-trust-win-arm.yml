@@ -41,6 +41,10 @@ jobs:
           if ($LASTEXITCODE) { throw 'Native source wheel build failed' }
           python -m pip install --no-deps (Get-ChildItem owned-verifier-wheel\*.whl).FullName
           if ($LASTEXITCODE) { throw 'Native source wheel install failed' }
+      - name: Install reviewed hash-locked verifier closure
+        run: >-
+          python -m pip install --require-hashes --only-binary=:all: --no-binary=rfc3161-client
+          -r requirements-release-trust.lock
       - name: Install application and verifier dependencies
         run: python -m pip install -r requirements.txt -r requirements-build.txt
       - name: Exercise maintained verifier on native ARM64 Python
