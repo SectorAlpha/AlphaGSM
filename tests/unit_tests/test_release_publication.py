@@ -175,7 +175,7 @@ def test_github_client_looks_up_drafts_then_reads_the_exact_release_id(monkeypat
     module=implementation();client=module.GitHub('example/repo');calls=[]
     def run(args,**_kwargs):
         calls.append(args)
-        return CompletedProcess(args,0,'{"databaseId":41}','')
+        return CompletedProcess(args,0,'{"apiUrl":"https://api.github.com/repos/example/repo/releases/41"}','')
     monkeypatch.setattr(module.subprocess,'run',run)
     def api(method,path,payload=None):
         calls.append((method,path,payload))

@@ -62,7 +62,7 @@ def verify_assets(directory, version, revision):
         system, arch = target.split('-')
         raw = f'alphagsm-{version}-{system}-'+('X64' if arch=='x86_64' else 'ARM64')+('.exe' if system=='windows' else '')
         archive = f'alphagsm-{version}-{target}.zip'
-        expected.update((raw,raw+'.sha256',raw+'.dependencies.txt',archive,archive+'.sha256'))
+        expected.update((raw,raw+'.sha256',raw.removesuffix('.exe')+'.dependencies.txt',archive,archive+'.sha256'))
         binaries[target] = (raw,archive)
     paths = list(directory.iterdir())
     if {path.name for path in paths} != expected or any(path.is_symlink() or not path.is_file() for path in paths):
@@ -187,7 +187,22 @@ class GitHub:
         return value['sha']
 
     def get_release(self,tag):
-        return self.api('GET',self.base+'/releases/tags/'+tag)
+        # The REST by-tag endpoint cannot discover pending draft tags. GitHub CLI
+        # performs its established GraphQL draft lookup, then we read the exact ID.
+        result = subprocess.run(['gh','release','view',tag,'--repo',self.repository,'--json','apiUrl'],
+                                capture_output=True,text=True,check=False,timeout=120)
+        if result.returncode:
+            if 'release not found' in result.stderr.lower():
+                return None
+            raise RuntimeError('GitHub draft lookup failed.')
+        try:
+            value = json.loads(result.stdout)
+            match = re.fullmatch('https://api.github.com/'+re.escape(self.base)+r'/releases/([1-9][0-9]*)',value['apiUrl'])
+            if not match:
+                raise ValueError()
+        except (ValueError,TypeError,KeyError) as error:
+            raise RuntimeError('GitHub returned an invalid draft identity.') from error
+        return self.api('GET',self.base+'/releases/'+match[1])
 
     def create_draft(self,tag,revision):
         return self.api('POST',self.base+'/releases',{'tag_name':tag,'target_commitish':revision,
@@ -211,7 +226,10 @@ class GitHub:
 
 
 def preflight():
-    revision = os.environ['GITHUB_SHA']
+    event_revision = os.environ['GITHUB_SHA']
+    if not re.fullmatch('[0-9a-f]{40}',event_revision):
+        raise ValueError('Invalid workflow revision.')
+    revision = subprocess.check_output(['git','rev-parse',event_revision+'^{commit}'],text=True).strip()
     actual = subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()
     if actual!=revision:
         raise ValueError('Checked-out source does not match the workflow revision.')

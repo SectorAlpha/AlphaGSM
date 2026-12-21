@@ -22,3 +22,32 @@ jobs:
       - run: python -m pytest -q tests/unit_tests/test_release_publication.py tests/unit_tests/test_release_gates.py tests/unit_tests/test_binary_release_package.py tests/unit_tests/test_binary_tf2_workflow.py
         env:
           PYTHONPATH: .:src
+  actual-six-target-assets:
+    needs: publication-contract
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - name: Download existing six-target acceptance artifacts without executing them
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50864502092
+          pattern: binary-0.0.0-ci.33eaca83cca278ddc79913505114db05ad07428a-*
+          path: fixture-assets
+          merge-multiple: true
+      - name: Verify original binaries, archive identities and checksums across all six targets
+        run: >-
+          python scripts/release_publication.py verify --directory fixture-assets
+          --version 0.0.0-ci.33eaca83cca278ddc79913505114db05ad07428a
+          --revision 33eaca83cca278ddc79913505114db05ad07428a
+          --manifest verified-assets.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: publication-verification-evidence
+          path: verified-assets.json
+          if-no-files-found: error
