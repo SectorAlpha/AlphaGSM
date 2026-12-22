@@ -991,3 +991,61 @@ def test_hlds_partial_validation_resume_needs_explicit_success_for_app_90(monkey
     with pytest.raises(sp.CalledProcessError):
         steamcmd_module.download("/srv/dmc", 90, True, validate=False, mod="dmc")
     assert len([call for call in calls if isinstance(call, list)]) == 2
+
+
+# Recorded from a GitHub runner: Steam's connection manager refused the
+# anonymous login before any app update began, and steamcmd exited 3.
+_STEAM_CM_UNAVAILABLE = (
+    "Steam Console Client (c) Valve Corporation - version 1797911874\n"
+    "-- type 'quit' to exit --\n"
+    "Loading Steam API...\x1b[0mOK\n"
+    "\x1b[0m\"@sSteamCmdForcePlatformType\" = \"windows\"\n"
+    "\x1b[0m\n"
+    "Connecting anonymously to Steam Public...\x1b[0mFAILED (Try another CM)\n"
+    "\x1b[0mUnloading Steam API...\x1b[0mOK\n"
+)
+
+
+def test_should_retry_when_steam_refused_the_connection_before_any_update():
+    assert steamcmd_module._steamcmd_should_retry(_STEAM_CM_UNAVAILABLE, 476400, 3)
+    assert steamcmd_module._steamcmd_should_retry(
+        _STEAM_CM_UNAVAILABLE.replace("\x1b[0m", ""), 476400, 3)
+    assert (steamcmd_module._steamcmd_retry_delay(_STEAM_CM_UNAVAILABLE, 476400)
+            == steamcmd_module.STEAMCMD_RETRY_DELAY_CONNECT_SECONDS)
+
+
+def test_connection_retry_needs_a_failed_connection_and_nothing_else():
+    assert not steamcmd_module._steamcmd_should_retry(
+        _STEAM_CM_UNAVAILABLE.replace("FAILED (Try another CM)", "OK"), 476400, 3)
+    assert not steamcmd_module._steamcmd_should_retry(
+        _STEAM_CM_UNAVAILABLE + "ERROR! Failed to install app '476400' (Disk write failure)\n", 476400, 3)
+    assert not steamcmd_module._steamcmd_should_retry(
+        _STEAM_CM_UNAVAILABLE + "Update state (0x61) downloading, progress: 4.20 (1 / 24)\n", 476400, 3)
+
+
+def test_download_retries_a_refused_steam_connection_then_succeeds(monkeypatch):
+    calls = _patch_steamcmd_download(
+        monkeypatch,
+        [
+            sp.CompletedProcess(["cmd"], 3, _STEAM_CM_UNAVAILABLE),
+            sp.CompletedProcess(["cmd"], 0, "Success! App '476400' fully installed.\n"),
+        ],
+    )
+
+    steamcmd_module.download("/srv/game", 476400, True, validate=False)
+
+    assert calls[1] == ("sleep", steamcmd_module.STEAMCMD_RETRY_DELAY_CONNECT_SECONDS)
+    assert sum(1 for call in calls if isinstance(call, list)) == 2
+
+
+def test_download_stops_after_steam_keeps_refusing_the_connection(monkeypatch):
+    calls = _patch_steamcmd_download(
+        monkeypatch,
+        [sp.CompletedProcess(["cmd"], 3, _STEAM_CM_UNAVAILABLE)] * steamcmd_module.STEAMCMD_RETRIES,
+    )
+
+    with pytest.raises(sp.CalledProcessError) as error:
+        steamcmd_module.download("/srv/game", 476400, True, validate=False)
+
+    assert error.value.returncode == 3
+    assert sum(1 for call in calls if isinstance(call, list)) == steamcmd_module.STEAMCMD_RETRIES
