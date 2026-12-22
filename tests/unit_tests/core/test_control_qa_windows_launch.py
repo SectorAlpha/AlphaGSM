@@ -124,3 +124,23 @@ def test_windows_capability_output_limit_is_a_structured_unsupported_result(monk
     monkeypatch.setattr(sys,'platform','win32')
     def limited(_): raise ValueError('tool-output-unavailable')
     assert detect_support(runner=limited)==dict(status='unsupported',reason='windows-capability-evidence-unavailable')
+
+
+def test_windows_launch_failed_cleanup_does_not_mask_the_rejection(tmp_path,monkeypatch):
+    from core.qa.providers import windows_sandbox as wsb
+    source=tmp_path/'input';source.mkdir();artifact=source/'AlphaGSM.exe';artifact.write_bytes(b'fixture')
+    digest=hashlib.sha256(artifact.read_bytes()).hexdigest();profiles=tmp_path/'profiles'
+    monkeypatch.setattr(wsb,'detect_support',lambda:dict(status='available'))
+    monkeypatch.setattr(wsb,'signature_thumbprint',lambda path:'b'*40)
+    def failed_launch(path):
+        raise ValueError('sandbox-launch-failed')
+    def locked_snapshot(path,*args,**kwargs):
+        raise PermissionError('installer image still locked')
+    monkeypatch.setattr(wsb,'launch_profile',failed_launch)
+    monkeypatch.setattr('shutil.rmtree',locked_snapshot)
+    with pytest.raises(ValueError,match='sandbox-launch-failed') as failure:
+        wsb.launch(source,artifact.name,digest,'b'*40,2048,profile_directory=profiles)
+    # The other generated files are still removed, and the cleanup failure stays visible.
+    assert not list(profiles.glob('qa-native-*.wsb')) and not list(profiles.glob('qa-native-*.json'))
+    if hasattr(BaseException,'add_note'):  # Python 3.11+
+        assert any('installer image still locked' in note for note in failure.value.__notes__)

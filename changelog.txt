@@ -13,6 +13,7 @@ Historical detail lives in git history. Keep this file focused on release-facing
 - SteamCMD: retry a Workshop item that Steam reports as Busy, up to the existing attempt limit with a longer delay; other errors still fail at once.
 - Tests: accept a Wreckfest console prompt redrawn between a track row's indent and its identifier in the native Workshop registry proof; the identifier itself must still match exactly.
 - QA: verify the Windows Sandbox installer's Authenticode publisher on the sealed read-only snapshot that is launched, then re-confirm its digest, so a mutable original input cannot satisfy the gate.
+- QA: clean up each generated Windows Sandbox file independently after a refused or failed launch, so a locked installer snapshot no longer hides the original error; the cleanup failure is kept as a note.
 
 2026-12-21
 - QA: bound Engine response streaming, keep expired live runs visible past retained history, and use an independent pinned static observer before candidate execution.

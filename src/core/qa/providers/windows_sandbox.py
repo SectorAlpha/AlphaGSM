@@ -175,15 +175,21 @@ def launch(input_folder, artifact_name, artifact_sha256, publisher_thumbprint, m
         with os.fdopen(descriptor, 'w', encoding='utf-8') as output:
             json.dump({'schemaVersion': 1, 'profileId': identifier, 'artifactName': artifact_name}, output)
         launch_profile(profile)
-    except Exception:
-        if profile.exists():
-            profile.unlink()
-        if record.exists():
-            record.unlink()
-        # This freshly generated namespace contains only our own artifact snapshot.
-        if sealed.exists():
-            sealed.chmod(0o600)
-        shutil.rmtree(snapshot)
+    except Exception as failure:
+        # Remove each generated file independently. A cleanup error, such as a sandbox still
+        # holding the installer image, must not hide why the launch was refused or failed.
+        def make_writable(path):
+            if path.exists():
+                path.chmod(0o600)
+        steps = [lambda: profile.unlink(missing_ok=True), lambda: record.unlink(missing_ok=True),
+                 # This freshly generated namespace contains only our own artifact snapshot.
+                 lambda: make_writable(sealed), lambda: shutil.rmtree(snapshot)]
+        for step in steps:
+            try:
+                step()
+            except OSError as cleanup_error:
+                if hasattr(failure, 'add_note'):
+                    failure.add_note('cleanup incomplete: ' + repr(cleanup_error))
         raise
     return {'status': 'launched', 'profileId': identifier,
             'controls': {'cpu': {'status': 'unknown'}, 'disk': {'status': 'unknown'}, 'lease': {'status': 'unknown'},
