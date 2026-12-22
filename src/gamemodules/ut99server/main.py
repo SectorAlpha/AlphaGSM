@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 import shutil
+import signal
 import stat
 import subprocess as sp
 
@@ -33,6 +34,9 @@ UT99_INSTALLER_URL = (
     "https://raw.githubusercontent.com/OldUnreal/FullGameInstallers/master/Linux/install-ut99.sh"
 )
 UT99_INSTALLER_NAME = "install-ut99.sh"
+# A normal install takes minutes; OldUnreal's map decompression has been seen to stall forever.
+UT99_INSTALLER_TIMEOUT_SECONDS = 3600
+UT99_INSTALLER_ATTEMPTS = 2
 UT99_LAYOUT_CANDIDATES = (
     ("System64/ucc-bin-amd64", "System64/UnrealTournament.ini"),
     ("System64/ucc-bin", "System64/UnrealTournament.ini"),
@@ -90,6 +94,40 @@ def _require_ut99_installer_prerequisites():
     raise ServerError(
         "UT99 installer requires a 7z-compatible extractor. "
         "Install p7zip-full or another package that provides 7z/7zz."
+    )
+
+
+def _kill_installer_group(process):
+    """Kill the installer's whole session, including stalled engine helpers it started."""
+
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except (AttributeError, OSError):
+        process.kill()
+    process.wait()
+
+
+def _run_ut99_installer(argv, env):
+    """Run OldUnreal's installer non-interactively with a deadline and one retry on a stall."""
+
+    for attempt in range(1, UT99_INSTALLER_ATTEMPTS + 1):
+        process = sp.Popen(argv, stdin=sp.PIPE, text=True, env=env, start_new_session=True)
+        try:
+            process.communicate("y\n", timeout=UT99_INSTALLER_TIMEOUT_SECONDS)
+        except sp.TimeoutExpired:
+            _kill_installer_group(process)
+            print(
+                "UT99 installer did not finish within %ss (attempt %s of %s)"
+                % (UT99_INSTALLER_TIMEOUT_SECONDS, attempt, UT99_INSTALLER_ATTEMPTS)
+            )
+            continue
+        if process.returncode:
+            raise sp.CalledProcessError(process.returncode, argv)
+        return
+    raise ServerError(
+        "UT99 installer did not finish within %ss after %s attempts; "
+        "retry setup, or check disk space and the OldUnreal download mirrors."
+        % (UT99_INSTALLER_TIMEOUT_SECONDS, UT99_INSTALLER_ATTEMPTS)
     )
 
 
@@ -520,7 +558,7 @@ def install(server):
             server.data.get("current_url") != server.data["url"]
             or not os.path.isfile(os.path.join(server.data["dir"], server.data["exe_name"]))
         ):
-            sp.run(
+            _run_ut99_installer(
                 [
                     installer_path,
                     "--destination",
@@ -532,10 +570,7 @@ def install(server):
                     "--desktop-shortcut",
                     "skip",
                 ],
-                input="y\n",
-                text=True,
-                check=True,
-                env=authenticated_subprocess_env(),
+                authenticated_subprocess_env(),
             )
             _sync_installed_layout(server)
             server.data["current_url"] = server.data["url"]

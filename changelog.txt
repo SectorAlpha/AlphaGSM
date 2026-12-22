@@ -7,6 +7,7 @@ Historical detail lives in git history. Keep this file focused on release-facing
  high-level milestones.
 
 2026-12-22
+- UT99: bound the OldUnreal installer, kill its whole process group on a stall and retry once, instead of waiting forever on a hung map decompression.
 - Self-update: reject stale or concurrent replacements with persistent OS locking and running-image identity checks.
 
 2026-12-21
