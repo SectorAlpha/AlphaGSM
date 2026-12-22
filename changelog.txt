@@ -7,6 +7,10 @@ server support, CI, packaging, or workflow defaults.
 Historical detail lives in git history. Keep this file focused on release-facing notes and
  high-level milestones.
 
+2026-12-22
+- QA: add executable libvirt UUID/block-volume VM operations, cloud-init/guest-agent candidate transfer and a default-folder Minecraft tester; live KVM acceptance requires a dedicated runner.
+- QA: gate native Windows Sandbox installer launch on artifact identity and Authenticode publisher proof; report unproven quotas and preserve original downloads during profile cleanup.
+
 2026-12-21
 - QA: bound Engine response streaming, keep expired live runs visible past retained history, and use an independent pinned static observer before candidate execution.
 - QA: add strict sandbox manifests, bounded redacted reports, owned container leases, publisher-proof policy and Windows Sandbox profile generation; unavailable VM/native GUI acceptance remains explicit.

@@ -6,6 +6,7 @@ import re
 import secrets
 import sqlite3
 import time
+import uuid
 
 
 class Registry:
@@ -31,32 +32,56 @@ class Registry:
         return sqlite3.connect(self.directory / 'runs.sqlite3', timeout=10)
 
     def reserve(self, run_id, provider, lease, now=None):
-        if not re.fullmatch(r'qa-[a-z0-9-]{1,48}', run_id) or provider not in {'container', 'multipass', 'windows-sandbox'}:
+        if not re.fullmatch(r'qa-[a-z0-9-]{1,48}', run_id) or provider not in {'container', 'libvirt', 'multipass', 'windows-sandbox'}:
             raise ValueError('unsupported-run-identity')
         if not isinstance(lease, int) or isinstance(lease, bool) or not 30 <= lease <= 3600:
             raise ValueError('invalid-lease')
         record = {'runId': run_id, 'provider': provider, 'providerId': None, 'ownershipToken': secrets.token_hex(32), 'expiresAt': (time.time() if now is None else now) + lease, 'status': 'reserved'}
         try:
             with self.connect() as connection:
+                connection.execute('BEGIN IMMEDIATE')
+                if provider == 'libvirt' and connection.execute("SELECT count(*) FROM runs WHERE json_extract(record, '$.provider')='libvirt' AND json_extract(record, '$.status') IN ('active','reserved')").fetchone()[0]:
+                    raise ValueError('vm-run-already-active')
                 connection.execute('INSERT INTO runs VALUES (?, ?)', (run_id, json.dumps(record)))
         except sqlite3.IntegrityError as error:
             raise ValueError('run-already-exists') from error
         return record
 
     def attach(self, run_id, provider_id):
-        if not re.fullmatch(r'[0-9a-f]{64}', provider_id):
-            raise ValueError('immutable-provider-id-required')
         with self.connect() as connection:
             connection.execute('BEGIN IMMEDIATE')
             row = connection.execute('SELECT record FROM runs WHERE id=?', (run_id,)).fetchone()
             if not row:
                 raise ValueError('run-unavailable')
             record = json.loads(row[0])
+            if record['provider'] == 'libvirt':
+                if str(uuid.UUID(provider_id)) != provider_id:
+                    raise ValueError('immutable-provider-id-required')
+            elif not re.fullmatch(r'[0-9a-f]{64}', provider_id):
+                raise ValueError('immutable-provider-id-required')
             if record['providerId'] is not None:
                 raise ValueError('provider-id-already-attached')
             record.update(providerId=provider_id, status='active')
             connection.execute('UPDATE runs SET record=? WHERE id=?', (json.dumps(record), run_id))
         return record
+
+    def set_provider_state(self, run_id, state):
+        with self.connect() as connection:
+            connection.execute('BEGIN IMMEDIATE')
+            row = connection.execute('SELECT record FROM runs WHERE id=?', (run_id,)).fetchone()
+            if not row:
+                raise ValueError('run-unavailable')
+            record = json.loads(row[0])
+            if record['provider'] != 'libvirt' or state.get('domainUUID') != record['providerId']:
+                raise ValueError('provider-state-denied')
+            previous = record.get('providerState', {})
+            for key, value in previous.items():
+                if key == 'domainDefined' and value is False and state.get(key) is True:
+                    continue
+                if value is not None and state.get(key) != value:
+                    raise ValueError('provider-identity-drift')
+            record['providerState'] = state
+            connection.execute('UPDATE runs SET record=? WHERE id=?', (json.dumps(record), run_id))
 
     def get(self, run_id):
         if not re.fullmatch(r'qa-[a-z0-9-]{1,48}', run_id):

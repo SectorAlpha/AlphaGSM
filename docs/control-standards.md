@@ -50,9 +50,10 @@ lane, and an optional Windows Sandbox client profile. Current implementation
 and unavailable live acceptance lanes are described in [the QA roadmap](qa-sandbox-roadmap.md).
 
 Use established providers rather than implementing a hypervisor or container
-runtime: Canonical Multipass for the first VM adapter, Docker/Compose-compatible
-controls for the container lane, and Microsoft's documented `.wsb` format for
-Windows Sandbox. Their installed versions and effective capabilities must be
+runtime: libvirt/QEMU KVM domain UUIDs and cloud-init for the executable VM adapter,
+Docker controls for the container lane, and Microsoft's documented `.wsb` format
+for Windows Sandbox. Multipass is retained as a planning-only adapter until an
+independent immutable provider identity observer is available. Their installed versions and effective capabilities must be
 recorded; missing resource enforcement must fail the required preflight.
 
 GitHub documents that nested virtualization is not officially supported on
@@ -64,6 +65,9 @@ or a complete game-install UX has been tested.
 Primary references: [OCI Linux configuration](https://github.com/opencontainers/runtime-spec/blob/main/config-linux.md),
 [JSON Schema Draft 2020-12](https://json-schema.org/draft/2020-12),
 [Microsoft Rust bindings](https://github.com/microsoft/windows-rs),
+[libvirt domain XML](https://libvirt.org/formatdomain.html),
+[libvirt storage XML](https://libvirt.org/formatstorage.html),
+[cloud-init NoCloud](https://docs.cloud-init.io/en/latest/reference/datasources/nocloud.html),
 [Multipass](https://canonical.com/multipass/docs/latest/),
 [Windows Sandbox configuration](https://learn.microsoft.com/en-us/windows/security/application-security/application-isolation/windows-sandbox/windows-sandbox-configure-using-wsb-file),
 [GitHub hosted-runner limitations](https://docs.github.com/en/actions/concepts/runners/github-hosted-runners).
@@ -94,3 +98,12 @@ or silently trust an image when anonymous verification is unavailable. Tool
 bundling and anonymous public-registry verification remain explicit distribution
 acceptance items; unavailable proof fails closed. Verifier output and credentials
 are not copied into QA reports.
+
+
+The libvirt lane uses existing fully allocated block storage, pool/volume keys,
+immutable LVM UUIDs and Linux cgroup evidence. It adds no hypervisor or storage
+format. The no-NIC guest uses the standard QEMU guest agent for approved input
+transfer; candidate data never selects a host mount, hypervisor URI or XML.
+Authenticode verification and an independently pinned publisher certificate gate
+native Windows installer launch. Launching the client is not CPU/disk/lease or
+GUI acceptance evidence; those controls remain requested/unknown in its report.

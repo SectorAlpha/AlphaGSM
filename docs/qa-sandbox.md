@@ -6,10 +6,11 @@ candidate environment. The CLI route works without installing Desktop.
 
 ## Choose a lane
 
-- **Linux VM** is the intended full Minecraft install/start/connect route. The
-  adapter prepares a Multipass launch plan and checks observed limits, but live
-  acceptance needs an owner-provisioned runner and an independent immutable
-  instance-identity observer. It currently reports unavailable before install.
+- **Linux VM** uses executable libvirt/QEMU UUID-backed operations, cloud-init,
+  fixed block disks and guest-agent transfer. The first no-NIC profile tests the
+  real Minecraft CLI lifecycle inside the guest; external multiplayer/Desktop
+  connectivity needs a separate enforced network profile. Live acceptance needs
+  an owner-prepared KVM runner and approved base/artifacts. Multipass is planning-only.
 - **Restricted Docker CLI** runs a locally built or publisher-verified image with
   no host socket, one pinned static observer file mounted read-only, no network, a read-only root and bounded private
   scratch under `/home/qa`. It shares the host kernel. A Minecraft download needs
@@ -51,8 +52,8 @@ GitHub token as a workaround.
 
 ## Minecraft tester flow in the Linux VM
 
-This is the acceptance script for a prepared VM lane, **not a completed live
-acceptance result**. An owner prepares the provider and approved AlphaGSM artifact;
+The executable VM adapter follows this acceptance flow on a prepared runner;
+**live acceptance has not been established on a dedicated KVM runner**. An owner prepares the provider and approved AlphaGSM artifact;
 a novice tester should not need developer tools or host software installation.
 
 1. Open the disposable Linux QA session. Its home is `/home/qa`; use the normal
@@ -61,8 +62,10 @@ a novice tester should not need developer tools or host software installation.
    installation folder in the QA home. Review Mojang's EULA when prompted.
 3. Run setup, then start. Wait for AlphaGSM readiness and inspect status/query
    results. The report must distinguish installation success from readiness.
-4. Connect Minecraft Java Edition to the QA node and the game port displayed by
-   AlphaGSM. Record whether the connection worked and how long onboarding took.
+4. The no-NIC automated profile checks the real Minecraft status protocol from
+   inside the guest. A separate owner-enforced network profile is needed to
+   connect a Minecraft client or Desktop from outside; that acceptance is pending.
+   Record connection results and onboarding time when that profile is available.
 5. Open logs, stop the server and confirm the process stopped. Export the bounded
    redacted QA report, then close the disposable session.
 
@@ -99,3 +102,26 @@ restrictions without an outer enforcing boundary make this lane unsupported.
 Wine/Proton checks exercise compatibility; they do not prove Windows Sandbox
 isolation or native GUI acceptance. An unavailable dedicated runner is reported
 as unavailable, never as a passing Sandbox test.
+
+
+For an owner-prepared VM, follow [the UUID-backed runner guide](../qa/libvirt/README.md).
+The trusted base/pool come from outer CLI options; the candidate manifest contains
+only approved core/JAR artifact identities, game settings and requested limits.
+Unsupported KVM, storage, permissions or mandatory controls fail before transfer.
+
+On a prepared Windows host, `qa windows-launch` can verify and launch a downloaded
+native installer without executing it on the host:
+
+```powershell
+alphagsm qa windows-launch --input 'C:\AlphaGSM-QA-Input' --artifact AlphaGSM.exe --artifact-sha256 APPROVED_SHA256 --publisher-thumbprint APPROVED_CERT_THUMBPRINT --memory 4096
+```
+
+The owner supplies the exact trusted release digest and publisher certificate
+thumbprint. Windows Authenticode must validate its signature/chain. The launcher
+copies only those approved bytes into a private read-only input snapshot, disables
+redirection/networking by default and starts the native Sandbox client. A launched
+client is not a completed GUI or isolation acceptance test: CPU, disk and lease
+remain unknown and RAM remains requested. At most four retained input profiles
+are admitted. After closing Sandbox, remove the printed profile ID's owned input
+copy with `alphagsm qa windows-cleanup PROFILE_ID`; this removes launcher artifacts,
+not arbitrary Sandbox instances. It preserves the original download.

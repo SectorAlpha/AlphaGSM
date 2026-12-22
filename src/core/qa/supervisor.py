@@ -17,6 +17,11 @@ def cleanup(registry, run_id):
     record = registry.get(run_id)
     if record['status'] == 'cleaned':
         return
+    if record['provider'] == 'libvirt':
+        from .vm_supervisor import cleanup_record
+        cleanup_record(record, registry.directory)
+        registry.finish(run_id)
+        return
     if record['provider'] != 'container':
         if record['providerId'] is not None:
             raise ValueError('unsupported-provider-cleanup')
@@ -125,7 +130,10 @@ def preflight(manifest, reporter):
     return image_id, rootless
 
 
-def run(manifest, registry, reporter, execute_candidate=True, observer=None, observer_sha256=None):
+def run(manifest, registry, reporter, execute_candidate=True, observer=None, observer_sha256=None, vm_config=None):
+    if manifest['provider'] == 'libvirt':
+        from .vm_supervisor import run_vm
+        return run_vm(manifest, registry, reporter, vm_config or {}, execute_candidate=execute_candidate)
     run_id = manifest['runId']
     record = registry.reserve(run_id, manifest['provider'], manifest['limits']['leaseSeconds'])
     watcher = None

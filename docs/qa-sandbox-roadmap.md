@@ -1,12 +1,16 @@
 # QA sandbox delivery plan
 
-The approved scope includes all three lanes: a disposable Linux VM, container-only
-CLI smoke testing, and a Windows Sandbox client profile. The delegated broker, strict manifest/report contracts, offline container CLI
-adapter with observed cgroups and owned cleanup, image-proof policy, Multipass
-planning/limit adapter, and Windows Sandbox XML generator are implemented.
-Full VM provisioning/Minecraft acceptance and native Sandbox GUI acceptance
-remain unavailable pending independent provider identity and configured runners.
-See [the tester guide](qa-sandbox.md) for exact runnable boundaries.
+The approved scope includes all three lanes: a disposable Linux VM, restricted
+container CLI smoke testing, and a Windows Sandbox client profile. Implemented
+code includes manifests/reports, observed Docker limits and owned cleanup, image
+proof policy, a UUID-backed libvirt VM adapter with cloud-init and guest-agent
+transfer, an executable Minecraft tester, and signed-input Windows launch.
+Multipass remains a planning-only seam without an immutable identity observer.
+
+Actual Docker acceptance runs in GitHub. Full KVM VM/Minecraft and native Sandbox
+GUI acceptance remain external: they need owner-provisioned capable runners.
+Implemented operations and unit contracts do not establish those live results.
+See [the tester guide](qa-sandbox.md) and [VM runner setup](../qa/libvirt/README.md).
 
 ## 1. Shared manifest, preflight and evidence
 
@@ -24,21 +28,34 @@ controls produce a structured terminal failure before game installation.
 
 ## 2. Disposable Linux VM
 
-Implement the first adapter with Canonical Multipass and cloud-init. Pin the
-Ubuntu image identity and approved core binary/source artifact; verify checksums
-before transferring them. Use structured provider arguments, no broad host mounts
-or production credentials, and a private Docker daemon inside the guest.
+The executable adapter uses established libvirt/QEMU KVM domain UUIDs and
+cloud-init NoCloud. The trusted outer owner selects a read-only approved Ubuntu
+raw base image and a dedicated logical LVM pool outside candidate input. No
+hypervisor, host package, pool or production node is installed/configured by the
+adapter. Multipass launch is denied until an independent immutable provider
+identity observer exists; a reusable name or guest machine-id is insufficient.
 
-A trusted outer supervisor maintains an exclusive per-run record, lease deadline
-and owned cleanup. CPU/RAM/disk enforcement belongs to the provider and must be
-observed, not inferred from requested flags. Record provider version/instance
-identity. On timeout or interruption, delete only that recorded VM; never issue a
-global provider purge. Export bounded redacted evidence through a narrow transfer
-channel before cleanup. An independent reaper handles abandoned expired records.
+Create fresh fully allocated raw block volumes, verify their pool keys and
+immutable LVM UUIDs, reject thin/sparse/directory storage, and record ownership
+before mutation. Cleanup targets only recorded domain UUIDs and those volume
+identities/nonces. There is no global pool purge or remove-all-storage operation.
+The outer supervisor observes actual QEMU CPU/RAM cgroups and block capacity
+before candidate transfer. Unknown mandatory enforcement denies installation.
 
-Start with the proposed small profile of 4 vCPUs, 8 GiB RAM, an 80 GiB guest disk,
-a 60-minute lease and 256 MiB logs. Benchmark and retain a host reserve. Steam-heavy
-games need separately selected larger profiles.
+The first executable profile has no NIC and no host filesystem shares. Approved
+core and Minecraft JAR bytes transfer through the QEMU guest agent after checks
+pass. The trusted root tester runs candidate commands as unprivileged `qa`,
+exercises the normal default folder under `/home/qa`, verifies the actual
+Minecraft status protocol and stop, and exports bounded allowlisted step evidence.
+Raw candidate output is counted against a guest budget, not exported blindly.
+
+The 4 CPU/8 GiB/80 GiB/60-minute starting profile remains subject to benchmarking.
+RAM includes a 512 MiB VMM reserve and disk includes a 4 MiB seed. One live VM per
+private registry and host/pool headroom prevent default QA overcommit. Guest
+process counts remain unknown; requiring them denies this profile. Multiplayer
+or Desktop connectivity requires a separately enforced QA network profile and
+is not proven by the no-NIC lifecycle. Real KVM acceptance needs a configured
+dedicated runner; standard hosted nested virtualization is not officially supported.
 
 ## 3. Container-only CLI lane
 

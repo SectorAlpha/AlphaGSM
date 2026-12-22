@@ -71,7 +71,7 @@ def test_qa_dispatch_preserves_legacy_server_names(capsys):
     assert dispatch(['capabilities'])==0
     value=json.loads(capsys.readouterr().out)
     assert value['schemaVersion']==1
-    assert value['providers']==['container','multipass','windows-sandbox']
+    assert value['providers']==['container','libvirt','multipass','windows-sandbox']
 
 
 def test_registry_creation_intent_can_recover_interrupted_attach(tmp_path, monkeypatch):

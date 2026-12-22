@@ -2,8 +2,9 @@
 
 Status: scope approved for all three QA lanes; implementation boundaries are in
 [the delivery roadmap](qa-sandbox-roadmap.md). Offline container runs and reports
-are implemented; full VM provisioning and native Windows GUI acceptance remain
-unavailable. The delegated broker and its container acceptance tests
+are implemented; libvirt/QEMU VM provisioning, transfer and the Minecraft tester
+are executable code with unit contracts. Live VM/Minecraft and native Windows GUI
+acceptance remain unverified without dedicated capable runners. The delegated broker and its container acceptance tests
 are implemented separately. This proposal covers CLI-first testing, with an
 optional Desktop client and native Windows client testing.
 
@@ -49,8 +50,10 @@ The CLI-only lane remains usable without a Desktop installation.
 
 ## Recommended first delivery
 
-1. A provider adapter launches a fresh Linux VM from a pinned image, with a private
-   Docker daemon and a disposable disk. The experimental broker and all test game
+1. The libvirt/QEMU adapter launches a fresh UUID-identified Linux VM from an
+   independently approved read-only base, with fixed block disks. Its first
+   process-runtime Minecraft profile has no NIC; broker cases may use an owner-
+   prepared private Docker daemon inside a separate VM profile. The experimental broker and all test game
    containers live inside that VM. No host Docker socket, personal home directory,
    production credentials or production game data enter the guest.
 2. Start with a reviewed Minecraft profile and a small synthetic service. A tester

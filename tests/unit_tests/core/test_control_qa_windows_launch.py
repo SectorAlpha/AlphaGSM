@@ -35,3 +35,35 @@ def test_windows_launch_profile_keeps_installer_readonly_and_reports_unknown_quo
     assert result['controls']['disk']['status']=='unknown' and result['controls']['memory']['status']=='requested'
     assert '<ReadOnly>true</ReadOnly>' in observed[0] and '<ClipboardRedirection>Disable</ClipboardRedirection>' in observed[0]
     assert '<Networking>Disable</Networking>' in observed[0]
+
+
+def test_native_tool_output_is_bounded_without_unix_pipe_selectors():
+    import sys
+    from core.qa.process import bounded_tool
+    with pytest.raises(ValueError,match='tool-output-unavailable'):
+        bounded_tool([sys.executable,'-c','import os\nfor _ in range(4096): os.write(1,b"x"*4096)'],budget=1024)
+    with pytest.raises(ValueError,match='tool-output-unavailable'):
+        bounded_tool([sys.executable,'-c','import time;time.sleep(60)'],timeout=.1)
+
+
+def test_native_cleanup_targets_only_recorded_profile_snapshot(tmp_path,monkeypatch):
+    from core.qa.providers import windows_sandbox as wsb
+    source=tmp_path/'input';source.mkdir();artifact=source/'AlphaGSM.exe';artifact.write_bytes(b'fixture')
+    digest=hashlib.sha256(artifact.read_bytes()).hexdigest()
+    monkeypatch.setattr(wsb,'detect_support',lambda:dict(status='available'))
+    monkeypatch.setattr(wsb,'signature_thumbprint',lambda path:'b'*40)
+    monkeypatch.setattr(wsb,'launch_profile',lambda path:None)
+    profiles=tmp_path/'profiles'
+    result=wsb.launch(source,artifact.name,digest,'b'*40,2048,profile_directory=profiles)
+    wsb.cleanup_profile(result['profileId'],profile_directory=profiles)
+    assert artifact.read_bytes()==b'fixture'
+    assert list(profiles.iterdir())==[]
+    with pytest.raises(ValueError): wsb.cleanup_profile('../foreign',profile_directory=profiles)
+
+
+def test_windows_capability_output_limit_is_a_structured_unsupported_result(monkeypatch):
+    import sys
+    from core.qa.providers.windows_sandbox import detect_support
+    monkeypatch.setattr(sys,'platform','win32')
+    def limited(_): raise ValueError('tool-output-unavailable')
+    assert detect_support(runner=limited)==dict(status='unsupported',reason='windows-capability-evidence-unavailable')
