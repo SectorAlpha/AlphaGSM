@@ -8,6 +8,29 @@ The node service currently runs on Linux. Windows and macOS Desktop clients can
 use a saved SSH connection to a Linux node. This feature does not provision
 Windows Sandbox, virtual machines, Wine or a remote hosted account service.
 
+## How access is isolated
+
+```mermaid
+flowchart LR
+  T["Client<br/>Desktop, CLI or a container"] -->|"SSH: pinned host key,<br/>forced command"| B["Node broker<br/>privileged: holds Docker access"]
+  B -->|"exact container ID"| D["Docker daemon"]
+  D --> A["Server A<br/>granted"]
+  B -.->|refused| X["Server B<br/>not granted"]
+  G["Grant<br/>resources + actions + expiry"] --- B
+  classDef privileged stroke-width:3px
+  classDef denied stroke-dasharray: 5 5
+  class B privileged
+  class X denied
+```
+
+Clients never receive the Docker socket or a shell. The broker is the only
+component that talks to Docker, so it is the boundary that matters: it checks
+each request against the client's grant, checks again when a queued job
+starts, and audits every decision. Re-delegation can only narrow a grant, and
+expiry or revocation of a parent ends every grant beneath it. A local client
+uses the Unix socket directly instead of SSH. For how releases and runtime
+images are signed and checked, see the release chain of trust.
+
 ## Permissions and resources
 
 A grant selects resource IDs, actions and an expiry. The available actions are
