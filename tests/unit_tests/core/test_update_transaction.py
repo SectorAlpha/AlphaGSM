@@ -1,5 +1,6 @@
 """Native image binding and actual cross-process updater transaction races."""
 import hashlib
+import ctypes
 import importlib
 import importlib.util
 import os
@@ -22,7 +23,20 @@ def digest(data):
 
 def test_running_image_matches_the_actual_native_interpreter():
     module = transaction()
-    assert module.running_image_sha256() == module.file_sha256(Path(sys.executable).resolve(strict=True))
+    expected = Path(sys.executable).resolve(strict=True)
+    try:
+        observed = module.running_image_sha256()
+    except ValueError:
+        if sys.platform == 'darwin':
+            dyld = ctypes.CDLL(None)
+            dyld._dyld_get_image_name.argtypes = [ctypes.c_uint32]
+            dyld._dyld_get_image_name.restype = ctypes.c_char_p
+            info = expected.stat()
+            pytest.fail('macOS mapped identity=%r installed identity=%r executable=%s mapped name=%r'
+                        % (module._darwin_mapped_identity(), (info.st_dev, info.st_ino),
+                           expected, dyld._dyld_get_image_name(0)))
+        raise
+    assert observed == module.file_sha256(expected)
 
 
 def test_image_identity_cannot_be_rebound_to_a_replaced_path(monkeypatch, tmp_path):
