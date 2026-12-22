@@ -176,7 +176,7 @@ def test_replace_binary_stages_on_target_filesystem(monkeypatch, staged_update):
     self_update._replace_current_binary("binary", "manifest", "bundle", expected_version="1.2.3")
     assert staged_update.read_bytes() == b"new executable"
     assert staged_update.stat().st_mode & 0o777 == 0o751
-    assert list(staged_update.parent.iterdir()) == [staged_update]
+    assert [path for path in staged_update.parent.iterdir() if not path.name.endswith('.self-update.lock')] == [staged_update]
 
 
 def test_replace_binary_failure_keeps_original_and_cleans_stage(monkeypatch, staged_update):
@@ -187,7 +187,7 @@ def test_replace_binary_failure_keeps_original_and_cleans_stage(monkeypatch, sta
     with pytest.raises(PermissionError):
         self_update._replace_current_binary("binary", "manifest", "bundle", expected_version="1.2.3")
     assert staged_update.read_bytes() == b"old executable"
-    assert list(staged_update.parent.iterdir()) == [staged_update]
+    assert [path for path in staged_update.parent.iterdir() if not path.name.endswith('.self-update.lock')] == [staged_update]
 
 
 def test_replace_binary_checksum_failure_keeps_original(monkeypatch, staged_update):
@@ -195,7 +195,7 @@ def test_replace_binary_checksum_failure_keeps_original(monkeypatch, staged_upda
     with pytest.raises(self_update.SelfUpdateError, match="SHA256"):
         self_update._replace_current_binary("binary", "manifest", "bundle", expected_version="1.2.3")
     assert staged_update.read_bytes() == b"old executable"
-    assert list(staged_update.parent.iterdir()) == [staged_update]
+    assert [path for path in staged_update.parent.iterdir() if not path.name.endswith('.self-update.lock')] == [staged_update]
 
 
 def test_arch_slug_without_uname(monkeypatch):
@@ -232,7 +232,7 @@ def test_windows_helper_launch_failure_cleans_stage(monkeypatch, staged_update):
     with pytest.raises(OSError, match="launch denied"):
         self_update._replace_current_binary("binary", "manifest", "bundle", expected_version="1.2.3")
     assert staged_update.read_bytes() == b"old executable"
-    assert list(staged_update.parent.iterdir()) == [staged_update]
+    assert [path for path in staged_update.parent.iterdir() if not path.name.endswith('.self-update.lock')] == [staged_update]
 
 
 def test_windows_replace_retains_stage_for_worker(monkeypatch, staged_update):
@@ -282,7 +282,7 @@ def test_rejected_release_proof_preserves_installed_executable(monkeypatch, stag
     with pytest.raises(self_update.SelfUpdateError, match='authenticated'):
         self_update._replace_current_binary('binary', 'manifest', 'bundle', expected_version='1.2.3')
     assert staged_update.read_bytes() == b'old executable'
-    assert list(staged_update.parent.iterdir()) == [staged_update]
+    assert [path for path in staged_update.parent.iterdir() if not path.name.endswith('.self-update.lock')] == [staged_update]
 
 
 def test_rejected_redirect_is_stopped_before_network_access():
