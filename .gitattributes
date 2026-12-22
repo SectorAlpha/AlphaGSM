@@ -1,0 +1,2 @@
+# Recorded registry responses are verified by SHA-256; checkout must not change their bytes.
+tests/fixtures/oci-runtime-trust/** -text
