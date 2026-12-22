@@ -110,7 +110,8 @@ class Broker:
 
     def run_job(self, job, resource, action):
         try:
-            self.store.mark_job_running(job["id"])
+            if not self.store.mark_job_running(job["id"]):
+                return
             result = self.runtime.perform(resource, action)
             if result["containerId"] != resource["containerId"]:
                 self.store.replace_container(resource["id"], resource["containerId"], result["containerId"],

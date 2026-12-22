@@ -147,7 +147,7 @@ def launch(input_folder, artifact_name, artifact_sha256, publisher_thumbprint, m
     record = base / (identifier + '.json')
     try:
         total, digest = 0, hashlib.sha256()
-        descriptor = os.open(artifact, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0))
+        descriptor = os.open(artifact, os.O_RDONLY | getattr(os, 'O_BINARY', 0) | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0))
         with os.fdopen(descriptor, 'rb') as origin, sealed.open('xb') as destination:
             while True:
                 chunk = origin.read(MIB)

@@ -127,7 +127,7 @@ def approved_file(path, expected, maximum):
     if not path.is_absolute() or path.is_symlink() or not re.fullmatch(r'[0-9a-f]{64}', expected or ''):
         raise ValueError('approved-artifact-required')
     digest, total = hashlib.sha256(), 0
-    descriptor = os.open(path, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0))
+    descriptor = os.open(path, os.O_RDONLY | getattr(os, 'O_BINARY', 0) | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0))
     with os.fdopen(descriptor, 'rb') as source:
         if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
             raise ValueError('approved-artifact-required')

@@ -522,12 +522,26 @@ class Store:
             return self._job(self._job_row(connection, job_id))
 
     def mark_job_running(self, job_id):
+        """Start a queued job only if its actor is still authorized for it.
+
+        A job can wait in the worker queue after acceptance, so the grant chain,
+        client and expiry are checked again in the same transaction that starts it.
+        Returns False (and fails the job) when access ended while it was queued.
+        """
         with self._transaction() as connection:
             job = self._job_row(connection, job_id)
             if job["status"] != "queued":
                 raise ControlError("conflict")
+            try:
+                self._authorize(connection, job["actor"], job["grant_id"], job["resource_id"], job["action"])
+            except ControlError:
+                connection.execute("UPDATE jobs SET status = 'failed', error = ? WHERE id = ?",
+                                   ("Access ended before the job started.", job_id))
+                self._audit(connection, OWNER, "job-denied", job_id, outcome="denied")
+                return False
             connection.execute("UPDATE jobs SET status = 'running' WHERE id = ?", (job_id,))
             self._audit(connection, OWNER, "job-running", job_id)
+            return True
 
     def finish_job(self, job_id, success, error=None):
         with self._transaction() as connection:

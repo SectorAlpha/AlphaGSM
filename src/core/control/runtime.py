@@ -133,12 +133,27 @@ class DockerExecutor:
                 spec = get_container_spec(server)
                 yield server, spec
 
+    def _container_ids_named(self, name):
+        """Return IDs of containers whose name is exactly ``name``.
+
+        Docker's ``name`` filter is a regular expression, so the name is escaped
+        and every row is then compared literally: a ``.`` in one server's
+        container name must never select another server's container.
+        """
+        rows = self.docker(["ps", "-a", "--no-trunc", "--filter", "name=^/" + re.escape(name) + "$",
+                            "--format", "{{.ID}}\t{{.Names}}"]).splitlines()
+        ids = []
+        for row in rows:
+            container_id, _, names = row.partition("\t")
+            if name in names.split(","):
+                ids.append(container_id)
+        return ids
+
     def managed_profile(self, server_name):
         with self._managed(server_name) as (server, spec):
             name = spec["container_name"]
             # Missing containers are valid for installed managed servers only.
-            result = self.docker(["ps", "-a", "--no-trunc", "--filter", "name=^/" + name + "$", "--format", "{{.ID}}"])
-            ids = result.splitlines()
+            ids = self._container_ids_named(name)
             container_id = ids[0] if len(ids) == 1 else None
             if ids and (len(ids) != 1 or not _CONTAINER_ID.fullmatch(container_id)):
                 raise ControlError("identity_mismatch", "The managed container could not be identified.")
@@ -157,7 +172,7 @@ class DockerExecutor:
         with self._managed(profile["serverName"]) as (server, spec):
             if _digest(spec) != profile["specDigest"] or _digest(dict(server.data)) != profile["dataDigest"]:
                 raise ControlError("identity_mismatch", "The approved server configuration changed.")
-            ids = self.docker(["ps", "-a", "--no-trunc", "--filter", "name=^/" + spec["container_name"] + "$", "--format", "{{.ID}}" ]).splitlines()
+            ids = self._container_ids_named(spec["container_name"])
             if ids != ([container_id] if container_id else []):
                 raise ControlError("identity_mismatch", "Container identity changed; ask the owner to review it.")
             if not container_id:

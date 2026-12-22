@@ -14,6 +14,9 @@ Historical detail lives in git history. Keep this file focused on release-facing
 - Tests: accept a Wreckfest console prompt redrawn between a track row's indent and its identifier in the native Workshop registry proof; the identifier itself must still match exactly.
 - QA: verify the Windows Sandbox installer's Authenticode publisher on the sealed read-only snapshot that is launched, then re-confirm its digest, so a mutable original input cannot satisfy the gate.
 - QA: clean up each generated Windows Sandbox file independently after a refused or failed launch, so a locked installer snapshot no longer hides the original error; the cleanup failure is kept as a note.
+- Control: match a managed server's container name literally; Docker treats the name filter as a regular expression, so a `.` in one server's name could bind another server's container to the delegated resource.
+- Control: authorize a queued lifecycle job again when it starts, so a grant revoked, client revoked or grant expired while the job waited no longer lets it run.
+- QA: open installer and helper binaries in binary mode, so the Windows C runtime cannot translate CRLF or stop at 0x1A while hashing or copying them.
 
 2026-12-21
 - QA: bound Engine response streaming, keep expired live runs visible past retained history, and use an independent pinned static observer before candidate execution.

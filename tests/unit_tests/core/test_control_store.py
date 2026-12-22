@@ -374,3 +374,29 @@ def test_owner_inventory_is_explicitly_paginated(tmp_path):
     second = store.effective_access(owner, offset=first['page']['nextOffset'], limit=32)
     assert len(first['resources']) == len(second['resources']) == 32
     assert not {row['id'] for row in first['resources']} & {row['id'] for row in second['resources']}
+
+
+@pytest.mark.parametrize("end_access", ["revoke-grant", "revoke-client", "expire"])
+def test_queued_job_is_authorized_again_when_it_starts(tmp_path, end_access):
+    from core.control.service import Broker
+    store, _, owner, alice, _, resource, _, clock = prepared(tmp_path)
+    own = grant(store, owner, alice["clientId"], [resource["id"]])
+    job = store.accept_job(alice["clientId"], own["id"], resource["id"], "stop")
+    if end_access == "revoke-grant":
+        store.revoke_grant(owner, own["id"])
+    elif end_access == "revoke-client":
+        store.revoke_client(owner, alice["clientId"])
+    else:
+        clock[0] = NOW + 3601
+    performed = []
+    class Runtime:
+        def perform(self, resource_row, action):
+            performed.append(action)
+            return {"containerId": resource_row["containerId"], "running": False}
+    broker = Broker(store, Runtime())
+    try:
+        broker.run_job(job, store.get_resource(resource["id"]), "stop")
+    finally:
+        broker.workers.shutdown(wait=True)
+    assert performed == []
+    assert store.get_job(owner, job["id"])["status"] == "failed"

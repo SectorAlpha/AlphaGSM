@@ -72,3 +72,47 @@ def test_manager_identity_inspection_has_a_deadline(monkeypatch, helper, args):
     monkeypatch.setattr(runtime.sp, 'check_output', check)
     getattr(runtime, helper)(*args)
     assert seen == [15]
+
+
+def _regex_filtering_docker(containers, calls):
+    """Emulate `docker ps --filter name=...`, which Docker matches as a regular expression."""
+    import re as regex
+
+    def run(command, **_kwargs):
+        calls.append(command)
+        if command[1] == "ps":
+            pattern = next(arg for arg in command if arg.startswith("name="))[len("name="):]
+            fmt = command[command.index("--format") + 1]
+            rows = [(cid, name) for name, cid in containers.items() if regex.search(pattern, "/" + name)]
+            text = "\n".join(cid if fmt == "{{.ID}}" else cid + "\t" + name for cid, name in rows)
+            return subprocess.CompletedProcess(command, 0, text, "")
+        state = {"Id": command[-1], "Image": "approved", "Config": {}, "HostConfig": {}, "State": {"Running": True}}
+        return subprocess.CompletedProcess(command, 0, json.dumps([state]), "")
+    return run
+
+
+def _managed_engine(monkeypatch, containers, container_name, calls):
+    import contextlib
+    engine = executor()(run=_regex_filtering_docker(containers, calls))
+    server = type("Server", (), {"name": "mc.a", "data": {"module": "mumbleserver"}})()
+
+    @contextlib.contextmanager
+    def managed(_server_name):
+        yield server, {"container_name": container_name}
+    monkeypatch.setattr(engine, "_managed", managed)
+    return engine
+
+
+def test_managed_lookup_treats_the_container_name_literally_not_as_a_pattern(monkeypatch):
+    # `alphagsm-mc.a` must not match another server's `alphagsm-mc-a` through the regex dot.
+    calls = []
+    engine = _managed_engine(monkeypatch, {"alphagsm-mc-a": "b" * 64}, "alphagsm-mc.a", calls)
+    profile = engine.managed_profile("mc.a")
+    assert profile["containerId"] is None
+
+
+def test_managed_lookup_still_binds_the_exact_named_container(monkeypatch):
+    calls = []
+    containers = {"alphagsm-mc.a": "a" * 64, "alphagsm-mc-a": "b" * 64, "x-alphagsm-mc.a": "c" * 64}
+    engine = _managed_engine(monkeypatch, containers, "alphagsm-mc.a", calls)
+    assert engine.managed_profile("mc.a")["containerId"] == "a" * 64

@@ -144,3 +144,28 @@ def test_windows_launch_failed_cleanup_does_not_mask_the_rejection(tmp_path,monk
     assert not list(profiles.glob('qa-native-*.wsb')) and not list(profiles.glob('qa-native-*.json'))
     if hasattr(BaseException,'add_note'):  # Python 3.11+
         assert any('installer image still locked' in note for note in failure.value.__notes__)
+
+
+def test_installer_bytes_are_read_in_binary_mode_on_windows(tmp_path,monkeypatch):
+    # Without O_BINARY the Windows C runtime opens descriptors in text mode, turning CRLF into
+    # LF and stopping at 0x1A, so a real installer's digest could never match.
+    import os
+    from core.qa.providers import windows_sandbox as wsb
+    from core.qa.providers import libvirt
+    binary_flag = 0o100000  # harmless on Linux (O_LARGEFILE); stands in for Windows O_BINARY
+    monkeypatch.setattr(os,'O_BINARY',binary_flag,raising=False)
+    opened = []
+    real_open = os.open
+    def recording_open(path, flags, *args):
+        opened.append((str(path), flags))
+        return real_open(path, flags, *args)
+    monkeypatch.setattr(os,'open',recording_open)
+    source=tmp_path/'input';source.mkdir();artifact=source/'AlphaGSM.exe';artifact.write_bytes(b'MZ\r\n\x1a\x00payload')
+    digest=hashlib.sha256(artifact.read_bytes()).hexdigest()
+    monkeypatch.setattr(wsb,'detect_support',lambda:dict(status='available'))
+    monkeypatch.setattr(wsb,'signature_thumbprint',lambda path:'b'*40)
+    monkeypatch.setattr(wsb,'launch_profile',lambda path:None)
+    wsb.launch(source,artifact.name,digest,'b'*40,2048,profile_directory=tmp_path/'profiles')
+    libvirt.hash_file(artifact, digest, 1024)
+    reads = [flags for path, flags in opened if path == str(artifact)]
+    assert reads and all(flags & binary_flag for flags in reads)

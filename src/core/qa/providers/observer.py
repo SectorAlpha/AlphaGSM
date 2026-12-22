@@ -33,7 +33,7 @@ def prepare_observer(source, expected_digest, directory):
     source = Path(source)
     if not source.is_absolute() or source.is_symlink():
         raise ValueError('trusted-observer-required')
-    descriptor = os.open(source, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0))
+    descriptor = os.open(source, os.O_RDONLY | getattr(os, 'O_BINARY', 0) | getattr(os, 'O_NOFOLLOW', 0))
     try:
         if os.fstat(descriptor).st_mode & 0o022:
             raise ValueError('trusted-observer-must-not-be-writable')
@@ -54,7 +54,7 @@ def prepare_observer(source, expected_digest, directory):
     if any(character in str(target) for character in ',\r\n'):
         raise ValueError('observer-path-not-representable')
     try:
-        descriptor = os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, 'O_NOFOLLOW', 0), 0o500)
+        descriptor = os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, 'O_BINARY', 0) | getattr(os, 'O_NOFOLLOW', 0), 0o500)
     except FileExistsError:
         if target.is_symlink() or hashlib.sha256(target.read_bytes()).hexdigest() != expected_digest:
             raise ValueError('trusted-observer-identity-mismatch')
