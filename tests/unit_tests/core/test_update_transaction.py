@@ -22,7 +22,7 @@ def digest(data):
 
 def test_running_image_matches_the_actual_native_interpreter():
     module = transaction()
-    assert module.running_image_sha256() == module.file_sha256(Path(sys.executable))
+    assert module.running_image_sha256() == module.file_sha256(Path(sys.executable).resolve(strict=True))
 
 
 def test_image_identity_cannot_be_rebound_to_a_replaced_path(monkeypatch, tmp_path):

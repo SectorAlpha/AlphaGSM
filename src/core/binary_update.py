@@ -20,13 +20,11 @@ import subprocess
 import sys
 import time
 
+from .update_transaction import file_sha256, guarded_installation, running_image_sha256
 
 PARENT_TIMEOUT = 120
 REPLACE_ATTEMPTS = 60
 REPLACE_DELAY = 0.5
-
-
-from .update_transaction import file_sha256, guarded_installation, running_image_sha256
 
 
 def schedule_update(target, stage, checksum, *, version, release_target):
