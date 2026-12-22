@@ -85,6 +85,3 @@ def start_watcher(registry, run_id):
         os.close(read_fd)
         if write_fd is not None:
             os.close(write_fd)
-
-
-
