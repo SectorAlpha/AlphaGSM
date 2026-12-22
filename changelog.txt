@@ -10,6 +10,7 @@ Historical detail lives in git history. Keep this file focused on release-facing
 2026-12-22
 - QA: add executable libvirt UUID/block-volume VM operations, cloud-init/guest-agent candidate transfer and a default-folder Minecraft tester; live KVM acceptance requires a dedicated runner.
 - QA: gate native Windows Sandbox installer launch on artifact identity and Authenticode publisher proof; report unproven quotas and preserve original downloads during profile cleanup.
+- SteamCMD: retry a Workshop item that Steam reports as Busy, up to the existing attempt limit with a longer delay; other errors still fail at once.
 - QA: verify the Windows Sandbox installer's Authenticode publisher on the sealed read-only snapshot that is launched, then re-confirm its digest, so a mutable original input cannot satisfy the gate.
 
 2026-12-21
