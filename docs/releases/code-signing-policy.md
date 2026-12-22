@@ -102,3 +102,5 @@ the first hardened client using independently verified official release assets.
 If verification fails, retry from official releases; do not bypass it.
 
 See [release recovery](release-recovery.md) for key and credential incidents.
+See [chain of trust](chain-of-trust.md) for a diagram of who signs and checks each
+download, and what each compromise would break.
