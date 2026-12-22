@@ -15,6 +15,8 @@ def update_job(tmp_path, monkeypatch):
     stage = tmp_path / ".alphagsm-self-update-test"
     stage.mkdir()
     (stage / "replacement.exe").write_bytes(b"new")
+    (stage / "helper.exe").write_bytes(b"old")
+    monkeypatch.setattr(helper(), "running_image_sha256", lambda: hashlib.sha256((stage/"helper.exe").read_bytes()).hexdigest(), raising=False)
     job = stage / "job.json"
     job.write_text(json.dumps({
         "target": str(target),
@@ -251,3 +253,21 @@ def test_authenticated_old_or_same_release_cannot_replay_over_helper(monkeypatch
     assert target.read_bytes() == b'old'
     assert not (job.parent/'backup.exe').exists()
     assert 'newer' in (job.parent/'result.txt').read_text()
+
+
+def test_delayed_A_to_B_worker_cannot_overwrite_concurrently_installed_C(monkeypatch, update_job):
+    module = helper()
+    job, target = update_job
+    def installed_c(*_):
+        temporary = target.with_name('concurrent-C')
+        temporary.write_bytes(b'genuine newer release C')
+        temporary.replace(target)
+    monkeypatch.setattr(module, '_wait_for_parent_exit', installed_c)
+    data = json.loads(job.read_text())
+    data['sha256'] = hashlib.sha256(b'genuine newer release C').hexdigest()
+    data['previous_sha256'] = data['sha256']
+    job.write_text(json.dumps(data))
+    assert module.complete_update(job) == 1
+    assert target.read_bytes() == b'genuine newer release C'
+    assert not (job.parent/'backup.exe').exists()
+    assert 'changed' in (job.parent/'result.txt').read_text()
