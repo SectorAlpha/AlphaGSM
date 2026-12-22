@@ -98,14 +98,33 @@ def _require_ut99_installer_prerequisites():
     )
 
 
+def _is_zombie(pid):
+    """Return True for a process that has exited but is not yet reaped (Linux /proc only)."""
+
+    try:
+        with open("/proc/%d/stat" % pid, encoding="ascii", errors="replace") as stat_file:
+            # The state follows the parenthesised command name, which may itself contain ")".
+            return stat_file.read().rsplit(")", 1)[1].split()[0] == "Z"
+    except (OSError, IndexError):
+        return False
+
+
 def _session_members(session_id):
-    """Return live process IDs in a POSIX session, from /proc or ps."""
+    """Return live process IDs in a POSIX session, from /proc or ps.
+
+    Exited but unreaped (zombie) processes are skipped: they cannot be killed and
+    would otherwise keep the kill loop waiting until its deadline.
+    """
 
     if os.path.isdir("/proc"):
-        candidates = [int(name) for name in os.listdir("/proc") if name.isdigit()]
+        candidates = [int(name) for name in os.listdir("/proc") if name.isdigit() and not _is_zombie(int(name))]
     else:
-        listing = sp.run(["ps", "-A", "-o", "pid="], stdout=sp.PIPE, text=True, check=False).stdout
-        candidates = [int(value) for value in listing.split() if value.isdigit()]
+        listing = sp.run(["ps", "-A", "-o", "pid=,stat="], stdout=sp.PIPE, text=True, check=False).stdout
+        candidates = []
+        for line in listing.splitlines():
+            fields = line.split()
+            if len(fields) >= 2 and fields[0].isdigit() and not fields[1].startswith("Z"):
+                candidates.append(int(fields[0]))
     members = []
     for pid in candidates:
         try:

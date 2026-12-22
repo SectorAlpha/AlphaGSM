@@ -215,6 +215,17 @@ def test_install_installer_failure_is_not_retried(tmp_path, monkeypatch):
 
 
 @pytest.mark.skipif(not hasattr(mod.os, "getsid"), reason="POSIX sessions only")
+def test_installer_session_kill_returns_once_only_unreaped_processes_remain():
+    """A killed installer stays a zombie until it is reaped; it must not hold the kill loop open."""
+    import time
+
+    process = mod.sp.Popen(["sleep", "100"], start_new_session=True)
+    started = time.monotonic()
+    mod._kill_installer_session(process)
+    assert process.returncode is not None
+    assert time.monotonic() - started < 2
+
+
 def test_installer_timeout_kills_step_process_groups_left_in_its_session(tmp_path, monkeypatch):
     """OldUnreal runs steps under set -m, so a stalled helper is in another group of the session."""
     import time
