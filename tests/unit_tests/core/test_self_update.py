@@ -140,6 +140,9 @@ def staged_update(monkeypatch, tmp_path):
     """Provide a real installed binary with deterministic release downloads."""
     import hashlib
 
+    binary_update = importlib.import_module("core.binary_update")
+    monkeypatch.setattr(binary_update, "running_image_sha256", lambda: hashlib.sha256(b"old executable").hexdigest(), raising=False)
+    monkeypatch.setattr(self_update.sys, "platform", "linux")
     current = tmp_path / "install" / "alphagsm"
     current.parent.mkdir()
     current.write_bytes(b"old executable")
@@ -328,3 +331,29 @@ assert module.run_self_update('alphagsm', ['--source', 'git', '--check']) == 0
     env = {**os.environ, 'PYTHONPATH': str(self_update.REPO_ROOT/'src')}
     result = subprocess.run([sys.executable, '-c', script], cwd=tmp_path, env=env, capture_output=True, text=True, check=False)
     assert result.returncode == 0, result.stderr
+
+
+def test_update_rejects_target_replaced_while_release_downloads(monkeypatch, staged_update):
+    original_download = self_update._download
+    def download(url, destination, **kwargs):
+        original_download(url, destination, **kwargs)
+        if url == 'binary':
+            concurrent = staged_update.with_name('newer-C')
+            concurrent.write_bytes(b'newer release C')
+            concurrent.replace(staged_update)
+    monkeypatch.setattr(self_update, '_download', download)
+    with pytest.raises((self_update.SelfUpdateError, ValueError), match='changed|running'):
+        self_update._replace_current_binary('binary','manifest','bundle',expected_version='1.2.3')
+    assert staged_update.read_bytes() == b'newer release C'
+    assert not any(path.is_dir() for path in staged_update.parent.iterdir())
+
+
+def test_stale_running_image_is_rejected_before_download(monkeypatch, staged_update):
+    module = importlib.import_module('core.binary_update')
+    def unavailable():
+        raise ValueError('Cannot prove running executable identity; restart first.')
+    monkeypatch.setattr(module, 'running_image_sha256', unavailable)
+    monkeypatch.setattr(self_update, '_download', lambda *_args, **_kwargs: pytest.fail('stale image reached download'))
+    with pytest.raises((self_update.SelfUpdateError, ValueError), match='running'):
+        self_update._replace_current_binary('binary','manifest','bundle',expected_version='1.2.3')
+    assert staged_update.read_bytes() == b'old executable'
