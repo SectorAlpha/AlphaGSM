@@ -130,9 +130,8 @@ def launch(input_folder, artifact_name, artifact_sha256, publisher_thumbprint, m
     if {path.name for path in source.iterdir()} != {artifact_name}:
         raise ValueError('dedicated-input-folder-required')
     artifact = source / artifact_name
+    # Cheap early rejection only; publisher proof is taken from the sealed snapshot below.
     hash_file(artifact, artifact_sha256, 512 * MIB)
-    if signature_thumbprint(artifact).lower() != publisher_thumbprint.lower():
-        raise ValueError('artifact-signature-denied')
     base = Path(profile_directory) if profile_directory else Path(os.environ.get('LOCALAPPDATA', Path.home() / 'AppData/Local')) / 'AlphaGSM/QA'
     base = base.absolute()
     if any(part.is_symlink() for part in [base, *base.parents]):
@@ -162,6 +161,11 @@ def launch(input_folder, artifact_name, artifact_sha256, publisher_thumbprint, m
         if digest.hexdigest() != artifact_sha256:
             raise ValueError('artifact-identity-mismatch')
         sealed.chmod(0o444)
+        # Authenticode must judge the exact launched bytes, never the mutable original input,
+        # and those bytes must still be the approved digest after the signature check.
+        if signature_thumbprint(sealed).lower() != publisher_thumbprint.lower():
+            raise ValueError('artifact-signature-denied')
+        hash_file(sealed, artifact_sha256, 512 * MIB)
         contents = _render_configuration(str(snapshot), memory_mib, network, artifact_name)
         descriptor = os.open(profile, os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, 'O_NOFOLLOW', 0), 0o600)
         with os.fdopen(descriptor, 'w', encoding='utf-8') as output:
