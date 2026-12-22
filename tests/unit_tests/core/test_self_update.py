@@ -357,3 +357,15 @@ def test_stale_running_image_is_rejected_before_download(monkeypatch, staged_upd
     with pytest.raises((self_update.SelfUpdateError, ValueError), match='running'):
         self_update._replace_current_binary('binary','manifest','bundle',expected_version='1.2.3')
     assert staged_update.read_bytes() == b'old executable'
+
+
+def test_windows_scheduler_never_launches_a_copy_of_changed_target_bytes(monkeypatch, staged_update):
+    module = importlib.import_module('core.binary_update')
+    monkeypatch.setattr(self_update.sys, 'platform', 'win32')
+    launches = []
+    monkeypatch.setattr(module.subprocess, 'Popen', lambda *args, **kwargs: launches.append(args))
+    monkeypatch.setattr(module.shutil, 'copy2', lambda _source, destination: destination.write_bytes(b'newer C image'))
+    with pytest.raises((self_update.SelfUpdateError, ValueError), match='helper|changed'):
+        self_update._replace_current_binary('binary','manifest','bundle',expected_version='1.2.3')
+    assert not launches
+    assert staged_update.read_bytes() == b'old executable'
