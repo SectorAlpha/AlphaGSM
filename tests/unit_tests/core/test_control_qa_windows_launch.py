@@ -23,6 +23,47 @@ def test_windows_launch_requires_expected_signature_and_artifact_identity(tmp_pa
     assert not launches
 
 
+def test_windows_launch_verifies_publisher_on_the_sealed_snapshot_not_the_mutable_input(tmp_path,monkeypatch):
+    """A swapped-in signed original must not authorize the unsigned bytes Sandbox would launch."""
+    from core.qa.providers import windows_sandbox as wsb
+    signed,unsigned=b'signed-by-approved-publisher',b'approved-digest-but-unsigned'
+    source=tmp_path/'input';source.mkdir();artifact=source/'AlphaGSM.exe';artifact.write_bytes(unsigned)
+    digest=hashlib.sha256(unsigned).hexdigest();profiles=tmp_path/'profiles';verified=[];launches=[]
+    def racing_verifier(path):
+        path=Path(path);verified.append(path)
+        if path.resolve()==artifact.resolve():
+            # The mutable input briefly presents signed bytes only while its signature is checked.
+            artifact.write_bytes(signed);thumbprint='b'*40;artifact.write_bytes(unsigned);return thumbprint
+        return 'b'*40 if path.read_bytes()==signed else 'c'*40
+    monkeypatch.setattr(wsb,'detect_support',lambda:dict(status='available'))
+    monkeypatch.setattr(wsb,'signature_thumbprint',racing_verifier)
+    monkeypatch.setattr(wsb,'launch_profile',lambda path: launches.append(path))
+    with pytest.raises(ValueError,match='artifact-signature-denied'):
+        wsb.launch(source,artifact.name,digest,'b'*40,2048,profile_directory=profiles)
+    assert not launches
+    assert verified and profiles.resolve() in verified[-1].resolve().parents
+    assert list(profiles.iterdir())==[] and artifact.read_bytes()==unsigned
+
+
+def test_windows_launch_passes_only_the_readonly_sealed_copy_to_the_verifier(tmp_path,monkeypatch):
+    import os
+    from core.qa.providers import windows_sandbox as wsb
+    source=tmp_path/'input';source.mkdir();artifact=source/'AlphaGSM.exe';artifact.write_bytes(b'fixture')
+    digest=hashlib.sha256(b'fixture').hexdigest();profiles=tmp_path/'profiles';verified=[];launched=[]
+    def verifier(path):
+        path=Path(path);verified.append((path,path.read_bytes(),os.access(path,os.W_OK)));return 'b'*40
+    monkeypatch.setattr(wsb,'detect_support',lambda:dict(status='available'))
+    monkeypatch.setattr(wsb,'signature_thumbprint',verifier)
+    monkeypatch.setattr(wsb,'launch_profile',lambda path: launched.append(Path(path).read_text()))
+    result=wsb.launch(source,artifact.name,digest,'b'*40,2048,profile_directory=profiles)
+    sealed=profiles/(result['profileId']+'-input')/artifact.name
+    assert [entry[0].resolve() for entry in verified]==[sealed.resolve()]
+    assert verified[0][1]==b'fixture' and (os.name=='nt' or verified[0][2] is False)
+    assert str(sealed.parent) in launched[0]
+    wsb.cleanup_profile(result['profileId'],profile_directory=profiles)
+    assert artifact.read_bytes()==b'fixture'
+
+
 def test_windows_launch_profile_keeps_installer_readonly_and_reports_unknown_quotas(tmp_path,monkeypatch):
     from core.qa.providers import windows_sandbox as wsb
     source=tmp_path/'input';source.mkdir();artifact=source/'AlphaGSM.exe';artifact.write_bytes(b'fixture')
