@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import ctypes
 from ctypes import wintypes
-import hashlib
 import json
 import os
 import platform
@@ -27,21 +26,17 @@ REPLACE_ATTEMPTS = 60
 REPLACE_DELAY = 0.5
 
 
-def file_sha256(path):
-    """Hash an executable without loading the whole release into memory."""
-
-    digest = hashlib.sha256()
-    with open(path, "rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+from .update_transaction import file_sha256, guarded_installation, running_image_sha256
 
 
 def schedule_update(target, stage, checksum, *, version, release_target):
     """Launch an independent copy of the current executable to finish an update."""
 
     helper = stage / "helper.exe"
+    expected_image = running_image_sha256()
     shutil.copy2(target, helper)
+    if file_sha256(helper) != expected_image:
+        raise ValueError('Copied helper does not match the trusted running executable; target changed.')
     job_path = stage / "job.json"
     job_path.write_text(json.dumps({
         "target": str(target),
@@ -115,9 +110,9 @@ def complete_update(job_path):
         verified = verify_release_manifest(manifest.read_bytes(), bundle.read_bytes(),
                                            expected_version=job['version'], expected_target=job['release_target'])
         _require_newer_release(verified.version, get_version())
-        if file_sha256(replacement) != verified.sha256:
-            raise ValueError("Downloaded binary failed SHA256 verification.")
-        _install_with_rollback(replacement, target, stage / "backup.exe")
+        expected_image = running_image_sha256()
+        with guarded_installation(target, expected_image, replacement, verified.sha256):
+            _install_with_rollback(replacement, target, stage / "backup.exe")
     except (OSError, ValueError, KeyError, TypeError) as ex:
         outcome = "Update failed: %s\n" % (ex,)
         code = 1

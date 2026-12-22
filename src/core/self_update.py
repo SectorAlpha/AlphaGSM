@@ -278,7 +278,13 @@ def _replace_current_binary(binary_url, manifest_url, bundle_url, *, expected_ve
     """Authenticate metadata and bytes before touching the installed executable."""
     from .release_trust import ReleaseTrustError, verify_release_manifest  # pylint: disable=import-outside-toplevel
 
+    from . import binary_update
+    from .update_transaction import guarded_installation
     current_path = Path(sys.executable).resolve()
+    try:
+        expected_image = binary_update.running_image_sha256()
+    except ValueError as error:
+        raise SelfUpdateError(str(error)) from error
     if not current_path.is_file():
         raise SelfUpdateError('Current executable path does not exist: %s' % (current_path,))
     temp_dir = Path(tempfile.mkdtemp(prefix='.alphagsm-self-update-', dir=current_path.parent))
@@ -296,18 +302,19 @@ def _replace_current_binary(binary_url, manifest_url, bundle_url, *, expected_ve
         except ReleaseTrustError as error:
             raise SelfUpdateError('Release could not be authenticated; current executable retained.') from error
         _download(binary_url, downloaded_binary)
-        from .binary_update import file_sha256  # pylint: disable=import-outside-toplevel
-        if file_sha256(downloaded_binary) != verified.sha256:
-            raise SelfUpdateError('Downloaded binary failed authenticated SHA256 verification.')
-        os.chmod(downloaded_binary, stat.S_IMODE(current_path.stat().st_mode))
-        if sys.platform.startswith('win'):
-            from .binary_update import schedule_update  # pylint: disable=import-outside-toplevel
-            result = schedule_update(current_path, temp_dir, verified.sha256,
-                                     version=expected_version, release_target=target)
-            deferred = True
-            return result
-        os.replace(downloaded_binary, current_path)
-        return None
+        try:
+            with guarded_installation(current_path, expected_image, downloaded_binary, verified.sha256):
+                os.chmod(downloaded_binary, stat.S_IMODE(current_path.stat().st_mode))
+                if sys.platform.startswith('win'):
+                    result = binary_update.schedule_update(current_path, temp_dir, verified.sha256,
+                                                           version=expected_version, release_target=target)
+                    deferred = True
+                    return result
+                os.replace(downloaded_binary, current_path)
+                return None
+        except ValueError as error:
+            raise SelfUpdateError(str(error)) from error
+
     finally:
         if not deferred:
             shutil.rmtree(temp_dir)
