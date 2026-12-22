@@ -118,10 +118,10 @@ def launch(input_folder, artifact_name, artifact_sha256, publisher_thumbprint, m
     from .libvirt import hash_file, MIB
     if detect_support()['status'] != 'available':
         raise ValueError('sandbox-prerequisites-unavailable')
-    if (not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,100}\.(exe|msi)', artifact_name or '', flags=re.IGNORECASE) or
-            not re.fullmatch(r'[0-9a-f]{64}', artifact_sha256 or '') or
-            not re.fullmatch(r'[0-9A-Fa-f]{40}', publisher_thumbprint or '') or
-            not isinstance(memory_mib, int) or isinstance(memory_mib, bool) or not 1024 <= memory_mib <= 16384):
+    valid_name = re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,100}\.(exe|msi)', artifact_name or '', flags=re.IGNORECASE)
+    valid_identity = re.fullmatch(r'[0-9a-f]{64}', artifact_sha256 or '') and re.fullmatch(r'[0-9A-Fa-f]{40}', publisher_thumbprint or '')
+    valid_memory = isinstance(memory_mib, int) and not isinstance(memory_mib, bool) and 1024 <= memory_mib <= 16384
+    if not (valid_name and valid_identity and valid_memory):
         raise ValueError('approved-native-artifact-required')
     source = Path(input_folder)
     if source.is_symlink() or getattr(source, 'is_junction', lambda: False)():

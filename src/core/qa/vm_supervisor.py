@@ -8,28 +8,8 @@ from .events import require_controls
 from .providers.libvirt import LibvirtProvider, GUEST_PATHS
 
 
-def cleanup_record(record, directory):
-    state = record.get('providerState')
-    if state is None:
-        return
-    if state['domainUUID'] != record['providerId'] or state['ownershipToken'] != record['ownershipToken']:
-        raise ValueError('vm-ownership-denied')
-    LibvirtProvider({'poolId': state['poolId']}).destroy(state)
-    private = Path(directory) / record['runId']
-    if private.exists():
-        if private.is_symlink():
-            raise ValueError('vm-private-files-cleanup-denied')
-        allowed = {'root-volume.xml', 'seed-volume.xml', 'user-data', 'meta-data', 'seed.iso', 'domain.xml'}
-        files = list(private.iterdir())
-        if any(path.name not in allowed or path.is_dir() for path in files):
-            raise ValueError('vm-private-files-cleanup-denied')
-        for path in files:
-            path.unlink()
-        private.rmdir()
-
-
 def run_vm(manifest, registry, reporter, config, execute_candidate=True):
-    from . import supervisor
+    from .lifecycle import cleanup, start_watcher
     run_id = manifest['runId']
     record = registry.reserve(run_id, 'libvirt', manifest['limits']['leaseSeconds'])
     watcher = None
@@ -40,15 +20,15 @@ def run_vm(manifest, registry, reporter, config, execute_candidate=True):
     reporter.emit('preflight', provider='libvirt', decision='requested', controls=requested)
     try:
         provider = LibvirtProvider(config)
-        provider.deadline = time.monotonic() + max(0, record['expiresAt'] - time.time())
+        provider.execution['deadline'] = time.monotonic() + max(0, record['expiresAt'] - time.time())
         provider.preflight(manifest)
-        if provider.deadline <= time.monotonic():
+        if provider.execution['deadline'] <= time.monotonic():
             raise ValueError('vm-lease-expired')
         domain_id = str(uuid.uuid4())
         registry.attach(run_id, domain_id)
         state = provider.plan(manifest, run_id, record['ownershipToken'], domain_id)
         registry.set_provider_state(run_id, state)
-        watcher = supervisor._start_watcher(registry, run_id)
+        watcher = start_watcher(registry, run_id)
         directory = registry.directory / run_id
         provider.create(manifest, state, directory, lambda value: registry.set_provider_state(run_id, value))
         controls = provider.observe(manifest, state, lease_enforced=True)
@@ -71,8 +51,19 @@ def run_vm(manifest, registry, reporter, config, execute_candidate=True):
         options = [str(settings['javaMajor']), str(manifest['limits']['logBytes']),
                    str(settings.get('readyTimeoutSeconds', 180)), str(settings.get('installTimeoutSeconds', 900)),
                    str(manifest['limits']['memoryMiB'])]
-        provider.guest_exec(state, '/usr/bin/python3', [GUEST_PATHS['scenario'], *options],
-                            timeout=settings.get('installTimeoutSeconds', 900) + settings.get('readyTimeoutSeconds', 180) + 180)
+        try:
+            provider.guest_exec(state, '/usr/bin/python3', [GUEST_PATHS['scenario'], *options],
+                                timeout=settings.get('installTimeoutSeconds', 900) + settings.get('readyTimeoutSeconds', 180) + 180)
+        except ValueError:
+            try:
+                failed_events = provider.report(state, manifest['limits']['logBytes'])
+            except (OSError, ValueError):
+                failed_events = []
+            for event in failed_events:
+                reporter.emit('access.check', resource='qa-minecraft', operation=event['step'],
+                              decision='denied' if event['status'] == 'failed' else 'allowed',
+                              reason=event.get('reason', 'guest-scenario-failed'))
+            raise
         events = provider.report(state, manifest['limits']['logBytes'])
         if not events or events[-1] != {'step': 'shutdown', 'status': 'completed'} or any(event['status'] != 'completed' for event in events):
             raise ValueError('minecraft-scenario-failed')
@@ -80,7 +71,7 @@ def run_vm(manifest, registry, reporter, config, execute_candidate=True):
             reporter.emit('access.check', resource='qa-minecraft', operation=event['step'], decision='allowed', reason='guest-scenario-completed')
         reporter.emit('run.finished', status='completed', reason='minecraft-guest-lifecycle')
     finally:
-        supervisor.cleanup(registry, run_id)
+        cleanup(registry, run_id)
         reporter.emit('cleanup', status='completed', reason='owned-domain-uuid-and-volume-keys')
         if watcher:
             watcher.wait(timeout=5)

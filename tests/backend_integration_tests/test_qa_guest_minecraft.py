@@ -21,7 +21,7 @@ def test_real_minecraft_tester_uses_no_network_and_default_qa_home():
                        '--pids-limit=256','--cap-drop=ALL','--cap-add=SETUID','--cap-add=SETGID',
                        '--cap-add=CHOWN','--cap-add=DAC_OVERRIDE','--security-opt=no-new-privileges',
                        '--tmpfs=/home/qa:rw,nosuid,nodev,size=2g,uid=10001,gid=10001',
-                       '--tmpfs=/opt/alphagsm-qa-tools:rw,nosuid,nodev,size=1m,mode=0755',
+                       '--tmpfs=/opt/alphagsm-qa-tools:rw,exec,nosuid,nodev,size=1m,mode=0755',
                        '--tmpfs=/run/alphagsm-qa:rw,nosuid,nodev,noexec,size=1m,mode=0700',
                        '--tmpfs=/tmp:rw,nosuid,nodev,size=64m,mode=1777', image)
     evidence = io.StringIO(); report = Reporter(evidence,'qa-offline-minecraft-tester')
@@ -31,9 +31,9 @@ def test_real_minecraft_tester_uses_no_network_and_default_qa_home():
         result = _bounded_run(['docker','start','--attach',identity],timeout=1200)
         events = [json.loads(line) for line in result.stdout.splitlines()]
         for event in events:
-            assert set(event) == {'step','status'}
+            assert set(event) <= {'step','status','reason'}
             report.emit('access.check',resource='qa-minecraft',operation=event['step'],
-                        decision='allowed' if event['status']=='completed' else 'denied',reason='offline-guest-tester')
+                        decision='allowed' if event['status']=='completed' else 'denied',reason=event.get('reason','offline-guest-tester'))
         assert result.returncode == 0, 'Cold offline guest tester failed; inspect bounded step evidence'
         assert events[-1] == {'step':'shutdown','status':'completed'}
         for step in ['create','setup','default-folder','start','status','query','info','logs','stop','shutdown']:

@@ -66,10 +66,19 @@ class Tester:
             child.stdout.close()
 
 
-def event(step, status='completed'):
+FAILURE_REASONS = {'command-timeout', 'command-output-budget', 'candidate-command-failed',
+                   'approved-java-version-unavailable', 'trusted-java-wrapper-not-executable',
+                   'default-folder-not-used', 'minecraft-readiness-timeout', 'minecraft-shutdown-timeout',
+                   'minecraft-status-invalid', 'minecraft-status-closed', 'guest-scenario-failed'}
+
+
+def event(step, status='completed', reason=None):
     # The candidate qa user cannot overwrite this root-owned bounded report.
     with REPORT.open('a', encoding='utf-8') as output:
-        line = json.dumps({'step': step, 'status': status}, separators=(',', ':'))
+        value = {'step': step, 'status': status}
+        if reason in FAILURE_REASONS:
+            value['reason'] = reason
+        line = json.dumps(value, separators=(',', ':'))
         output.write(line + '\n')
         print(line, flush=True)
 
@@ -161,7 +170,7 @@ def main(arguments):
     REPORT.write_text('', encoding='utf-8')
     REPORT.chmod(0o600)
     tester = Tester(budget)
-    stage, started = 'create', False
+    stage, started = 'prerequisites', False
     try:
         version = tester.command(['/usr/bin/java', '-version'], candidate=False)
         found = re.search(r'version\s+"(\d+)(?:\.(\d+))?', version)
@@ -179,6 +188,8 @@ def main(arguments):
         wrapper = Path('/opt/alphagsm-qa-tools/java-wrapper')
         wrapper.write_text('#!/bin/sh\nexec /usr/bin/java -Xms256M -Xmx' + str(heap) + 'M "$@"\n')
         wrapper.chmod(0o555)
+        if not os.access(wrapper, os.X_OK):
+            raise RuntimeError('trusted-java-wrapper-not-executable')
         for stage, arguments in command_plan():
             if stage == 'start':
                 tester.command([SERVER, 'set', 'javapath', str(wrapper)])
@@ -198,8 +209,9 @@ def main(arguments):
             event(stage)
         event('shutdown')
         return 0
-    except Exception:
-        event(stage, 'failed')
+    except Exception as error:
+        reason = str(error) if str(error) in FAILURE_REASONS else 'guest-scenario-failed'
+        event(stage, 'failed', reason)
         return 1
     finally:
         if started:

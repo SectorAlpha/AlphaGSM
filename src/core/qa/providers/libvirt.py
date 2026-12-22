@@ -187,13 +187,12 @@ class LibvirtProvider:
         self.runner = runner
         self.host_facts = host_facts or globals()['host_facts']
         self.cgroup_reader = cgroup_reader or read_cgroup
-        self.pool_name, self.emulator, self.authorized_domain = None, None, None
-        self.deadline = None
-        self.cleaning = False
+        self.pool_name, self.emulator = None, None
+        self.execution = {'deadline': None, 'cleaning': False, 'authorizedDomain': None}
 
     def tool(self, argv, timeout=120):
-        if not self.cleaning and self.deadline is not None:
-            remaining = self.deadline - time.monotonic()
+        if not self.execution['cleaning'] and self.execution['deadline'] is not None:
+            remaining = self.execution['deadline'] - time.monotonic()
             if remaining <= 0:
                 raise ValueError('vm-lease-expired')
             timeout = min(timeout, max(.1, remaining))
@@ -357,9 +356,9 @@ class LibvirtProvider:
         try:
             require_controls(set(manifest.get('mandatory', [])) | {'cpu', 'memory', 'disk', 'lease', 'mounts', 'network'}, result)
         except ValueError:
-            self.authorized_domain = None
+            self.execution['authorizedDomain'] = None
         else:
-            self.authorized_domain = state['domainUUID']
+            self.execution['authorizedDomain'] = state['domainUUID']
         return result
 
     def agent(self, state, operation, arguments=None):
@@ -397,7 +396,7 @@ class LibvirtProvider:
         raise ValueError('guest-command-timeout')
 
     def transfer(self, state, role, source, expected_digest):
-        if self.authorized_domain != state['domainUUID']:
+        if self.execution['authorizedDomain'] != state['domainUUID']:
             raise ValueError('unverified-vm-controls')
         if role not in GUEST_PATHS:
             raise ValueError('guest-input-role-denied')
@@ -442,14 +441,25 @@ class LibvirtProvider:
         if len(output) > min(budget, 65536):
             raise ValueError('guest-report-too-large')
         events = [json.loads(line) for line in output.decode('utf-8').splitlines()]
-        allowed_steps = {'create', 'setup', 'start', 'status', 'query', 'info', 'logs', 'stop', 'shutdown', 'default-folder'}
-        if len(events) > 32 or any(set(event) - {'step', 'status'} or event.get('step') not in allowed_steps or event.get('status') not in {'completed', 'failed'} for event in events):
+        allowed_steps = {'prerequisites', 'create', 'setup', 'start', 'status', 'query', 'info', 'logs', 'stop', 'shutdown', 'default-folder'}
+        allowed_reasons = {'command-timeout', 'command-output-budget', 'candidate-command-failed',
+                           'approved-java-version-unavailable', 'trusted-java-wrapper-not-executable',
+                           'default-folder-not-used', 'minecraft-readiness-timeout', 'minecraft-shutdown-timeout',
+                           'minecraft-status-invalid', 'minecraft-status-closed', 'guest-scenario-failed'}
+        if len(events) > 32:
             raise ValueError('guest-report-unavailable')
+        for event in events:
+            if not isinstance(event, dict) or set(event) - {'step', 'status', 'reason'}:
+                raise ValueError('guest-report-unavailable')
+            if event.get('step') not in allowed_steps or event.get('status') not in {'completed', 'failed'}:
+                raise ValueError('guest-report-unavailable')
+            if 'reason' in event and event['reason'] not in allowed_reasons:
+                raise ValueError('guest-report-unavailable')
         return events
 
     def destroy(self, state):
-        self.cleaning = True
-        self.authorized_domain = None
+        self.execution['cleaning'] = True
+        self.execution['authorizedDomain'] = None
         domain_id = _uuid(state['domainUUID'])
         if state['poolId'] != self.config['poolId']:
             raise ValueError('vm-ownership-denied')
@@ -473,3 +483,23 @@ class LibvirtProvider:
             state[role + 'VolumeKey'] = key
             self._volume(state, role, enforce_limits=False)
             self.call('vol-delete', key, '--pool', state['poolId'])
+
+
+def cleanup_record(record, directory):
+    state = record.get('providerState')
+    if state is None:
+        return
+    if state['domainUUID'] != record['providerId'] or state['ownershipToken'] != record['ownershipToken']:
+        raise ValueError('vm-ownership-denied')
+    LibvirtProvider({'poolId': state['poolId']}).destroy(state)
+    private = Path(directory) / record['runId']
+    if private.exists():
+        if private.is_symlink():
+            raise ValueError('vm-private-files-cleanup-denied')
+        allowed = {'root-volume.xml', 'seed-volume.xml', 'user-data', 'meta-data', 'seed.iso', 'domain.xml'}
+        files = list(private.iterdir())
+        if any(path.name not in allowed or path.is_dir() for path in files):
+            raise ValueError('vm-private-files-cleanup-denied')
+        for path in files:
+            path.unlink()
+        private.rmdir()
