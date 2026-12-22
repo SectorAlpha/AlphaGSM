@@ -17,6 +17,7 @@ Historical detail lives in git history. Keep this file focused on release-facing
 - Control: match a managed server's container name literally; Docker treats the name filter as a regular expression, so a `.` in one server's name could bind another server's container to the delegated resource.
 - Control: authorize a queued lifecycle job again when it starts, so a grant revoked, client revoked or grant expired while the job waited no longer lets it run.
 - QA: open installer and helper binaries in binary mode, so the Windows C runtime cannot translate CRLF or stop at 0x1A while hashing or copying them.
+- Docs: add a plain-language tester quickstart (docs/qa-quickstart.md) covering restricted hosted access, the sandbox lanes that are not ready yet, and what to report.
 
 2026-12-21
 - QA: bound Engine response streaming, keep expired live runs visible past retained history, and use an independent pinned static observer before candidate execution.

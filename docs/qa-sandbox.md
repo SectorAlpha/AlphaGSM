@@ -4,6 +4,9 @@ Use a test computer or an explicitly disposable GitHub runner. Keep your normal
 servers, personal home folder, Docker socket and account credentials outside the
 candidate environment. The CLI route works without installing Desktop.
 
+New to testing? Start with [the tester quickstart](qa-quickstart.md), which explains
+the options in plain terms and what is ready today.
+
 ## Choose a lane
 
 - **Linux VM** uses executable libvirt/QEMU UUID-backed operations, cloud-init,
