@@ -24,18 +24,22 @@ def digest(data):
 def test_running_image_matches_the_actual_native_interpreter():
     module = transaction()
     expected = Path(sys.executable).resolve(strict=True)
-    try:
-        observed = module.running_image_sha256()
-    except ValueError:
-        if sys.platform == 'darwin':
-            dyld = ctypes.CDLL(None)
-            dyld._dyld_get_image_name.argtypes = [ctypes.c_uint32]
-            dyld._dyld_get_image_name.restype = ctypes.c_char_p
-            info = expected.stat()
-            pytest.fail('macOS mapped identity=%r installed identity=%r executable=%s mapped name=%r'
-                        % (module._darwin_mapped_identity(), (info.st_dev, info.st_ino),
-                           expected, dyld._dyld_get_image_name(0)))
-        raise
+    if sys.platform == 'darwin':
+        dyld = ctypes.CDLL(None)
+        dyld._dyld_get_image_name.argtypes = [ctypes.c_uint32]
+        dyld._dyld_get_image_name.restype = ctypes.c_char_p
+        mapped = Path(os.fsdecode(dyld._dyld_get_image_name(0))).resolve(strict=True)
+        mapped_info = mapped.stat()
+        identity = module._darwin_mapped_identity()
+        assert identity == (mapped_info.st_dev & 0xffffffff, mapped_info.st_ino)
+        expected_info = expected.stat()
+        if identity != (expected_info.st_dev & 0xffffffff, expected_info.st_ino):
+            # Framework Python reports its launcher, a different file. Reject
+            # that source interpreter; actual frozen-image acceptance runs in CI.
+            with pytest.raises(ValueError, match='running|identity'):
+                module.running_image_sha256()
+            return
+    observed = module.running_image_sha256()
     assert observed == module.file_sha256(expected)
 
 
