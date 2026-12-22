@@ -70,3 +70,25 @@ jobs:
           name: qa-unavailable-virtualization-evidence
           path: evidence/virtualization.jsonl
           retention-days: 7
+  offline-minecraft-tester:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: python -m pip install -r requirements.txt
+      - run: docker build -t alphagsm-qa-minecraft-tester -f qa/libvirt/tester.Dockerfile .
+      - run: python -m pytest -q --capture=tee-sys tests/backend_integration_tests/test_qa_guest_minecraft.py
+        env:
+          PYTHONPATH: '.:src'
+          ALPHAGSM_RUN_QA_MINECRAFT_TESTER: '1'
+          ALPHAGSM_QA_REPORT_DIR: ${{ runner.temp }}/qa-minecraft-reports
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qa-offline-minecraft-tester-evidence
+          path: ${{ runner.temp }}/qa-minecraft-reports/*.jsonl
+          if-no-files-found: error
+          retention-days: 7

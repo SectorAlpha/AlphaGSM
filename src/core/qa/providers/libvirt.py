@@ -312,6 +312,7 @@ class LibvirtProvider:
         user_data = {'users': [{'name': 'qa', 'lock_passwd': True, 'shell': '/bin/bash', 'sudo': False}],
                      'disable_root': True, 'ssh_pwauth': False, 'package_update': False,
                      'runcmd': [['install', '-d', '-m', '0755', '/opt/alphagsm-qa'],
+                                ['install', '-d', '-m', '0755', '/opt/alphagsm-qa-tools'],
                                 ['install', '-d', '-m', '0700', '/run/alphagsm-qa'],
                                 ['systemctl', 'enable', '--now', 'qemu-guest-agent']]}
         user_path, metadata_path, seed = directory / 'user-data', directory / 'meta-data', directory / 'seed.iso'

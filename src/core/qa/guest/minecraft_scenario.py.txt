@@ -33,7 +33,7 @@ class Tester:
     def command(self, arguments, timeout=60, candidate=True):
         argv = ['/usr/sbin/runuser', '-u', 'qa', '--', CORE, *arguments] if candidate else arguments
         environment = {'HOME': str(HOME), 'USER': 'qa', 'LOGNAME': 'qa', 'PATH': '/usr/local/bin:/usr/bin:/bin',
-                       'ALPHAGSM_CONFIG_LOCATION': str(CONFIG), 'TMPDIR': str(HOME / '.cache/tmp'), 'LANG': 'C.UTF-8'}
+                       'ALPHAGSM_CONFIG_LOCATION': str(CONFIG), 'PYTHONDONTWRITEBYTECODE': '1', 'TMPDIR': str(HOME / '.cache/tmp'), 'LANG': 'C.UTF-8'}
         child = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                  env=environment, start_new_session=True)
         selector = selectors.DefaultSelector()
@@ -69,7 +69,9 @@ class Tester:
 def event(step, status='completed'):
     # The candidate qa user cannot overwrite this root-owned bounded report.
     with REPORT.open('a', encoding='utf-8') as output:
-        output.write(json.dumps({'step': step, 'status': status}, separators=(',', ':')) + '\n')
+        line = json.dumps({'step': step, 'status': status}, separators=(',', ':'))
+        output.write(line + '\n')
+        print(line, flush=True)
 
 
 def encode_varint(value):
@@ -167,14 +169,14 @@ def main(arguments):
         if actual != java_major:
             raise RuntimeError('approved-java-version-unavailable')
         account = pwd.getpwnam('qa')
-        for path in (HOME, HOME / '.cache/tmp'):
+        for path in (HOME, HOME / '.cache', HOME / '.cache/tmp'):
             path.mkdir(parents=True, exist_ok=True)
             os.chown(path, account.pw_uid, account.pw_gid)
         CONFIG.write_text('[core]\nalphagsm_path = /home/qa/.alphagsm\nuserconf = /home/qa/.alphagsm\n'
                           '[runtime]\nbackend = process\n[process]\nbackend = subprocess\n')
         os.chown(CONFIG, account.pw_uid, account.pw_gid)
         heap = max(512, min(2048, (memory_budget - 512) // 2))
-        wrapper = Path('/opt/alphagsm-qa/java-wrapper')
+        wrapper = Path('/opt/alphagsm-qa-tools/java-wrapper')
         wrapper.write_text('#!/bin/sh\nexec /usr/bin/java -Xms256M -Xmx' + str(heap) + 'M "$@"\n')
         wrapper.chmod(0o555)
         for stage, arguments in command_plan():
