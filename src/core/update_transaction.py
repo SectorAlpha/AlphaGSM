@@ -58,6 +58,8 @@ def file_sha256(path):
 
 def _windows_mapped_path():
     """Use the kernel's mapped main image rather than a mutable job path."""
+    # https://learn.microsoft.com/en-us/windows/win32/api/psapi/nf-psapi-getmappedfilenamew
+    # Device paths use GLOBALROOT: https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file
     from ctypes import wintypes
     kernel = ctypes.WinDLL('kernel32', use_last_error=True)
     kernel.GetCurrentProcess.argtypes = []
@@ -95,7 +97,7 @@ class _DarwinRegionPath(ctypes.Structure):
 def _darwin_mapped_identity():
     """Read the mapped main image vnode through Apple's proc_pidinfo API.
 
-    ABI source: apple-oss-distributions/xnu, bsd/sys/proc_info.h,
+    ABI source: https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/proc_info.h
     PROC_PIDREGIONPATHINFO and proc_regionwithpathinfo. No Mach-O parsing.
     """
     dyld = ctypes.CDLL(None)
