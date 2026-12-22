@@ -180,12 +180,12 @@ def test_install_installer_kills_a_stalled_process_group_and_retries(tmp_path, m
     server = _installer_server(tmp_path, monkeypatch)
     calls, killed = [], []
     monkeypatch.setattr(mod.sp, "Popen", _fake_popen_factory(calls, ["hang", "ok"]))
-    monkeypatch.setattr(mod.os, "killpg", lambda pgid, sig: killed.append((pgid, sig)), raising=False)
+    monkeypatch.setattr(mod, "_kill_installer_session", killed.append)
 
     mod.install(server)
 
     assert len(calls) == 2
-    assert killed == [(calls[0].pid, mod.signal.SIGKILL)]
+    assert killed == [calls[0]]
     assert server.data["current_url"] == mod.UT99_INSTALLER_URL
 
 
@@ -193,13 +193,13 @@ def test_install_installer_reports_repeated_stalls_without_recording_an_install(
     server = _installer_server(tmp_path, monkeypatch)
     calls, killed = [], []
     monkeypatch.setattr(mod.sp, "Popen", _fake_popen_factory(calls, ["hang"] * mod.UT99_INSTALLER_ATTEMPTS))
-    monkeypatch.setattr(mod.os, "killpg", lambda pgid, sig: killed.append(pgid), raising=False)
+    monkeypatch.setattr(mod, "_kill_installer_session", killed.append)
 
     with pytest.raises(ServerError, match="did not finish"):
         mod.install(server)
 
     assert len(calls) == mod.UT99_INSTALLER_ATTEMPTS
-    assert killed == [process.pid for process in calls]
+    assert killed == calls
     assert "current_url" not in server.data
 
 
@@ -212,6 +212,56 @@ def test_install_installer_failure_is_not_retried(tmp_path, monkeypatch):
         mod.install(server)
 
     assert len(calls) == 1
+
+
+@pytest.mark.skipif(not hasattr(mod.os, "getsid"), reason="POSIX sessions only")
+def test_installer_timeout_kills_step_process_groups_left_in_its_session(tmp_path, monkeypatch):
+    """OldUnreal runs steps under set -m, so a stalled helper is in another group of the session."""
+    import time
+
+    pid_file = tmp_path / "helper.pid"
+    script = tmp_path / "installer.sh"
+    script.write_text(
+        "#!/bin/bash\nset -m\nsleep 1000 &\necho $! > '%s'\nset +m\nwait\n" % pid_file
+    )
+    script.chmod(0o755)
+    monkeypatch.setattr(mod, "UT99_INSTALLER_TIMEOUT_SECONDS", 2)
+    monkeypatch.setattr(mod, "UT99_INSTALLER_ATTEMPTS", 1)
+
+    with pytest.raises(ServerError, match="did not finish"):
+        mod._run_ut99_installer([str(script)], dict(mod.os.environ))
+
+    helper = int(pid_file.read_text())
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        try:
+            mod.os.kill(helper, 0)
+        except ProcessLookupError:
+            break
+        with open("/proc/%d/stat" % helper) if mod.os.path.isdir("/proc") else open(mod.os.devnull) as stat_file:
+            if ") Z " in stat_file.read():
+                break
+        time.sleep(0.1)
+    else:
+        mod.os.kill(helper, mod.signal.SIGKILL)
+        pytest.fail("stalled installer helper survived the timeout")
+
+
+def test_installer_is_killed_when_setup_is_interrupted(tmp_path, monkeypatch):
+    server = _installer_server(tmp_path, monkeypatch)
+    calls, killed = [], []
+
+    class _Interrupted(_fake_popen_factory(calls, ["ok"])):
+        def communicate(self, input=None, timeout=None):
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(mod.sp, "Popen", _Interrupted)
+    monkeypatch.setattr(mod, "_kill_installer_session", killed.append)
+
+    with pytest.raises(KeyboardInterrupt):
+        mod.install(server)
+
+    assert killed == calls
 
 
 def test_get_runtime_requirements_declares_7z_host_dependency_for_installer(tmp_path):

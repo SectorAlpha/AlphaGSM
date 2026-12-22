@@ -6,6 +6,7 @@ import shutil
 import signal
 import stat
 import subprocess as sp
+import time
 
 import downloader
 from server import ServerError
@@ -35,7 +36,7 @@ UT99_INSTALLER_URL = (
 )
 UT99_INSTALLER_NAME = "install-ut99.sh"
 # A normal install takes minutes; OldUnreal's map decompression has been seen to stall forever.
-UT99_INSTALLER_TIMEOUT_SECONDS = 3600
+UT99_INSTALLER_TIMEOUT_SECONDS = 1800
 UT99_INSTALLER_ATTEMPTS = 2
 UT99_LAYOUT_CANDIDATES = (
     ("System64/ucc-bin-amd64", "System64/UnrealTournament.ini"),
@@ -97,14 +98,49 @@ def _require_ut99_installer_prerequisites():
     )
 
 
-def _kill_installer_group(process):
-    """Kill the installer's whole session, including stalled engine helpers it started."""
+def _session_members(session_id):
+    """Return live process IDs in a POSIX session, from /proc or ps."""
 
-    try:
-        os.killpg(process.pid, signal.SIGKILL)
-    except (AttributeError, OSError):
+    if os.path.isdir("/proc"):
+        candidates = [int(name) for name in os.listdir("/proc") if name.isdigit()]
+    else:
+        listing = sp.run(["ps", "-A", "-o", "pid="], stdout=sp.PIPE, text=True, check=False).stdout
+        candidates = [int(value) for value in listing.split() if value.isdigit()]
+    members = []
+    for pid in candidates:
+        try:
+            if os.getsid(pid) == session_id:
+                members.append(pid)
+        except OSError:
+            continue
+    return members
+
+
+def _kill_installer_session(process):
+    """Kill every process in the installer's session.
+
+    OldUnreal runs each step under ``set -m``, so a stalled helper such as
+    ``ucc-bin decompress`` sits in its own process group; killing only the
+    installer's group would leave it running.
+    """
+
+    if hasattr(os, "getsid"):
+        for _ in range(50):
+            members = [pid for pid in _session_members(process.pid) if pid != os.getpid()]
+            if not members:
+                break
+            for pid in members:
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except OSError:
+                    continue
+            time.sleep(0.1)
+    else:
         process.kill()
-    process.wait()
+    try:
+        process.communicate(timeout=30)
+    except (sp.TimeoutExpired, ValueError, OSError):
+        process.wait()
 
 
 def _run_ut99_installer(argv, env):
@@ -115,12 +151,16 @@ def _run_ut99_installer(argv, env):
         try:
             process.communicate("y\n", timeout=UT99_INSTALLER_TIMEOUT_SECONDS)
         except sp.TimeoutExpired:
-            _kill_installer_group(process)
+            _kill_installer_session(process)
             print(
                 "UT99 installer did not finish within %ss (attempt %s of %s)"
                 % (UT99_INSTALLER_TIMEOUT_SECONDS, attempt, UT99_INSTALLER_ATTEMPTS)
             )
             continue
+        except BaseException:
+            # Its own session does not receive the terminal's Ctrl-C.
+            _kill_installer_session(process)
+            raise
         if process.returncode:
             raise sp.CalledProcessError(process.returncode, argv)
         return
