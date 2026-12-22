@@ -1,6 +1,5 @@
 """Test-only frozen entry point for the maintained installation image guard."""
 import json
-import os
 from pathlib import Path
 import sys
 import time
