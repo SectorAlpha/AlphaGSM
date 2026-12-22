@@ -47,21 +47,37 @@ def test_windows_launch_verifies_publisher_on_the_sealed_snapshot_not_the_mutabl
 
 def test_windows_launch_passes_only_the_readonly_sealed_copy_to_the_verifier(tmp_path,monkeypatch):
     import os
+    import stat
     from core.qa.providers import windows_sandbox as wsb
     source=tmp_path/'input';source.mkdir();artifact=source/'AlphaGSM.exe';artifact.write_bytes(b'fixture')
     digest=hashlib.sha256(b'fixture').hexdigest();profiles=tmp_path/'profiles';verified=[];launched=[]
     def verifier(path):
-        path=Path(path);verified.append((path,path.read_bytes(),os.access(path,os.W_OK)));return 'b'*40
+        path=Path(path);verified.append((path,path.read_bytes(),os.name=='nt' and 0o444 or stat.S_IMODE(path.stat().st_mode)));return 'b'*40
     monkeypatch.setattr(wsb,'detect_support',lambda:dict(status='available'))
     monkeypatch.setattr(wsb,'signature_thumbprint',verifier)
     monkeypatch.setattr(wsb,'launch_profile',lambda path: launched.append(Path(path).read_text()))
     result=wsb.launch(source,artifact.name,digest,'b'*40,2048,profile_directory=profiles)
     sealed=profiles/(result['profileId']+'-input')/artifact.name
     assert [entry[0].resolve() for entry in verified]==[sealed.resolve()]
-    assert verified[0][1]==b'fixture' and (os.name=='nt' or verified[0][2] is False)
+    assert verified[0][1]==b'fixture' and verified[0][2]==0o444
     assert str(sealed.parent) in launched[0]
     wsb.cleanup_profile(result['profileId'],profile_directory=profiles)
     assert artifact.read_bytes()==b'fixture'
+
+
+def test_windows_launch_rejects_a_sealed_snapshot_changed_during_signature_check(tmp_path,monkeypatch):
+    import os
+    from core.qa.providers import windows_sandbox as wsb
+    source=tmp_path/'input';source.mkdir();artifact=source/'AlphaGSM.exe';artifact.write_bytes(b'fixture')
+    digest=hashlib.sha256(b'fixture').hexdigest();profiles=tmp_path/'profiles';launches=[]
+    def mutating_verifier(path):
+        os.chmod(path,0o644);Path(path).write_bytes(b'swapped');return 'b'*40
+    monkeypatch.setattr(wsb,'detect_support',lambda:dict(status='available'))
+    monkeypatch.setattr(wsb,'signature_thumbprint',mutating_verifier)
+    monkeypatch.setattr(wsb,'launch_profile',lambda path: launches.append(path))
+    with pytest.raises(ValueError):
+        wsb.launch(source,artifact.name,digest,'b'*40,2048,profile_directory=profiles)
+    assert not launches and list(profiles.iterdir())==[]
 
 
 def test_windows_launch_profile_keeps_installer_readonly_and_reports_unknown_quotas(tmp_path,monkeypatch):

@@ -117,9 +117,14 @@ alphagsm qa windows-launch --input 'C:\AlphaGSM-QA-Input' --artifact AlphaGSM.ex
 ```
 
 The owner supplies the exact trusted release digest and publisher certificate
-thumbprint. Windows Authenticode must validate its signature/chain. The launcher
-copies only those approved bytes into a private read-only input snapshot, disables
-redirection/networking by default and starts the native Sandbox client. A launched
+thumbprint. The launcher copies the input into a private read-only snapshot, then
+requires Windows Authenticode to validate the signature/chain and approved
+publisher on that snapshot, and re-confirms its digest, so the bytes checked are
+the bytes Sandbox launches. It disables redirection/networking by default and
+starts the native Sandbox client. On Windows the snapshot's read-only state is a
+file attribute, not an access-control boundary: another process running as the
+same Windows user could still change it after the checks, so run the launcher
+from an account that runs no untrusted software. A launched
 client is not a completed GUI or isolation acceptance test: CPU, disk and lease
 remain unknown and RAM remains requested. At most four retained input profiles
 are admitted. After closing Sandbox, remove the printed profile ID's owned input
