@@ -73,9 +73,14 @@ the operating system's socket-path length limit.
 
 The state directory contains an administrative `owner.sock` and a dedicated
 `clients/control.sock`. State directories are 0700; SQLite files and sockets are
-0600. Mount only the **clients directory** into client containers, with a user
-that can connect to its socket. A read-only bind mount still permits Unix socket
-connections. Matching the owner's UID never grants owner protocol authority.
+0600, and the broker refuses to start if either directory allows group or other
+access. Only the owner's own Unix user can connect to either socket, so a separate
+account cannot be given access to the client socket. Reach it in one of two ways:
+a container that runs as the owner's UID with only the **clients directory**
+mounted, or the forced-command SSH key described under SSH and recovery. A
+read-only bind mount still permits Unix socket connections. The owner socket stays
+out of reach because it is not mounted, or because the forced command fixes the
+socket path, not because of the UID.
 Never mount the private state, owner socket or Docker socket into a delegated
 client. The OS owner and anyone able to read owner state remain trusted.
 
@@ -193,12 +198,18 @@ credentials. A dedicated SSH identity also needs server-side restrictions to
 remove shell authority. An OpenSSH authorized-key example is:
 
 ```text
-restrict,command="/usr/local/bin/alphagsm control request --socket /run/alphagsm-clients/control.sock" ssh-ed25519 PUBLIC_KEY
+restrict,command="/usr/local/bin/alphagsm control request --socket /home/OWNER/.local/state/alphagsm/control/clients/control.sock" ssh-ed25519 PUBLIC_KEY
 ```
 
-Provision that account's socket access explicitly, without owner state or Docker
-access. The owner must verify the SSH server supports these options. A normal
-full-shell SSH key keeps its shell authority independently of the grant.
+Add this line to the **owner's** `authorized_keys`, with the tester's public key
+and the real client socket path. The sockets accept only the owner's Unix user,
+so a separate SSH account cannot connect. The forced command is what keeps this
+key away from the owner socket: OpenSSH runs it whatever command the client asks
+for, so the key can reach only the client socket. Never give a tester a key
+without `restrict,command=`, because that is a full shell as the owner with
+owner-socket and Docker access. The owner must verify the SSH server supports
+these options. A normal full-shell SSH key keeps its shell authority
+independently of the grant.
 
 If a managed job crashes after changing Docker but before saving its identity,
 the owner inspects the runtime and calls `resource.reconcile` with `resourceId`.
