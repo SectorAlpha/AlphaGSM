@@ -6,6 +6,12 @@ server support, CI, packaging, or workflow defaults.
 Historical detail lives in git history. Keep this file focused on release-facing notes and
  high-level milestones.
 
+2026-12-23
+- Security: CI and manually dispatched image builds no longer move the `:latest` tag of runtime images that Docker-backend servers pull. Only the default-branch runtime image workflow does, so an unreviewed branch cannot replace the images users run.
+- Security: backup targets and exclusions must be relative paths inside the server folder, so they can no longer pass options such as `-TT` to zip. Restores refuse archives with escaping entries, entries under archived symlinks, or paths that would write through a symlink already in the server folder.
+- Security: tmux logging shell-quotes its log path, server names can no longer start with `-` or contain control characters, and `activate` refuses names cron would run as shell code.
+- Security: the Terraria/TShock nested release tar is extracted with the stdlib `data` filter and refuses links, devices and entries outside the download.
+
 2026-12-22
 - CI: the frozen delegated-control check installs the hash-locked update verifier before building, since every frozen binary now bundles it.
 - Self-update: refuse to install an authenticated release that is not strictly newer than the running build on Linux and macOS too, so a development or CI build can no longer replace itself with an older release.
