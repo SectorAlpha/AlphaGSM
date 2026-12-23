@@ -14,12 +14,26 @@ Historical detail lives in git history. Keep this file focused on release-facing
 - Docs: add docs/releases/chain-of-trust.md, a diagram of who signs and checks each download, what each compromise breaks, and the known gaps.
 - Release: dry runs on master no longer run the attest-and-publish job, so only a requested publication can mint release proof that updaters accept.
 - Self-update: reject stale or concurrent replacements with persistent OS locking and running-image identity checks.
+- QA: add executable libvirt UUID/block-volume VM operations, cloud-init/guest-agent candidate transfer and a default-folder Minecraft tester; live KVM acceptance requires a dedicated runner.
+- QA: gate native Windows Sandbox installer launch on artifact identity and Authenticode publisher proof; report unproven quotas and preserve original downloads during profile cleanup.
+- SteamCMD: retry a Workshop item that Steam reports as Busy, up to the existing attempt limit with a longer delay; other errors still fail at once.
+- Tests: accept a Wreckfest console prompt redrawn between a track row's indent and its identifier in the native Workshop registry proof; the identifier itself must still match exactly.
+- QA: verify the Windows Sandbox installer's Authenticode publisher on the sealed read-only snapshot that is launched, then re-confirm its digest, so a mutable original input cannot satisfy the gate.
+- QA: clean up each generated Windows Sandbox file independently after a refused or failed launch, so a locked installer snapshot no longer hides the original error; the cleanup failure is kept as a note.
+- Control: match a managed server's container name literally; Docker treats the name filter as a regular expression, so a `.` in one server's name could bind another server's container to the delegated resource.
+- Control: authorize a queued lifecycle job again when it starts, so a grant revoked, client revoked or grant expired while the job waited no longer lets it run.
+- QA: open installer and helper binaries in binary mode, so the Windows C runtime cannot translate CRLF or stop at 0x1A while hashing or copying them.
+- Docs: add a plain-language tester quickstart (docs/qa-quickstart.md) covering restricted hosted access, the sandbox lanes that are not ready yet, and what to report.
+- Docs: add an access and isolation diagram to docs/delegated-control.md.
 
 2026-12-21
 - CI now grants the reusable binary checks read access to Actions and limits runtime image jobs to the same Actions access.
 - Binary builds use short paths and native Perl on Windows ARM64 and statically link OpenSSL for the Intel Mac verifier.
 - Self-update: reject replayed releases against the updater executable version and verify pinned release proof in every native acceptance target.
 - Self-update: authenticate release manifests with public Sigstore provenance and reverify deferred Windows replacement proof before installing.
+- QA: bound Engine response streaming, keep expired live runs visible past retained history, and use an independent pinned static observer before candidate execution.
+- QA: add strict sandbox manifests, bounded redacted reports, owned container leases, publisher-proof policy and Windows Sandbox profile generation; unavailable VM/native GUI acceptance remains explicit.
+- Add delegated container control with expiring grants, explicit narrower sharing, isolated owner/client sockets and exact runtime identity checks.
 - EXFIL: stream the game listener message promptly in Docker so readiness checks do not wait for unrelated log output.
 - 7 Days to Die: test disposable Steam servers without an Epic login and require a loaded world and an A2S reply on the selected port.
 - SteamCMD: resume observed interrupted HLDS partial-validation downloads with the same mod and folder, bounded retries and explicit success required.

@@ -119,7 +119,7 @@ def assert_workshop_loaded(log_text):
         # The native prompt may redraw inside a stock row or after its closing parenthesis.
         # Keep reading that row without repairing it: the requested event must
         # still appear later as its exact, unmodified native identifier.
-        row = re.fullmatch(r"[ \t]*>?[ \t]+([A-Za-z0-9_-]+(?:>[A-Za-z0-9_-]*)?)[ \t]+\(([^()\r\n]+)\)>?[ \t]*", line)
+        row = re.fullmatch(r"(?:[ \t]*>?[ \t]+|[ \t]+>)([A-Za-z0-9_-]+(?:>[A-Za-z0-9_-]*)?)[ \t]+\(([^()\r\n]+)\)>?[ \t]*", line)
         if row is None:
             break
         assert row_count < 1024, "Native Tracks: registry exceeds 1024 rows"

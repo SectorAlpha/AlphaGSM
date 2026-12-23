@@ -626,3 +626,14 @@ directory belong on https://sector-alpha.net/.
 
 Use the owner dashboard and `alphagsm agent replace-credential reporting` or
 `management` for independent key rotation; enter secrets only at hidden prompts.
+
+### Limited access for apps and containers
+
+[Delegated container control](docs/delegated-control.md) grants selected lifecycle
+and log actions on Linux nodes without sharing the Docker socket. Desktop and
+development tools use the same versioned stdin JSON protocol.
+
+
+For disposable testing, see the [QA sandbox tester guide](docs/qa-sandbox.md).
+The offline CLI lane observes container limits before running candidate commands;
+full VM Minecraft and native Windows Sandbox acceptance require prepared runners.

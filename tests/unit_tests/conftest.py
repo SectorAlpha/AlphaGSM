@@ -106,6 +106,8 @@ def desktop_cli_responses():
             return CompletedProcess(args, 0, "Mod configuration", "")
         if args in (("--version",), ("--help",)):
             return CompletedProcess(args, 0, "AlphaGSM test", "")
+        if args == ("control", "capabilities"):
+            return CompletedProcess(args, 0, json.dumps({"protocolVersion": 1, "delegation": True, "nodeRuntime": ["linux"]}), "")
         assert args[0] == "desktop"
         if args[1] == "mod-state":
             sources = ["workshop", "workshop-collection"]

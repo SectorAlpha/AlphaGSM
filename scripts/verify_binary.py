@@ -243,6 +243,9 @@ def verify_desktop_protocol(runner, version):
     def read(*args):
         return json.loads(runner.run("desktop", *args).stdout)
 
+    control = json.loads(runner.run("control", "capabilities").stdout)
+    assert control["protocolVersion"] == 1 and control["delegation"] is True
+    assert control["nodeRuntime"] == ["linux"]
     capabilities = read("capabilities")
     assert capabilities["protocolVersion"] == 1 and version == "AlphaGSM " + capabilities["alphaGsmVersion"]
     required = {"catalog", "connection", "first-start", "game-requirements", "mod-state", "module-commands", "settings"}

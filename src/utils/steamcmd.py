@@ -138,6 +138,8 @@ STEAMCMD_RETRY_DELAY_SECONDS = 2
 STEAMCMD_RETRY_DELAY_RECONFIG_SECONDS = 5
 # Steam's connection managers can refuse logins for a short while.
 STEAMCMD_RETRY_DELAY_CONNECT_SECONDS = 15
+# Steam reports k_EResultBusy when a Workshop item is temporarily throttled.
+STEAMCMD_WORKSHOP_BUSY_RETRY_DELAY_SECONDS = 15
 _KNOWN_BARE_STATE_202_FLAKE_APP_IDS = frozenset(
     {"232130", "294420", "346680", "418480", "746200"}
 )
@@ -314,6 +316,12 @@ def _steamcmd_should_retry(output, app_id, returncode):
     ):
         return True
     return False
+
+
+def _workshop_item_busy(output, workshop_item_id):
+    """Recognize Steam's transient Busy result for this item and no other error."""
+    busy = "ERROR! Download item {} failed (Busy).".format(workshop_item_id)
+    return busy in output and "ERROR!" not in output.replace(busy, "")
 
 
 def _get_login_args(steam_anonymous_login_possible):
@@ -574,10 +582,12 @@ def download_workshop_item(path, workshop_app_id, workshop_item_id, steam_anonym
                 "An entitled Steam account may be required.\n" + proc.stdout
             )
             break
-        if not _steamcmd_should_retry(proc.stdout, workshop_app_id, proc.returncode):
+        busy = _workshop_item_busy(proc.stdout, workshop_item_id)
+        if not busy and not _steamcmd_should_retry(proc.stdout, workshop_app_id, proc.returncode):
             break
         if attempt + 1 < STEAMCMD_RETRIES:
-            retry_delay = _steamcmd_retry_delay(proc.stdout, workshop_app_id)
+            retry_delay = (STEAMCMD_WORKSHOP_BUSY_RETRY_DELAY_SECONDS if busy
+                           else _steamcmd_retry_delay(proc.stdout, workshop_app_id))
             print(
                 "SteamCMD did not complete workshop download cleanly, retrying in %ss..."
                 % (retry_delay,)

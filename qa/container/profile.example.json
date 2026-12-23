@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "provider": "container",
+  "runId": "qa-offline-cli",
+  "game": "cli-smoke",
+  "network": "none",
+  "requireRootless": true,
+  "image": {"reference": "sha256:REPLACE_WITH_OWNED_LOCAL_BUILD_IMAGE_ID", "proof": "local-build"},
+  "limits": {"cpu": 1, "memoryMiB": 512, "diskMiB": 256, "processes": 64, "leaseSeconds": 120, "logBytes": 65536},
+  "mandatory": ["cpu", "memory", "disk", "processes", "lease", "mounts", "network", "rootless"]
+}
