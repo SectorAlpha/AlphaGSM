@@ -14,8 +14,8 @@ After the publishing workflow change has been reviewed and merged:
 4. Enable **Publish after all validation succeeds**, then run the workflow.
 
 Leaving Publish disabled performs a build-only dry run, including verification
-of all six target asset sets. Dry runs can use a review branch and create neither
-release nor tag. Manual publication from a review branch or tag ref is rejected.
+of all six target asset sets. Dry runs can use a review branch, never create
+release proof, and create neither release nor tag. Manual publication from a review branch or tag ref is rejected.
 A maintainer can still push a matching `vMAJOR.MINOR.PATCH` tag whose commit belongs
 to the default branch's history; tag-triggered publishing uses the same gates.
 

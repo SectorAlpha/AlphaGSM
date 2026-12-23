@@ -12,6 +12,7 @@ Historical detail lives in git history. Keep this file focused on release-facing
 - Runtime images: add `src/core/image_trust.py`, which verifies a published GHCR runtime image's signed SLSA provenance anonymously, with no GitHub login, and prints the digest to pull. See docs/verify-runtime-images.md.
 - SteamCMD: retry an install after 15 seconds when Steam refuses the connection before any download starts ("FAILED (Try another CM)"), within the existing three attempts. Any other error still fails at once.
 - Docs: add docs/releases/chain-of-trust.md, a diagram of who signs and checks each download, what each compromise breaks, and the known gaps.
+- Release: dry runs on master no longer run the attest-and-publish job, so only a requested publication can mint release proof that updaters accept.
 - Self-update: reject stale or concurrent replacements with persistent OS locking and running-image identity checks.
 
 2026-12-21

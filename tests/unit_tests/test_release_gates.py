@@ -21,3 +21,13 @@ def test_binary_evidence_uploads_only_verifier_owned_outputs():
     assert 'include-hidden-files: true' not in evidence
     assert '*.secrets.json' not in evidence
     assert 'path: binary-evidence/' not in evidence
+
+
+def test_dry_runs_never_attest_or_publish():
+    text = Path('.github/workflows/release.yml').read_text()
+    publish = text.split('\n  publish:\n', 1)[1]
+    condition = publish.split('\n', 1)[0].strip()
+    # The whole job condition, not a substring: a default-branch dry run must
+    # not mint release proof that updaters would accept.
+    assert condition == "if: needs.version.outputs.publish == 'true'"
+    assert publish.index(condition) < publish.index('actions/attest-build-provenance@')

@@ -108,9 +108,9 @@ jobs:
           PUBLISH_RELEASE: ${{ needs.version.outputs.publish }}
         run: |
           echo "Validated all six native target archives for $RELEASE_VERSION." >> "$GITHUB_STEP_SUMMARY"
-          echo "Publication requested: $PUBLISH_RELEASE. Dry runs never create a release or tag." >> "$GITHUB_STEP_SUMMARY"
+          echo "Publication requested: $PUBLISH_RELEASE. Dry runs never attest, create a release or tag." >> "$GITHUB_STEP_SUMMARY"
   publish:
-    if: needs.version.outputs.publish == 'true' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    if: needs.version.outputs.publish == 'true'
     needs: [version, validate, build, stage]
     runs-on: ubuntu-24.04
     concurrency:
