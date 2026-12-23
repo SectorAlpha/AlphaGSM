@@ -195,6 +195,22 @@ cp alphagsm.conf-template alphagsm.conf
 
 For most people, the default config is fine to start with.
 
+On Windows, run a source checkout from PowerShell with `alphagsm.ps1`. It takes
+the same arguments as `./alphagsm` and works in Windows PowerShell 5.1 and
+PowerShell 7:
+
+```powershell
+python -m pip install -r requirements.txt
+Copy-Item alphagsm.conf-template alphagsm.conf
+.\alphagsm.ps1 mymc create minecraft.vanilla
+.\alphagsm.ps1 mymc info --json | ConvertFrom-Json
+```
+
+It uses the active virtual environment, `.venv`, or `python` on your PATH
+(Python 3.10+), and keeps AlphaGSM's output and exit code. Quote a bare `--`
+and numbers with leading zeros, because PowerShell reads those itself. The
+standalone `alphagsm.exe` needs no wrapper.
+
 ### 3. Create a server
 
 Minecraft:
