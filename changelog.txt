@@ -6,6 +6,9 @@ server support, CI, packaging, or workflow defaults.
 Historical detail lives in git history. Keep this file focused on release-facing notes and
  high-level milestones.
 
+2026-12-23
+- Security: bump pins flagged by Dependabot: dnspython 2.9.2 on Python 3.11+ (CPU/memory exhaustion fixes, also in the hash-locked release verifier), pytest 9.0.3 (tmpdir handling), pylint 4.0.9 (pickle cache deserialisation) and setuptools 84.1.0 for builds. Python 3.10 keeps dnspython 2.7.0 because no patched release supports it.
+
 2026-12-22
 - CI: the frozen delegated-control check installs the hash-locked update verifier before building, since every frozen binary now bundles it.
 - Self-update: refuse to install an authenticated release that is not strictly newer than the running build on Linux and macOS too, so a development or CI build can no longer replace itself with an older release.

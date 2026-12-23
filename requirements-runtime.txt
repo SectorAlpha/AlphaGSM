@@ -1,5 +1,8 @@
 python-crontab==3.3.0
 html5lib==1.1
-dnspython==2.7.0
+# dnspython 2.9.2 fixes GHSA CPU/memory exhaustion bugs but needs Python 3.11+.
+# Python 3.10 has no patched release, so it keeps the last compatible version.
+dnspython==2.9.2; python_version >= "3.11"
+dnspython==2.7.0; python_version < "3.11"
 
 jsonschema==4.25.1
