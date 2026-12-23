@@ -1,0 +1,94 @@
+name: QA sandbox boundaries
+on:
+  pull_request:
+    paths: ['src/core/qa/**', 'tests/unit_tests/core/test_control_qa*', 'tests/backend_integration_tests/test_qa*', '.github/workflows/qa-sandbox.yml', 'qa/**', 'requirements*.txt', 'src/core/__init__.py', 'alphagsm']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: qa-sandbox-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+jobs:
+  policy:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: python -m pip install -r requirements.txt
+      - run: python -m pytest -q tests/unit_tests/core/test_control_qa*.py
+        env: {PYTHONPATH: '.:src'}
+  offline-container:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: python -m pip install -r requirements.txt
+      - run: docker build -t alphagsm-qa-local -f qa/container/Dockerfile .
+      - name: Prepare independent static observer input
+        run: |
+          docker build -t alphagsm-qa-observer qa/observer
+          observer_container=$(docker create alphagsm-qa-observer)
+          trap 'docker rm -f "$observer_container"' EXIT
+          docker cp "$observer_container:/bin/busybox" "$RUNNER_TEMP/qa-observer-busybox"
+          chmod 555 "$RUNNER_TEMP/qa-observer-busybox"
+          echo "ALPHAGSM_QA_OBSERVER=$RUNNER_TEMP/qa-observer-busybox" >> "$GITHUB_ENV"
+          echo "ALPHAGSM_QA_OBSERVER_SHA256=$(sha256sum "$RUNNER_TEMP/qa-observer-busybox" | cut -d ' ' -f 1)" >> "$GITHUB_ENV"
+      - run: python -m pytest -q --capture=tee-sys tests/backend_integration_tests/test_qa_container.py
+        env:
+          PYTHONPATH: '.:src'
+          ALPHAGSM_RUN_QA_CONTAINER: '1'
+          ALPHAGSM_QA_REPORT_DIR: ${{ runner.temp }}/qa-reports
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qa-container-boundary-evidence
+          path: ${{ runner.temp }}/qa-reports/*.jsonl
+          if-no-files-found: error
+          retention-days: 7
+  virtualization-availability:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: python -m pip install -r requirements.txt
+      - name: Record unavailable dedicated acceptance lanes
+        run: |
+          mkdir -p evidence
+          python alphagsm qa availability > evidence/virtualization.jsonl
+          echo '### VM and Windows Sandbox acceptance: unavailable' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Hosted policy tests are not live VM or native GUI acceptance.' >> "$GITHUB_STEP_SUMMARY"
+        env: {PYTHONPATH: '.:src'}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qa-unavailable-virtualization-evidence
+          path: evidence/virtualization.jsonl
+          retention-days: 7
+  offline-minecraft-tester:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: python -m pip install -r requirements.txt
+      - run: docker build -t alphagsm-qa-minecraft-tester -f qa/libvirt/tester.Dockerfile .
+      - run: python -m pytest -q --capture=tee-sys tests/backend_integration_tests/test_qa_guest_minecraft.py
+        env:
+          PYTHONPATH: '.:src'
+          ALPHAGSM_RUN_QA_MINECRAFT_TESTER: '1'
+          ALPHAGSM_QA_REPORT_DIR: ${{ runner.temp }}/qa-minecraft-reports
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qa-offline-minecraft-tester-evidence
+          path: ${{ runner.temp }}/qa-minecraft-reports/*.jsonl
+          if-no-files-found: error
+          retention-days: 7

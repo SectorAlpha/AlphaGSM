@@ -14,6 +14,7 @@ import builtins
 from collections import deque
 import copy
 import contextvars
+import contextlib
 import ctypes
 import ipaddress
 import json
@@ -1099,6 +1100,7 @@ def _current_container_bind_mounts():
             stderr=sp.STDOUT,
             shell=False,
             text=True,
+            timeout=15,
         )
     except (OSError, sp.SubprocessError):
         return []
@@ -2022,6 +2024,7 @@ def _inspect_container_network_value(container_name, field):
             stderr=sp.STDOUT,
             shell=False,
             text=True,
+            timeout=15,
         )
     except (OSError, sp.SubprocessError):
         return ""
@@ -3479,6 +3482,9 @@ class ContainerRuntime(BaseRuntime):
     def _run_check_output(command, text=False):
         """Execute a Docker CLI command and return its output."""
 
+        delegated = _DELEGATED_RUNTIME.get()
+        if delegated is not None:
+            return delegated.execute_docker(command, text=text)
         try:
             return sp.check_output(
                 command,
@@ -3803,9 +3809,27 @@ class ContainerRuntime(BaseRuntime):
         return result.stdout + result.stderr
 
 
+_DELEGATED_RUNTIME = contextvars.ContextVar("alphagsm_delegated_runtime", default=None)
+
+
+@contextlib.contextmanager
+def delegated_runtime(runtime):
+    """Bind core lifecycle and platform checks to a verified resource adapter."""
+    token = _DELEGATED_RUNTIME.set(runtime)
+    try:
+        yield
+    finally:
+        _DELEGATED_RUNTIME.reset(token)
+
+
 def get_runtime(server):
     """Return the active runtime for *server*."""
 
+    delegated = _DELEGATED_RUNTIME.get()
+    if delegated is not None:
+        if server.name != delegated.server_name:
+            raise RuntimeError("Delegated runtime identity mismatch")
+        return delegated
     runtime_name = resolve_runtime_metadata(server).get("runtime", "process")
     if runtime_name == "docker":
         return ContainerRuntime()

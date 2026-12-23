@@ -402,6 +402,58 @@ def test_workshop_access_denied_fails_without_retry(tmp_path, monkeypatch):
     assert len(calls) == 1
 
 
+def test_workshop_item_busy_is_retried_with_a_bounded_delay(tmp_path, monkeypatch):
+    content = tmp_path / "steamapps/workshop/content/393380/10"
+    outputs = ["ERROR! Download item 10 failed (Busy).\n", "ERROR! Download item 10 failed (Busy).\n", None]
+    calls, sleeps = [], []
+    monkeypatch.setattr(steamcmd_module, "install_steamcmd", lambda: None)
+    monkeypatch.setattr(steamcmd_module.time, "sleep", sleeps.append)
+
+    def run(*args, **kwargs):
+        calls.append(args[0])
+        output = outputs[len(calls) - 1]
+        if output is None:
+            content.mkdir(parents=True)
+            (content / "mod.pak").write_bytes(b"mod")
+            output = f'Success. Downloaded item 10 to "{content}" (3 bytes)\n'
+        return sp.CompletedProcess(args[0], 0, output)
+
+    monkeypatch.setattr(steamcmd_module.sp, "run", run)
+    assert steamcmd_module.download_workshop_item(tmp_path, 393380, 10, True) == str(content)
+    assert len(calls) == 3
+    assert sleeps == [steamcmd_module.STEAMCMD_WORKSHOP_BUSY_RETRY_DELAY_SECONDS] * 2
+
+
+def test_workshop_item_busy_stops_at_the_retry_limit(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(steamcmd_module, "install_steamcmd", lambda: None)
+    monkeypatch.setattr(steamcmd_module.time, "sleep", lambda _: None)
+
+    def busy(*args, **kwargs):
+        calls.append(args[0])
+        return sp.CompletedProcess(args[0], 0, "ERROR! Download item 10 failed (Busy).\n")
+
+    monkeypatch.setattr(steamcmd_module.sp, "run", busy)
+    with pytest.raises(sp.CalledProcessError) as error:
+        steamcmd_module.download_workshop_item(tmp_path, 393380, 10, True)
+    assert len(calls) == steamcmd_module.STEAMCMD_RETRIES
+    assert "(Busy)" in error.value.output
+
+
+@pytest.mark.parametrize("output", [
+    "ERROR! Download item 11 failed (Busy).\n",
+    "ERROR! Download item 10 failed (Busy).\nERROR! Failed to write content: disk full\n",
+])
+def test_workshop_busy_for_another_item_or_with_other_errors_is_not_retried(tmp_path, monkeypatch, output):
+    calls = []
+    monkeypatch.setattr(steamcmd_module, "install_steamcmd", lambda: None)
+    monkeypatch.setattr(steamcmd_module.time, "sleep", lambda _: None)
+    monkeypatch.setattr(steamcmd_module.sp, "run", lambda *a, **kw: calls.append(a[0]) or sp.CompletedProcess(a[0], 0, output))
+    with pytest.raises(sp.CalledProcessError):
+        steamcmd_module.download_workshop_item(tmp_path, 393380, 10, True)
+    assert len(calls) == 1
+
+
 @pytest.mark.parametrize("app_id,item_id", [(0, 10), (550, "10 +quit"), (2**32, 10), (550, 0)])
 def test_workshop_invalid_ids_fail_before_install(tmp_path, monkeypatch, app_id, item_id):
     monkeypatch.setattr(steamcmd_module, "install_steamcmd", lambda: pytest.fail("must validate first"))

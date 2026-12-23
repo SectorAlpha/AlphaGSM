@@ -86,6 +86,12 @@ alphagsm mysevenday mod cleanup
 - Module name: `sevendaystodie`
 - Default port: 26900
 - AlphaGSM readiness for 7DTD follows the game's real `output_log__*.txt` file in the install root rather than the screen log.
+- Smoke and integration tests use a disposable Steam/LAN configuration. They
+  require `INF StartGame done` and a Steam A2S response on the selected port.
+  These tests do not cover Epic Online Services (EOS) login or console crossplay.
+  AlphaGSM leaves the installed `platform.cfg` unchanged during normal use.
+  If startup ends with `Failed initializing cross platform user`, check the
+  preceding EOS login messages in the game log before changing the network ports.
 - `query`, `info`, and `info --json` now validate against 7DTD's live A2S listener on the managed main port.
 - AlphaGSM claims the full derived port set before either process or Docker
   launch and publishes the same set in Docker.

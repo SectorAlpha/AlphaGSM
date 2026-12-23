@@ -102,6 +102,7 @@ def test_native_tracks_section_accepts_ansi_terminal_formatting():
     ('>Tracks:', '    stock_event (STOCK EVENT)'),
     ('Trac>ks:', '    stock_event (STOCK EVENT)'),
     ('Tracks:', '>    stock_event (STOCK EVENT)'),
+    ('Tracks:', '    >bigstadium_figure_8 (MADMAN STADIUM - FIGURE 8)'),
     ('Tracks:', '    stock_event (STOCK > EVENT)'),
     ('Tracks:', '    bigstadium_figure_8 (MADMAN STADIUM - FIGURE 8>)'),
     ('Tracks:', '    bigstadium_>figure_8 (MADMAN STADIUM - FIGURE 8)'),

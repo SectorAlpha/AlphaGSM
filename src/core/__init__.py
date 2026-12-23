@@ -4,5 +4,5 @@ import sys
 
 # The update worker needs no profile. The desktop protocol selects its explicit
 # first-start config before importing the server module that reads those paths.
-if sys.argv[1:2] not in (["--_complete-self-update"], ["desktop"]):
+if sys.argv[1:2] not in (["--_complete-self-update"], ["desktop"], ["qa"]):
     from .main import *
