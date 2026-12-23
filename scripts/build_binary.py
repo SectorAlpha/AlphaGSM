@@ -3,11 +3,14 @@
 
 import argparse
 import hashlib
+import importlib.metadata
 from pathlib import Path
 import os
+import re
 import shutil
 import subprocess as sp
 import sys
+import tempfile
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DIST_DIR = REPO_ROOT / "dist-binary"
@@ -45,7 +48,7 @@ def collect_runtime_data():
     return resources
 
 
-def pyinstaller_arguments():
+def pyinstaller_arguments(*, version_file=None):
     """Return the complete, platform-independent standalone build specification."""
     args = [
         str(REPO_ROOT / "alphagsm"), "--noconfirm", "--clean", "--onefile",
@@ -53,8 +56,25 @@ def pyinstaller_arguments():
         "--workpath", str(BUILD_DIR), "--specpath", str(BUILD_DIR),
         "--paths", str(REPO_ROOT / "src"),
     ]
+    if version_file is not None:
+        args.extend(["--version-file", str(version_file)])
     for package in (*PACKAGES, "dns"):
         args.extend(["--collect-submodules", package])
+    # Collect non-code roots/TUF bootstrap data and every verifier import seam.
+    args.extend(['--collect-all', 'sigstore', '--collect-all', 'tuf'])
+    try:
+        from scripts.release_trust_dependencies import distributions
+        dependencies = distributions()
+    except importlib.metadata.PackageNotFoundError:
+        # Inspection on Python 3.10 source installs remains supported. main()
+        # requires the complete release verifier before actually building.
+        dependencies = {}
+    mapping = importlib.metadata.packages_distributions()
+    for name in dependencies:
+        args.extend(['--copy-metadata', name])
+    for package, owners in mapping.items():
+        if any(owner.lower().replace('_', '-') in dependencies for owner in owners):
+            args.extend(['--collect-all', package])
     for source, destination in collect_runtime_data():
         args.extend(["--add-data", f"{source}{os.pathsep}{destination}"])
     # Factorio is an unsupported placeholder whose import deliberately raises
@@ -64,6 +84,29 @@ def pyinstaller_arguments():
     if identity:
         args.extend(["--codesign-identity", identity])
     return args
+
+
+def write_windows_version_file(version, destination):
+    """Write an injection-safe PyInstaller PE resource for release and CI builds."""
+    match = re.fullmatch(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:\.(0|[1-9][0-9]*))?(?:-[A-Za-z0-9][A-Za-z0-9.-]*)?', version)
+    if match is None:
+        raise ValueError('Windows product version must be a numeric release or CI version.')
+    numeric = tuple(int(part or '0') for part in match.groups())
+    if any(part > 65535 for part in numeric):
+        raise ValueError('Windows file version components must fit unsigned 16-bit fields.')
+    strings = {'CompanyName': 'SectorAlpha', 'FileDescription': 'AlphaGSM game server manager',
+               'FileVersion': '.'.join(map(str, numeric)), 'InternalName': 'alphagsm',
+               'OriginalFilename': 'alphagsm.exe', 'ProductName': 'AlphaGSM', 'ProductVersion': version}
+    entries = ',\n'.join('StringStruct(%r, %r)' % item for item in strings.items())
+    text = (
+        'VSVersionInfo(ffi=FixedFileInfo(filevers=%r, prodvers=%r, mask=0x3f, flags=0, '
+        'OS=0x40004, fileType=0x1, subtype=0, date=(0, 0)), '
+        'kids=[StringFileInfo([StringTable(\'040904B0\', [%s])]), '
+        'VarFileInfo([VarStruct(\'Translation\', [1033, 1200])])])\n'
+    ) % (numeric, numeric, entries)
+    destination = Path(destination)
+    destination.write_text(text, encoding='utf-8')
+    return destination
 
 
 def parse_args():
@@ -151,6 +194,10 @@ def stage_release_artifact(binary_path, release_dir, artifact_name=None):
 def main():
     from PyInstaller.__main__ import run as pyinstaller_run
 
+    # Running the script directly does not put the repository root on sys.path.
+    sys.path.insert(0, str(REPO_ROOT))
+    from scripts.release_trust_dependencies import distributions
+    distributions()  # Missing verification dependencies must fail the build.
     args = parse_args()
     version = resolve_version(args.version)
     previous_build_version = BUILD_VERSION_FILE.read_text(encoding="utf-8")
@@ -167,7 +214,12 @@ def main():
         # collect_submodules runs while the spec is evaluated, before Analysis
         # applies --paths. Make our packages visible during that discovery too.
         sys.path.insert(0, str(REPO_ROOT / "src"))
-        pyinstaller_run(pyinstaller_arguments())
+        # Keep the resource outside --clean's work directory until the build ends.
+        with tempfile.TemporaryDirectory(prefix='alphagsm-version-resource-') as temporary:
+            version_file = None
+            if sys.platform.startswith('win'):
+                version_file = write_windows_version_file(version, Path(temporary)/'version-info.txt')
+            pyinstaller_run(pyinstaller_arguments(version_file=version_file))
         binary_name = "alphagsm.exe" if sys.platform.startswith("win") else "alphagsm"
         binary_path = DIST_DIR / binary_name
         if not binary_path.exists():

@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "registry": "ghcr.io",
+  "namespace": "sectoralpha",
+  "imageName": "alphagsm-{family}-runtime",
+  "families": ["java", "quake-linux", "service-console", "simple-tcp", "steamcmd-linux", "wine-proton", "docker"],
+  "repository": "SectorAlpha/AlphaGSM",
+  "issuer": "https://token.actions.githubusercontent.com",
+  "workflow": ".github/workflows/build-runtime-family-images.yml",
+  "branch": "refs/heads/master",
+  "runnerEnvironment": "github-hosted",
+  "statementType": "https://in-toto.io/Statement/v1",
+  "predicateType": "https://slsa.dev/provenance/v1",
+  "buildType": "https://actions.github.io/buildtypes/workflow/v1"
+}

@@ -73,3 +73,20 @@ def test_windows_bulk_launch_failure_is_reported_without_masking_other_targets(m
     output = capsys.readouterr().out
     assert 'alpha: worker could not launch' in output
     assert 'beta: other target ran' in output
+
+
+def test_read_only_proof_mode_dispatches_without_application_profile(monkeypatch):
+    from pathlib import Path
+    import runpy
+    import sys
+    from types import SimpleNamespace
+    import pytest
+    calls = []
+    module = SimpleNamespace(run_verification=lambda args: calls.append(args) or 1)
+    monkeypatch.setitem(sys.modules, 'core.release_trust', module)
+    monkeypatch.setattr(sys, 'path', list(sys.path))
+    monkeypatch.setattr(sys, 'argv', ['alphagsm', '--_verify-release-proof', 'manifest', 'bundle', '1.2.3', 'linux-x86_64'])
+    with pytest.raises(SystemExit) as result:
+        runpy.run_path(str(Path(__file__).resolve().parents[3]/'alphagsm'), run_name='__main__')
+    assert result.value.code == 1
+    assert calls == [['manifest', 'bundle', '1.2.3', 'linux-x86_64']]

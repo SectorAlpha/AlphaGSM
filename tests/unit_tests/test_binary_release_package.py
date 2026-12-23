@@ -74,3 +74,17 @@ def test_native_runtime_notices_and_inventory_travel_with_the_executable(tmp_pat
         assert {"libuuid-LICENSE.txt", "windows-crt.txt"} & names == ({platform_notice} if platform_notice else set())
         assert set(archive.read("notices/native-libraries.txt").decode().splitlines()) == set(entries)
         assert b"Apache License" in archive.read("notices/OpenSSL-LICENSE.txt")
+
+
+def test_release_dependency_notices_include_complete_sigstore_closure(monkeypatch, tmp_path):
+    import pytest
+    pytest.importorskip("sigstore")
+    names = []
+    original = package.importlib.metadata.distribution
+    def recorded(name):
+        names.append(name)
+        return original(name)
+    monkeypatch.setattr(package.importlib.metadata, 'distribution', recorded)
+    package.collect_notices(tmp_path/'notices')
+    assert {'sigstore','cryptography','tuf','securesystemslib','pydantic','urllib3'} <= set(names)
+    assert any('sigstore-' in file.name for file in (tmp_path/'notices').iterdir())

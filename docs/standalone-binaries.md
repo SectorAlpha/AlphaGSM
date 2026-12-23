@@ -126,6 +126,14 @@ is scheduled for after the CLI exits; inspect the printed result-file path to
 confirm completion. An update failure preserves or restores the previous
 executable. Temporary Windows helper files can be removed after completion.
 
+Final replacement is locked across cooperating updater processes and requires
+the installed executable to match the running image that started the update.
+An overlapping update or a changed installation is rejected; restart the CLI
+before retrying. If the operating system cannot prove that image identity, the
+update fails without replacement. Persistent self-update lock files must remain
+in place. This guard does not coordinate external installers or privileged
+filesystem changes. Source installations retain their Git update path.
+
 `doctor --json` emits structured, redacted diagnostics and returns a failing
 exit code when a check fails. A stopped server alone is not an error. Each
 successful setup/update also records installation evidence under its datastore

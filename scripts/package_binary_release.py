@@ -89,7 +89,10 @@ def collect_notices(destination):
     """Retain licenses for the interpreter, bootloader and imported runtime wheels."""
     destination.mkdir()
     (destination / "Python-LICENSE.txt").write_bytes((REPO / "docs/licenses/Python-LICENSE.txt").read_bytes())
-    for name in ("python-crontab", "html5lib", "dnspython", "six", "webencodings", "pyinstaller"):
+    sys.path.insert(0, str(REPO))
+    from scripts.release_trust_dependencies import distributions
+    names = set(distributions()) | {"python-crontab", "html5lib", "dnspython", "six", "webencodings", "pyinstaller"}
+    for name in sorted(names):
         distribution = importlib.metadata.distribution(name)
         found = False
         for path in distribution.files or ():

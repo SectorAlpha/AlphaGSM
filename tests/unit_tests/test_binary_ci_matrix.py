@@ -29,3 +29,36 @@ def test_binary_matrix_preserves_existing_targets_and_adds_native_windows_arm():
     assert '--expected-platform "${{ matrix.platform }}"' in verify["run"]
     assert '--expected-architecture "${{ matrix.arch }}"' in verify["run"]
     assert "--resources-only" not in verify["run"]
+
+
+def test_native_verifier_builds_use_the_platform_shell_and_short_windows_paths():
+    workflow = yaml.safe_load(Path(".github/workflows/binary.yml").read_text())
+    steps = workflow["jobs"]["binary"]["steps"]
+    install = next(step for step in steps if "requirements-release-trust.lock" in step.get("run", ""))
+    prepare = next(step for step in steps if "CARGO_TARGET_DIR" in step.get("run", ""))
+    assert steps.index(prepare) < steps.index(install)
+    assert "GITHUB_ENV" in prepare["run"]
+    # Git Bash would select its minimal MSYS Perl instead of the Windows toolchain.
+    assert "shell" not in install
+    assert "--require-hashes" in install["run"]
+    assert "rfc3161-client" in install["run"]
+    assert "cryptography" in install["run"]
+    assert install["env"]["OPENSSL_STATIC"] == "1"
+    assert "--no-cache-dir" in install["run"]
+
+
+def test_reusable_workflows_stay_within_caller_token_permissions():
+    root = Path(".github/workflows")
+    release = yaml.safe_load((root / "release.yml").read_text())
+    validation = yaml.safe_load((root / "unittest.yaml").read_text())
+    binary = yaml.safe_load((root / "binary.yml").read_text())
+    levels = {"none": 0, "read": 1, "write": 2}
+    for caller, job, called in [
+        (validation, "binary-build-smoke", binary),
+        (release, "build", binary),
+        (release, "validate", validation),
+    ]:
+        granted = caller["jobs"][job].get("permissions", caller["permissions"])
+        for name, spec in called["jobs"].items():
+            for scope, level in spec.get("permissions", called["permissions"]).items():
+                assert levels[level] <= levels[granted.get(scope, "none")], (job, name, scope)

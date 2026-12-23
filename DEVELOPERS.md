@@ -1158,8 +1158,11 @@ Windows update workers, without invoking a sibling Python script. Never add a
 runtime dependency on the source checkout or the build environment.
 
 Tag publication waits for the complete validation workflow and native binary
-acceptance. Manual release dispatch validates and builds artifacts without
-publishing. Published assets receive checksums and GitHub build-provenance
+acceptance. Manual release dispatch defaults to a build-only dry run; explicitly
+enabling Publish on the repository default branch uses the same validation and
+signing gates. All six original asset sets are verified, staged in a private draft,
+downloaded and compared again before publication. See
+[the publishing guide](docs/publishing-binaries.md). Published assets receive checksums and GitHub build-provenance
 attestations. Windows/macOS signing is enabled when the corresponding signing
 certificate is configured. It uses these repository secrets:
 

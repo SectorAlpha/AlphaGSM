@@ -1,6 +1,5 @@
 AlphaGSM changelog
-==================
-
+===========
 Current release notes should be updated in every PR that changes user-facing behaviour,
 server support, CI, packaging, or workflow defaults.
 
@@ -8,6 +7,16 @@ Historical detail lives in git history. Keep this file focused on release-facing
  high-level milestones.
 
 2026-12-22
+- CI: the frozen delegated-control check installs the hash-locked update verifier before building, since every frozen binary now bundles it.
+- Self-update: refuse to install an authenticated release that is not strictly newer than the running build on Linux and macOS too, so a development or CI build can no longer replace itself with an older release.
+- Docs: delegated access reaches the client socket through a forced-command key on the owner's account or a container running as the owner's UID; a separate account cannot connect, because both sockets accept only the owner's user.
+- UT99: bound the OldUnreal installer, kill every process in its session on a stall or interrupted setup and retry a stall once, instead of waiting forever on a hung map decompression.
+- UT99: skip exited but unreaped installer processes when clearing a stalled installer session, so the cleanup returns as soon as nothing live remains instead of always waiting its full 5 seconds.
+- Runtime images: add `src/core/image_trust.py`, which verifies a published GHCR runtime image's signed SLSA provenance anonymously, with no GitHub login, and prints the digest to pull. See docs/verify-runtime-images.md.
+- SteamCMD: retry an install after 15 seconds when Steam refuses the connection before any download starts ("FAILED (Try another CM)"), within the existing three attempts. Any other error still fails at once.
+- Docs: add docs/releases/chain-of-trust.md, a diagram of who signs and checks each download, what each compromise breaks, and the known gaps.
+- Release: dry runs on master no longer run the attest-and-publish job, so only a requested publication can mint release proof that updaters accept.
+- Self-update: reject stale or concurrent replacements with persistent OS locking and running-image identity checks.
 - QA: add executable libvirt UUID/block-volume VM operations, cloud-init/guest-agent candidate transfer and a default-folder Minecraft tester; live KVM acceptance requires a dedicated runner.
 - QA: gate native Windows Sandbox installer launch on artifact identity and Authenticode publisher proof; report unproven quotas and preserve original downloads during profile cleanup.
 - SteamCMD: retry a Workshop item that Steam reports as Busy, up to the existing attempt limit with a longer delay; other errors still fail at once.
@@ -21,12 +30,18 @@ Historical detail lives in git history. Keep this file focused on release-facing
 - Docs: add an access and isolation diagram to docs/delegated-control.md.
 
 2026-12-21
+- CI now grants the reusable binary checks read access to Actions and limits runtime image jobs to the same Actions access.
+- Binary builds use short paths and native Perl on Windows ARM64 and statically link OpenSSL for the Intel Mac verifier.
+- Self-update: reject replayed releases against the updater executable version and verify pinned release proof in every native acceptance target.
+- Self-update: authenticate release manifests with public Sigstore provenance and reverify deferred Windows replacement proof before installing.
 - QA: bound Engine response streaming, keep expired live runs visible past retained history, and use an independent pinned static observer before candidate execution.
 - QA: add strict sandbox manifests, bounded redacted reports, owned container leases, publisher-proof policy and Windows Sandbox profile generation; unavailable VM/native GUI acceptance remains explicit.
 - Add delegated container control with expiring grants, explicit narrower sharing, isolated owner/client sockets and exact runtime identity checks.
 - EXFIL: stream the game listener message promptly in Docker so readiness checks do not wait for unrelated log output.
 - 7 Days to Die: test disposable Steam servers without an Epic login and require a loaded world and an A2S reply on the selected port.
 - SteamCMD: resume observed interrupted HLDS partial-validation downloads with the same mod and folder, bounded retries and explicit success required.
+
+- Releases: add explicit default-branch manual publication with six-target artifact verification and private-draft promotion.
 
 2026-12-20
 - Empires: resume the observed interrupted partial SteamCMD download within the existing retry limit, and still require explicit installation success.

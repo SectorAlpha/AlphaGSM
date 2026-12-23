@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 import subprocess as sp
 from pathlib import Path
 
@@ -35,6 +36,9 @@ def _git_describe_version():
 def get_version():
     """Return the current AlphaGSM version string."""
 
+    # A frozen executable identity is immutable, including in the updater helper.
+    if getattr(sys, "frozen", False):
+        return BUILD_VERSION
     env_version = os.environ.get("ALPHAGSM_VERSION", "").strip()
     if env_version:
         return env_version

@@ -136,12 +136,17 @@ STEAMCMD_GAMEUPDATE_TEMPLATE = "steamcmd_gamescript_template.txt"
 STEAMCMD_RETRIES = 3
 STEAMCMD_RETRY_DELAY_SECONDS = 2
 STEAMCMD_RETRY_DELAY_RECONFIG_SECONDS = 5
+# Steam's connection managers can refuse logins for a short while.
+STEAMCMD_RETRY_DELAY_CONNECT_SECONDS = 15
 # Steam reports k_EResultBusy when a Workshop item is temporarily throttled.
 STEAMCMD_WORKSHOP_BUSY_RETRY_DELAY_SECONDS = 15
 _KNOWN_BARE_STATE_202_FLAKE_APP_IDS = frozenset(
     {"232130", "294420", "346680", "418480", "746200"}
 )
 _ZERO_PROGRESS_RECONFIGURE = "Update state (0x3) reconfiguring, progress: 0.00 (0 / 0)"
+_STEAM_CONNECTION_REFUSED = re.compile(
+    r"Connecting (?:anonymously )?to Steam Public\.\.\.(?:\x1b\[[0-9;]*m)*FAILED \(Try another CM\)"
+)
 # check if steamcmd exists, if not download it and install it via wget https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz
 # execute steamcmd/steamcmd.sh
 # <user> = Anonymous by default
@@ -252,9 +257,22 @@ def _empires_partial_update_stalled(output, app_id):
     return 0 < float(percent) < 100 and 0 < int(downloaded) < int(total)
 
 
+def _steam_connection_refused(output):
+    """Return whether Steam refused the connection before any app update began.
+
+    Nothing was downloaded, so repeating the identical request is safe. Any
+    ERROR! line or update progress means SteamCMD got further than the login.
+    """
+
+    return (_STEAM_CONNECTION_REFUSED.search(output) is not None
+            and "ERROR!" not in output and "Update state" not in output)
+
+
 def _steamcmd_retry_delay(output, app_id):
     """Return the retry delay for known transient SteamCMD states."""
 
+    if _steam_connection_refused(output):
+        return STEAMCMD_RETRY_DELAY_CONNECT_SECONDS
     if (_steamcmd_state_202_flake(output, app_id) or _steamcmd_state_2_flake(output, app_id)
             or _hlds_partial_update_stalled(output, app_id)
             or _empires_partial_update_stalled(output, app_id)):
@@ -268,6 +286,7 @@ def _steamcmd_should_retry(output, app_id, returncode):
     Permanent errors stop on the attempt that produced them. The allowlist is
     the state 0x202 flake, state 0x2 while the app is still Update Required,
     an interrupted HLDS app 90 or Empires app 460040 download,
+    Steam refusing the connection before any update began,
     Missing configuration for this app,
     and a first-run bootstrap that exits
     0 without an ERROR! line.
@@ -275,6 +294,9 @@ def _steamcmd_should_retry(output, app_id, returncode):
 
     output = "" if output is None else str(output)
     if _steamcmd_state_202_flake(output, app_id) or _steamcmd_state_2_flake(output, app_id):
+        return True
+
+    if _steam_connection_refused(output):
         return True
 
     if returncode == 8 and (_hlds_partial_update_stalled(output, app_id)

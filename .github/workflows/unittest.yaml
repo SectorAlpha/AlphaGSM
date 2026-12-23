@@ -123,6 +123,9 @@ jobs:
 
   binary-build-smoke:
     needs: build
+    permissions:
+      contents: read
+      actions: read
     uses: ./.github/workflows/binary.yml
     with:
       version: 0.0.0-ci.${{ github.sha }}
@@ -452,7 +455,7 @@ jobs:
     permissions:
       contents: read
       packages: write
-      actions: write
+      actions: read
     outputs:
       image: ${{ steps.meta.outputs.image }}
     steps:
@@ -504,7 +507,7 @@ jobs:
     permissions:
       contents: read
       packages: write
-      actions: write
+      actions: read
     outputs:
       image: ${{ steps.meta.outputs.image }}
     steps:
@@ -548,7 +551,7 @@ jobs:
     permissions:
       contents: read
       packages: write
-      actions: write
+      actions: read
     outputs:
       image: ${{ steps.meta.outputs.image }}
     steps:
@@ -592,7 +595,7 @@ jobs:
     permissions:
       contents: read
       packages: write
-      actions: write
+      actions: read
     outputs:
       image: ${{ steps.meta.outputs.image }}
     steps:
@@ -636,7 +639,7 @@ jobs:
     permissions:
       contents: read
       packages: write
-      actions: write
+      actions: read
     outputs:
       image: ${{ steps.meta.outputs.image }}
     steps:
@@ -685,7 +688,7 @@ jobs:
     permissions:
       contents: read
       packages: write
-      actions: write
+      actions: read
     outputs:
       image: ${{ steps.meta.outputs.image }}
     steps:

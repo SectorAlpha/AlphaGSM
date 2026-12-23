@@ -92,8 +92,10 @@ that runs the servers:
 2. Register the server as a resource, create a client identity for the tester,
    and issue a grant that lists only the actions you want them to have, with a
    short expiry.
-3. Send the tester the profile privately. Give them a dedicated SSH key that is
-   restricted to `alphagsm control request`, never a normal shell login.
+3. Send the tester the profile privately. Add the tester's SSH key to your own
+   account with a `restrict,command=` forced command that runs only
+   `alphagsm control request` on the client socket, as shown in that guide.
+   Never add it as a normal shell login.
 4. Revoke the grant or the client when testing ends.
 
 Use a test server, not one your community depends on: a tester with `stop`

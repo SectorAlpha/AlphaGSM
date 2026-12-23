@@ -8,6 +8,10 @@ if len(sys.argv) == 3 and sys.argv[1] == "--_supervise-process":
     from screen.supervisor import serve
     sys.exit(serve(sys.argv[2]))
 
+if sys.argv[1:2] == ["--_verify-release-proof"]:
+    from core.release_trust import run_verification
+    sys.exit(run_verification(sys.argv[2:]))
+
 if sys.argv[1:2] == ["--_complete-self-update"]:
     from core.self_update import run_deferred_update
     sys.exit(run_deferred_update(sys.argv[2:], stderr=sys.stderr))
