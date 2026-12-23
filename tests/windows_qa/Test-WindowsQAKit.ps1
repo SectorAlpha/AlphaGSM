@@ -122,15 +122,15 @@ function Get-GuestSummary {
 
 $tampered = New-GuestRoot -Sha256 ('0' * 64)
 Assert-True ((Invoke-AlphaGSMQAGuest -QARoot $tampered -NonInteractive) -eq 'failed') 'guest fails when the installer hash differs'
-$steps = @((Get-GuestSummary $tampered).steps)
-Assert-True (@($steps | Where-Object { $_.step -eq 'verify-installer' -and $_.status -eq 'failed' }).Count -eq 1) 'guest records the hash failure'
-Assert-True (@($steps | Where-Object { $_.step -eq 'install' }).Count -eq 0) 'guest installs nothing after a hash failure'
+$guestSteps = @((Get-GuestSummary $tampered).steps)
+Assert-True (@($guestSteps | Where-Object { $_.step -eq 'verify-installer' -and $_.status -eq 'failed' }).Count -eq 1) 'guest records the hash failure'
+Assert-True (@($guestSteps | Where-Object { $_.step -eq 'install' }).Count -eq 0) 'guest installs nothing after a hash failure'
 
 $unsigned = New-GuestRoot -Sha256 $hash -Signature 'publisher' -Publisher ('a' * 40)
 Assert-True ((Invoke-AlphaGSMQAGuest -QARoot $unsigned -NonInteractive) -eq 'failed') 'guest fails when the required publisher signature is missing'
-$steps = @((Get-GuestSummary $unsigned).steps)
-Assert-True (@($steps | Where-Object { $_.step -eq 'signature' -and $_.status -eq 'failed' }).Count -eq 1) 'guest records the signature failure'
-Assert-True (@($steps | Where-Object { $_.step -eq 'install' }).Count -eq 0) 'guest installs nothing after a signature failure'
+$guestSteps = @((Get-GuestSummary $unsigned).steps)
+Assert-True (@($guestSteps | Where-Object { $_.step -eq 'signature' -and $_.status -eq 'failed' }).Count -eq 1) 'guest records the signature failure'
+Assert-True (@($guestSteps | Where-Object { $_.step -eq 'install' }).Count -eq 0) 'guest installs nothing after a signature failure'
 
 if ($script:Failures -gt 0) {
     Write-Host "$script:Failures check(s) failed"

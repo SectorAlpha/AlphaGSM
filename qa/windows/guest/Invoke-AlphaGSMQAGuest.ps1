@@ -21,13 +21,13 @@ param(
 Set-StrictMode -Version 2
 $ErrorActionPreference = 'Stop'
 
-$script:Steps = New-Object System.Collections.ArrayList
+$script:AlphaGSMQASteps = New-Object System.Collections.ArrayList
 $script:InstallerNamePattern = '^[A-Za-z0-9][A-Za-z0-9._ -]{0,120}\.(exe|msi)$'
 
 function Add-AlphaGSMQAStep {
     param([string]$Name, [ValidateSet('passed', 'failed', 'skipped', 'info')][string]$Status, [string]$Detail = '')
     if ($Detail.Length -gt 4000) { $Detail = $Detail.Substring(0, 4000) + ' [truncated]' }
-    [void]$script:Steps.Add([ordered]@{ step = $Name; status = $Status; detail = $Detail })
+    [void]$script:AlphaGSMQASteps.Add([ordered]@{ step = $Name; status = $Status; detail = $Detail })
     Write-Host ('[{0}] {1}: {2}' -f $Status.ToUpperInvariant(), $Name, $Detail)
 }
 
@@ -219,21 +219,21 @@ function Test-AlphaGSMQACore {
 
 function Write-AlphaGSMQASummary {
     param([string]$Results)
-    $failed = @($script:Steps | Where-Object { $_.status -eq 'failed' })
+    $failed = @($script:AlphaGSMQASteps | Where-Object { $_.status -eq 'failed' })
     $overall = 'passed'
     if ($failed.Count -gt 0) { $overall = 'failed' }
-    $summary = [ordered]@{ schemaVersion = 1; status = $overall; finishedAt = (Get-Date).ToUniversalTime().ToString('o'); steps = @($script:Steps) }
+    $summary = [ordered]@{ schemaVersion = 1; status = $overall; finishedAt = (Get-Date).ToUniversalTime().ToString('o'); steps = @($script:AlphaGSMQASteps) }
     $encoding = New-Object System.Text.UTF8Encoding -ArgumentList $false
     [IO.File]::WriteAllText((Join-Path $Results 'summary.json'), (($summary | ConvertTo-Json -Depth 4) + "`n"), $encoding)
     $lines = @("AlphaGSM Windows Sandbox QA: $overall", '')
-    foreach ($step in $script:Steps) { $lines += ('{0,-8} {1}: {2}' -f $step.status, $step.step, $step.detail) }
+    foreach ($step in $script:AlphaGSMQASteps) { $lines += ('{0,-8} {1}: {2}' -f $step.status, $step.step, $step.detail) }
     [IO.File]::WriteAllText((Join-Path $Results 'summary.txt'), (($lines -join "`r`n") + "`r`n"), $encoding)
     return $overall
 }
 
 function Invoke-AlphaGSMQAGuest {
     param([string]$QARoot = 'C:\QA', [switch]$NonInteractive, [int]$StartupSeconds = 20)
-    $script:Steps.Clear()
+    $script:AlphaGSMQASteps.Clear()
     $results = Join-Path $QARoot ('results\run-' + (Get-Date).ToUniversalTime().ToString('yyyyMMdd-HHmmss'))
     New-Item -ItemType Directory -Force -Path $results | Out-Null
     $transcript = $false
