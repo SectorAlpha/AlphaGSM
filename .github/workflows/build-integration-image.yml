@@ -7,6 +7,9 @@ name: Build Integration Test Image
 #   ghcr.io/sectoralpha/alphagsm-integration-test:<content-hash>
 #   ghcr.io/sectoralpha/alphagsm-integration-test:latest
 #
+# It never moves the wine-proton runtime's :latest tag, which users pull: only
+# build-runtime-family-images.yml on the default branch does that.
+#
 # The PR workflow (unittest.yaml) now builds its integration image on the fly.
 # This manual workflow remains useful when code owners want to publish a known
 # GHCR copy of the integration image ahead of time.
@@ -48,7 +51,6 @@ jobs:
             } | sha256sum | cut -c1-12
           )
           echo "wine_image=${wine_image}" >> "$GITHUB_OUTPUT"
-          echo "wine_latest=${wine_repo}:latest" >> "$GITHUB_OUTPUT"
           echo "image=${repo}:${hash}" >> "$GITHUB_OUTPUT"
           echo "latest=${repo}:latest" >> "$GITHUB_OUTPUT"
           echo "Building: ${repo}:${hash} and ${repo}:latest"
@@ -73,7 +75,6 @@ jobs:
           cache-to: type=gha,mode=min,scope=alphagsm-wine-proton
           tags: |
             ${{ steps.meta.outputs.wine_image }}
-            ${{ steps.meta.outputs.wine_latest }}
           secrets: |
             gh_token=${{ secrets.GITHUB_TOKEN }}
 

@@ -217,7 +217,8 @@ def test_restore_extracts_zip_to_dir(tmp_path, monkeypatch):
     backup_dir = tmp_path / "backup"
     backup_dir.mkdir()
     zip_name = "default 2024.01.01 00:00:00.000000.zip"
-    (backup_dir / zip_name).write_text("fake-zip")
+    with zipfile.ZipFile(backup_dir / zip_name, "w") as archive:
+        archive.writestr("world", b"saved")
 
     calls = []
     monkeypatch.setattr(
@@ -245,7 +246,8 @@ def test_restore_raises_if_unzip_fails(tmp_path, monkeypatch):
     backup_dir = tmp_path / "backup"
     backup_dir.mkdir()
     zip_name = "snap.zip"
-    (backup_dir / zip_name).write_text("bad-zip")
+    with zipfile.ZipFile(backup_dir / zip_name, "w") as archive:
+        archive.writestr("world", b"saved")
 
     monkeypatch.setattr(
         backups_module.sp,
@@ -255,3 +257,81 @@ def test_restore_raises_if_unzip_fails(tmp_path, monkeypatch):
 
     with pytest.raises(backups_module.BackupError, match="Failed to restore"):
         backups_module.restore(str(tmp_path), zip_name)
+
+
+@pytest.mark.parametrize(
+    "key,value",
+    [
+        ("targets", ["-T", "-TT", "sh -c 'touch pwned'"]),
+        ("targets", ["/home/user/.ssh"]),
+        ("targets", ["world/../../etc"]),
+        ("exclusions", ["-TT"]),
+        ("targets", [""]),
+    ],
+)
+def test_backup_refuses_option_like_or_escaping_paths(tmp_path, monkeypatch, key, value):
+    monkeypatch.setattr(backups_module, "BACKUPDIR", "backup")
+    monkeypatch.setattr(
+        backups_module.sp, "check_call",
+        lambda *args, **kwargs: pytest.fail("zip must not run"),
+    )
+    profile = {"targets": ["world"]}
+    profile[key] = value
+    with pytest.raises(backups_module.BackupError, match="Backup"):
+        backups_module.backup(str(tmp_path), {"profiles": {"p": profile}}, "p")
+
+
+def _write_backup(tmp_path, members):
+    backup_dir = tmp_path / "backup"
+    backup_dir.mkdir(exist_ok=True)
+    name = "p 2026.12.23 00:00:00.000000.zip"
+    with zipfile.ZipFile(backup_dir / name, "w") as archive:
+        for member, data, is_link in members:
+            info = zipfile.ZipInfo(member)
+            if is_link:
+                info.external_attr = (0o120777 << 16)
+            archive.writestr(info, data)
+    return name
+
+
+def test_restore_refuses_to_write_through_an_existing_symlink(tmp_path, monkeypatch):
+    monkeypatch.setattr(backups_module, "BACKUPDIR", "backup")
+    outside = tmp_path.parent / (tmp_path.name + "-outside")
+    outside.mkdir()
+    server = tmp_path / "server"
+    server.mkdir()
+    (server / "plugins").symlink_to(outside, target_is_directory=True)
+    name = _write_backup(server, [("plugins/authorized_keys", b"ssh-ed25519 AAAA", False)])
+    monkeypatch.setattr(backups_module.sp, "run", lambda *a, **k: pytest.fail("unzip must not run"))
+    with pytest.raises(backups_module.BackupError, match="symlink"):
+        backups_module.restore(str(server), name)
+    assert not (outside / "authorized_keys").exists()
+
+
+@pytest.mark.parametrize(
+    "members",
+    [
+        [("../escape", b"x", False)],
+        [("/abs", b"x", False)],
+        [("cfg", b"/home/user/.ssh", True), ("cfg/authorized_keys", b"x", False)],
+    ],
+)
+def test_restore_refuses_archives_that_escape_the_server_folder(tmp_path, monkeypatch, members):
+    monkeypatch.setattr(backups_module, "BACKUPDIR", "backup")
+    name = _write_backup(tmp_path, members)
+    monkeypatch.setattr(backups_module.sp, "run", lambda *a, **k: pytest.fail("unzip must not run"))
+    with pytest.raises(backups_module.BackupError):
+        backups_module.restore(str(tmp_path), name)
+
+
+def test_restore_may_replace_a_symlink_with_the_archived_symlink(tmp_path, monkeypatch):
+    monkeypatch.setattr(backups_module, "BACKUPDIR", "backup")
+    (tmp_path / "steamapps").symlink_to("/srv/shared/steamapps")
+    name = _write_backup(tmp_path, [("steamapps", b"/srv/shared/steamapps", True)])
+    calls = []
+    monkeypatch.setattr(
+        backups_module.sp, "run",
+        lambda cmd, check: (calls.append(cmd), type("R", (), {"returncode": 0})())[1],
+    )
+    backups_module.restore(str(tmp_path), name)
+    assert calls and calls[0][0] == "unzip"

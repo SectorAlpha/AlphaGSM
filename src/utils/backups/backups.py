@@ -37,6 +37,8 @@ Months and years are calender months and years respectively and month rounds the
 range for the resulting month.
 """
 
+import zipfile
+import stat
 import subprocess as sp
 import os
 import datetime
@@ -169,8 +171,20 @@ def backup(dir, config, profile=None):
                 break
 
 
+def _require_relative_entries(entries, label):
+    """Refuse values zip would read as options, or paths that leave the server folder."""
+    for entry in entries:
+        if not isinstance(entry, str) or not entry or entry.startswith("-"):
+            raise BackupError("Backup {} must be relative paths, not options: {!r}".format(label, entry))
+        normalised = entry.replace("\\", "/")
+        if os.path.isabs(entry) or normalised.startswith("/") or ".." in normalised.split("/"):
+            raise BackupError("Backup {} must stay inside the server folder: {!r}".format(label, entry))
+
+
 def _create_archive(directory, data, temporary, targetname):
     """Publish an archive only after the archiver exits successfully."""
+    _require_relative_entries(data["targets"], "targets")
+    _require_relative_entries(data.get("exclusions", []), "exclusions")
     cmd = (
         ["zip", "-ry", temporary]
         + data["targets"]
@@ -285,6 +299,47 @@ def restore(dir, filename):
     filepath = os.path.join(backup_dir, filename)
     if not os.path.isfile(filepath):
         raise BackupError("Backup file not found: " + filename)
+    _check_restore_paths(dir, filepath)
     result = sp.run(["unzip", "-o", filepath, "-d", dir], check=False)
     if result.returncode != 0:
         raise BackupError("Failed to restore backup: " + filename)
+
+
+def _check_restore_paths(directory, filepath):
+    """Refuse a restore that could write outside *directory*.
+
+    The server folder is writable by the game process, which may run in a
+    container. A symlink it planted, or one stored in the archive, must not let
+    the host-side extractor write elsewhere. Stop the server before restoring:
+    this check cannot stop a process that keeps changing the folder meanwhile.
+    """
+    try:
+        with zipfile.ZipFile(filepath) as archive:
+            members = archive.infolist()
+    except (OSError, zipfile.BadZipFile) as exc:
+        raise BackupError("Backup is not a readable zip archive") from exc
+    archived_links = set()
+    names = []
+    for member in members:
+        name = member.filename
+        parts = [part for part in name.replace("\\", "/").split("/") if part]
+        if (not parts or name.startswith(("/", "\\")) or os.path.isabs(name)
+                or ".." in parts or ":" in parts[0]):
+            raise BackupError("Backup entry leaves the server folder: {!r}".format(name))
+        if stat.S_ISLNK(member.external_attr >> 16):
+            archived_links.add(tuple(parts))
+        names.append(parts)
+    for parts in names:
+        for depth in range(1, len(parts)):
+            if tuple(parts[:depth]) in archived_links:
+                raise BackupError("Backup entry is inside an archived symlink: {}".format("/".join(parts)))
+        current = directory
+        for index, part in enumerate(parts):
+            current = os.path.join(current, part)
+            replaces_link = index == len(parts) - 1 and tuple(parts) in archived_links
+            if os.path.islink(current) and not replaces_link:
+                raise BackupError(
+                    "Refusing to restore through an existing symlink: {}".format(current)
+                )
+            if not os.path.lexists(current):
+                break

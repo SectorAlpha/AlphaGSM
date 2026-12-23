@@ -144,3 +144,18 @@ def test_list_sessions_returns_empty_on_error(tmp_path, monkeypatch):
         ),
     )
     assert list(backend.list_sessions()) == []
+
+
+def test_start_shell_quotes_the_log_path(tmp_path, monkeypatch):
+    # tmux runs pipe-pane commands through /bin/sh, so the name must not become shell code.
+    import shlex
+
+    backend = _make_backend(tmp_path)
+    calls = []
+    monkeypatch.setattr(
+        sp, "check_output",
+        lambda cmd, stderr, shell, **kw: calls.append(cmd) or b"ok",
+    )
+    backend.start("x;touch pwned;", ["./run.sh"], cwd="/srv")
+    log_file = str(tmp_path / "logs") + "/Alpha#x;touch pwned;.log"
+    assert calls[1][-1] == "cat >> " + shlex.quote(log_file)

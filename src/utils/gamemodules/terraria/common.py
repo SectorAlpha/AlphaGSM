@@ -172,6 +172,30 @@ def _resolve_archive_root(downloadpath):
     return downloadpath
 
 
+def _extract_nested_tar(tar_path, destination):
+    """Extract a release's inner tar without letting entries leave *destination*.
+
+    Uses the stdlib "data" filter where available, which also refuses links that
+    point outside and device files while keeping executable bits. Older Pythons
+    get the same path checks by hand.
+    """
+    root = os.path.realpath(destination)
+    try:
+        with tarfile.open(tar_path) as archive:
+            members = archive.getmembers()
+            for member in members:
+                target = os.path.realpath(os.path.join(root, member.name))
+                if (os.path.isabs(member.name) or os.path.commonpath([root, target]) != root
+                        or not (member.isfile() or member.isdir())):
+                    raise ServerError("Refusing unsafe entry in the downloaded archive: " + member.name)
+            if hasattr(tarfile, "data_filter"):
+                archive.extractall(root, members=members, filter="data")
+            else:
+                archive.extractall(root, members=members)  # nosec: every member checked above
+    except tarfile.TarError as exc:
+        raise ServerError("Could not extract the downloaded archive: {}".format(exc)) from exc
+
+
 def _resolve_install_source(downloadpath):
     archive_root = _resolve_archive_root(downloadpath)
     entries = [os.path.join(archive_root, entry) for entry in os.listdir(archive_root)]
@@ -183,8 +207,7 @@ def _resolve_install_source(downloadpath):
     extracted_root = os.path.join(archive_root, ".alphagsm-nested-archive")
     if not os.path.isdir(extracted_root):
         os.makedirs(extracted_root, exist_ok=True)
-        with tarfile.open(tar_files[0]) as archive:
-            archive.extractall(extracted_root)
+        _extract_nested_tar(tar_files[0], extracted_root)
     return _resolve_archive_root(extracted_root)
 
 

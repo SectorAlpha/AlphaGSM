@@ -495,3 +495,32 @@ def test_tshock_unavailable_pinned_version_never_falls_back_to_latest(tmp_path, 
     assert len(calls) == 1
     assert calls[0].endswith("/tags/v5.2.3")
     assert not server.data
+
+
+def _nested_tar(tmp_path, members):
+    import io
+
+    root = tmp_path / "download"
+    (root / "TShock").mkdir(parents=True)
+    with tarfile.open(root / "TShock" / "TShock.tar", "w") as archive:
+        for name, data, mode in members:
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            info.mode = mode
+            archive.addfile(info, io.BytesIO(data))
+    return root
+
+
+def test_nested_tshock_tar_refuses_members_outside_the_download(tmp_path):
+    root = _nested_tar(tmp_path, [("../../escaped", b"x", 0o644)])
+    with pytest.raises(ServerError, match="archive"):
+        terraria_common_impl._resolve_install_source(str(root))
+    assert not (tmp_path / "escaped").exists()
+
+
+def test_nested_tshock_tar_keeps_the_server_executable(tmp_path):
+    import os
+
+    root = _nested_tar(tmp_path, [("TShock.Server", b"#!/bin/sh\n", 0o755)])
+    source = terraria_common_impl._resolve_install_source(str(root))
+    assert os.access(os.path.join(source, "TShock.Server"), os.X_OK)
