@@ -7,6 +7,7 @@ Historical detail lives in git history. Keep this file focused on release-facing
  high-level milestones.
 
 2026-12-22
+- CI: the frozen delegated-control check installs the hash-locked update verifier before building, since every frozen binary now bundles it.
 - Self-update: refuse to install an authenticated release that is not strictly newer than the running build on Linux and macOS too, so a development or CI build can no longer replace itself with an older release.
 - Docs: delegated access reaches the client socket through a forced-command key on the owner's account or a container running as the owner's UID; a separate account cannot connect, because both sockets accept only the owner's user.
 - UT99: bound the OldUnreal installer, kill every process in its session on a stall or interrupted setup and retry a stall once, instead of waiting forever on a hung map decompression.
