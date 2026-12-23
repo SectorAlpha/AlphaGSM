@@ -7,6 +7,8 @@ Historical detail lives in git history. Keep this file focused on release-facing
  high-level milestones.
 
 2026-12-22
+- Self-update: refuse to install an authenticated release that is not strictly newer than the running build on Linux and macOS too, so a development or CI build can no longer replace itself with an older release.
+- Docs: delegated access reaches the client socket through a forced-command key on the owner's account or a container running as the owner's UID; a separate account cannot connect, because both sockets accept only the owner's user.
 - UT99: bound the OldUnreal installer, kill every process in its session on a stall or interrupted setup and retry a stall once, instead of waiting forever on a hung map decompression.
 - UT99: skip exited but unreaped installer processes when clearing a stalled installer session, so the cleanup returns as soon as nothing live remains instead of always waiting its full 5 seconds.
 - Runtime images: add `src/core/image_trust.py`, which verifies a published GHCR runtime image's signed SLSA provenance anonymously, with no GitHub login, and prints the digest to pull. See docs/verify-runtime-images.md.

@@ -301,6 +301,12 @@ def _replace_current_binary(binary_url, manifest_url, bundle_url, *, expected_ve
                                                expected_version=expected_version, expected_target=target)
         except ReleaseTrustError as error:
             raise SelfUpdateError('Release could not be authenticated; current executable retained.') from error
+        # The discovery check cannot order CI/dev versions, so apply the Windows
+        # helper's strict rule here too: never install an older or equal release.
+        try:
+            binary_update._require_newer_release(verified.version, get_version())  # pylint: disable=protected-access
+        except ValueError as error:
+            raise SelfUpdateError(str(error)) from error
         _download(binary_url, downloaded_binary)
         try:
             with guarded_installation(current_path, expected_image, downloaded_binary, verified.sha256):

@@ -158,7 +158,21 @@ def staged_update(monkeypatch, tmp_path):
     monkeypatch.setattr(trust, 'verify_release_manifest', lambda *_args, **_kwargs:
                         trust.VerifiedRelease('1.2.3', 'a'*40, 'linux-x86_64', 'alphagsm-1.2.3-linux-X64', digest))
     monkeypatch.setattr(self_update, '_release_target', lambda: 'linux-x86_64')
+    monkeypatch.setattr(self_update, 'get_version', lambda: '1.2.2')
     return current
+
+
+@pytest.mark.parametrize('running', ['1.4.0-ci.5', '1.2.3-dev.1', '1.2.3'])
+def test_replace_binary_refuses_release_not_newer_than_running(monkeypatch, staged_update, running):
+    # A CI/dev build cannot be compared by the release-key check, so it must never
+    # authorize installing an older or same-numbered authenticated release.
+    monkeypatch.setattr(self_update, 'get_version', lambda: running)
+    fetched = []
+    monkeypatch.setattr(self_update, '_download', lambda url, target, **_kwargs: fetched.append(url) or target.write_bytes(b'{}'))
+    with pytest.raises(self_update.SelfUpdateError, match='strictly newer'):
+        self_update._replace_current_binary('binary', 'manifest', 'bundle', expected_version='1.2.3')
+    assert 'binary' not in fetched
+    assert staged_update.read_bytes() == b'old executable'
 
 
 def test_replace_binary_stages_on_target_filesystem(monkeypatch, staged_update):
