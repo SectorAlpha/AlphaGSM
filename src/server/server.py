@@ -33,6 +33,7 @@ import crontab
 from types import SimpleNamespace
 from utils.cmdparse.cmdspec import CmdSpec, ArgSpec, OptSpec
 from utils.settings import settings
+from utils.state_io import make_state_dirs
 from collections.abc import Mapping as MappingABC
 
 __all__ = ["Server", "ServerError"]
@@ -691,7 +692,7 @@ class Server(object):
             byo_reason = _load_enabled_byo_servers().get(truename)
             if not os.path.isdir(DATAPATH):
                 try:
-                    os.makedirs(DATAPATH)
+                    make_state_dirs(DATAPATH)
                 except OSError:
                     raise ServerError(
                         "Data Path doesn't exist and can't create it", DATAPATH

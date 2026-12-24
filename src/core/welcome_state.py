@@ -5,7 +5,7 @@ from pathlib import Path
 import stat
 
 from utils.settings import settings
-from utils.state_io import sync_directory
+from utils.state_io import make_state_dirs, sync_directory
 
 
 def state_path():
@@ -29,7 +29,7 @@ def remember(choice):
     path = state_path()
     if path.parent.is_symlink():
         raise OSError('Tour preference directory must not be a symlink')
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    make_state_dirs(path.parent)
     info = path.parent.stat()
     if hasattr(os, 'getuid') and info.st_uid != os.getuid():
         raise OSError('Tour preference directory must be owned by you')

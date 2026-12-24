@@ -60,7 +60,14 @@ def default_runtime_image(family):
 
 
 class RuntimeError(Exception):
-    """Raised when runtime selection or control fails."""
+    """Raised when runtime selection or control fails.
+
+    ``hint`` is an optional next step the CLI prints after the error line.
+    """
+
+    def __init__(self, *args, hint=None):
+        super().__init__(*args)
+        self.hint = hint
 
 
 class RuntimeConfigError(RuntimeError):
@@ -2599,7 +2606,9 @@ def get_runtime_doctor_report(server):
                     server, spec, identity
                 )
             except RuntimeError as ex:
-                report["container_home_error"] = str(ex)
+                report["container_home_error"] = (
+                    str(ex) if ex.hint is None else "{}. {}".format(ex, ex.hint)
+                )
                 return report
             else:
                 report["container_home_source_exists"] = home_plan[
@@ -3123,7 +3132,8 @@ def _validate_secure_runtime_directory(path, path_stat, effective_uid):
     if mode & (stat.S_IWGRP | stat.S_IWOTH):
         raise RuntimeError(
             "Container HOME runtime state must not be group- or world-writable: "
-            + path
+            + path,
+            hint="Run: chmod go-w " + shlex.quote(path),
         )
     owner_permissions = stat.S_IRUSR | stat.S_IWUSR | stat.S_IXUSR
     if mode & owner_permissions != owner_permissions:

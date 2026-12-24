@@ -13,6 +13,7 @@ import time
 from downloadermodules.url import download as url_download
 from utils.settings import settings
 from utils.platform_info import PLATFORM
+from utils.state_io import make_state_dirs
 from server.modsupport.workshop import normalize_workshop_identifier
 from server.modsupport.errors import ModSupportError
 from server.errors import ServerError
@@ -383,7 +384,7 @@ def install_steamcmd():
         )
     # if steamcmd dir does not exist, download it
     if not os.path.exists(STEAMCMD_DIR):
-        os.makedirs(STEAMCMD_DIR)
+        make_state_dirs(STEAMCMD_DIR, 0o755)
 
     if not os.path.isfile(STEAMCMD_EXE):
         # if steamcmd files do not exist, download it
@@ -648,7 +649,7 @@ def get_autoupdate_script(name, path, app_id, force=False, mod=None):
     Write it anyway if force = True
     """
     if not os.path.isdir(STEAMCMD_SCRIPTS):
-        os.mkdir(STEAMCMD_SCRIPTS)
+        make_state_dirs(STEAMCMD_SCRIPTS)
     file_name = os.path.join(STEAMCMD_SCRIPTS, "") + name + "_update.txt"
     if not os.path.isfile(file_name) or force:
         path = _normalise_install_path(path)
