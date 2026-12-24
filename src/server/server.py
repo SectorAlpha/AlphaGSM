@@ -64,15 +64,16 @@ _ENABLED_AUTH_SERVERS_PATH = os.path.join(
 MODULE_CATALOG = load_default_module_catalog()
 # Commands that work on a server that was created but not set up yet. stop, kill, send
 # and deactivate act on a running server and don't need setup to do it; "mod" and "map"
-# only edit the desired content lists, except for the actions in SETUP_REQUIRED_ACTIONS,
-# which change the installed files.
+# only edit the desired content lists and "workshop list" only shows what was staged,
+# except for the actions in SETUP_REQUIRED_ACTIONS, which change the installed files.
 SETUP_EXEMPT_COMMANDS = frozenset(
     ("setup", "set", "dump", "status", "doctor", "help", "assets", "create", "mod", "map",
-     "stop", "kill", "send", "deactivate")
+     "workshop", "stop", "kill", "send", "deactivate")
 )
 SETUP_REQUIRED_ACTIONS = {
     "mod": frozenset(("apply", "cleanup")),
     "map": frozenset(("apply",)),
+    "workshop": frozenset(("download",)),
 }
 _ENABLED_BYO_CATEGORY_DESCRIPTIONS = {
     "assets": "operator-supplied files or installed game content",

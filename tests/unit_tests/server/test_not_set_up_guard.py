@@ -139,3 +139,22 @@ def test_logs_before_setup_says_not_set_up(created_only):
     with pytest.raises(ServerError) as caught:
         created_only.run_command("logs", lines=100)
     assert str(caught.value) == "Server 'mc' isn't set up yet"
+
+
+@pytest.fixture
+def created_l4d2(created_only):
+    server_module.Server("l4", "l4d2server")
+    return server_module.Server("l4")
+
+
+def test_workshop_list_before_setup_shows_the_staged_items(created_l4d2, capsys):
+    # The L4D2 smoke test lists workshop downloads on a created-only server.
+    created_l4d2.run_command("workshop", "list")
+    assert "items" in capsys.readouterr().out
+
+
+def test_workshop_download_needs_setup(created_l4d2):
+    with pytest.raises(ServerError) as caught:
+        created_l4d2.run_command("workshop", "download", "item", "214630948")
+    assert str(caught.value) == "Server 'l4' isn't set up yet"
+    assert caught.value.hint == "Run alphagsm l4 setup"
