@@ -33,7 +33,7 @@ def test_cli_backup_failure_preserves_archive_and_restore_recovers_bytes(tmp_pat
     world.write_bytes(b"original world fixture")
     datastore = home / "conf" / (server + ".json")
     data = json.loads(datastore.read_text())
-    data.update({"dir": str(install), "backup": {"profiles": {
+    data.update({"dir": str(install), "port": 7777, "exe_name": "TerrariaServer", "backup": {"profiles": {
         "snapshot": {"targets": ["world.wld"], "lifetime": [1, "day"]},
     }, "schedule": [["snapshot", 0, "day"]]}})
     datastore.write_text(json.dumps(data))
@@ -45,7 +45,7 @@ def test_cli_backup_failure_preserves_archive_and_restore_recovers_bytes(tmp_pat
     world.unlink()
     result = run_alphagsm(env, server, "backup", capture_diagnostics=False)
     assert result.returncode != 0, (result.stdout, result.stderr)
-    assert "Error backing up" in result.stdout + result.stderr
+    assert "Can't back up" in result.stdout + result.stderr
     assert list((install / "backup").iterdir()) == archives
     assert archives[0].read_bytes() == previous
     result = run_alphagsm(env, server, "restore")

@@ -1,10 +1,13 @@
 """SteamCMD installation and game-download helpers used by Steam game modules."""
 
+import codecs
+import io
 import os
 import os.path
 from pathlib import Path
 import re
 import subprocess as sp
+import sys
 import time
 
 from downloadermodules.url import download as url_download
@@ -12,6 +15,7 @@ from utils.settings import settings
 from utils.platform_info import PLATFORM
 from server.modsupport.workshop import normalize_workshop_identifier
 from server.modsupport.errors import ModSupportError
+from server.errors import ServerError
 
 # SteamCMD prefers an existing Steam directory, but an explicit configuration
 # must always win regardless of whether that default directory exists.
@@ -156,6 +160,9 @@ _STEAM_CONNECTION_REFUSED = re.compile(
 def _normalise_install_path(path):
     """Return an absolute, user-expanded install path for SteamCMD commands."""
     return os.path.abspath(os.path.expanduser(path))
+
+
+_ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
 
 def _steamcmd_succeeded(output, app_id):
@@ -442,51 +449,89 @@ def download(
         proc_list.append("+quit")
         if validate:
             proc_list.insert(-1, "validate")
-        last_output = ""
-        for attempt in range(STEAMCMD_RETRIES):
-            proc = sp.run(
-                proc_list, stdout=sp.PIPE, stderr=sp.STDOUT, text=True, check=False
-            )
-            print(proc.stdout, end="" if proc.stdout.endswith("\n") else "\n")
-            last_output = proc.stdout
-            if proc.returncode == 0 and _steamcmd_succeeded(proc.stdout, Steam_AppID):
-                _ensure_steamclient_symlinks()
-                return
-            if not _steamcmd_should_retry(proc.stdout, Steam_AppID, proc.returncode):
-                break
-            if attempt + 1 < STEAMCMD_RETRIES:
-                retry_delay = _steamcmd_retry_delay(proc.stdout, Steam_AppID)
-                print(
-                    "SteamCMD did not complete install cleanly, retrying in %ss..."
-                    % (retry_delay,)
-                )
-                time.sleep(retry_delay)
-        raise sp.CalledProcessError(proc.returncode, proc_list, output=last_output)
+        _run_app_update(proc_list, Steam_AppID)
+        return
     if mod is not None:
         proc_list.extend(["+app_set_config", "90", "mod", str(mod)])
     proc_list.extend(["+app_update", str(Steam_AppID), "+quit"])
     if validate:
         proc_list.insert(-1, "validate")
-    last_output = ""
+    _run_app_update(proc_list, Steam_AppID)
+
+
+class SteamCMDError(ServerError, sp.SubprocessError):
+    """A SteamCMD install failed; keeps the exit code and output for callers."""
+
+    def __init__(self, message, returncode, output, hint=None):
+        super().__init__(message, hint=hint)
+        self.returncode = returncode
+        self.output = output
+
+
+def _run_streaming(proc_list):
+    """Run SteamCMD, passing its output through as it arrives, and also return it."""
+    # Without a terminal nobody can answer a password or Steam Guard prompt, so
+    # give SteamCMD end-of-file instead of letting it wait forever.
+    stdin = None if sys.stdin is not None and sys.stdin.isatty() else sp.DEVNULL
+    decoder = io.IncrementalNewlineDecoder(
+        codecs.getincrementaldecoder("utf-8")("replace"), translate=True
+    )
+    output = []
+    with sp.Popen(proc_list, stdin=stdin, stdout=sp.PIPE, stderr=sp.STDOUT) as proc:
+        try:
+            # read1 rather than whole lines, so a prompt without a newline shows.
+            for chunk in iter(lambda: proc.stdout.read1(4096), b""):
+                output.append(decoder.decode(chunk))
+                print(output[-1], end="", flush=True)
+        except BaseException:
+            proc.kill()
+            raise
+    output.append(decoder.decode(b"", final=True))
+    text = "".join(output)
+    if text and not text.endswith("\n"):
+        print(flush=True)
+    return sp.CompletedProcess(proc_list, proc.returncode, text)
+
+
+def _last_error_line(output):
+    """Return the line of SteamCMD output that best says what went wrong."""
+    lines = [_ANSI_ESCAPE.sub("", line).strip() for line in output.splitlines()]
+    lines = [line for line in lines if line]
+    # SteamCMD's own "ERROR!" and "FAILED" lines beat loader and library noise.
+    for pattern in (r"(?i:error!)|FAILED", r"(?i)error|fail"):
+        for line in reversed(lines):
+            if re.search(pattern, line):
+                return line
+    return lines[-1] if lines else ""
+
+
+def _run_app_update(proc_list, app_id):
+    """Run an app install, retrying known transient failures, or raise SteamCMDError."""
     for attempt in range(STEAMCMD_RETRIES):
-        proc = sp.run(
-            proc_list, stdout=sp.PIPE, stderr=sp.STDOUT, text=True, check=False
-        )
-        print(proc.stdout, end="" if proc.stdout.endswith("\n") else "\n")
-        last_output = proc.stdout
-        if proc.returncode == 0 and _steamcmd_succeeded(proc.stdout, Steam_AppID):
+        proc = _run_streaming(proc_list)
+        if proc.returncode == 0 and _steamcmd_succeeded(proc.stdout, app_id):
             _ensure_steamclient_symlinks()
             return
-        if not _steamcmd_should_retry(proc.stdout, Steam_AppID, proc.returncode):
+        if not _steamcmd_should_retry(proc.stdout, app_id, proc.returncode):
             break
         if attempt + 1 < STEAMCMD_RETRIES:
-            retry_delay = _steamcmd_retry_delay(proc.stdout, Steam_AppID)
+            retry_delay = _steamcmd_retry_delay(proc.stdout, app_id)
             print(
                 "SteamCMD did not complete install cleanly, retrying in %ss..."
-                % (retry_delay,)
+                % (retry_delay,),
+                flush=True,
             )
             time.sleep(retry_delay)
-    raise sp.CalledProcessError(proc.returncode, proc_list, output=last_output)
+    reason = _last_error_line(proc.stdout) or (
+        "SteamCMD exited with code {} without any output".format(proc.returncode)
+    )
+    hint = None
+    if "no subscription" in reason.lower():
+        hint = "This app may need a Steam account that owns it."
+    raise SteamCMDError(
+        "Can't download Steam app {}: {}".format(app_id, reason),
+        proc.returncode, proc.stdout, hint=hint,
+    )
 
 
 def _download_with_profile(path, app_id, profile, **options):

@@ -474,7 +474,7 @@ def dobackup(server, profile=None):
     try:
         backups.backup(server.data["dir"], server.data["backup"], profile)
     except backups.BackupError as ex:
-        raise ServerError("Error backing up server: {}".format(ex))
+        raise ServerError(str(ex), hint=ex.hint) from ex
     finally:
         if runtime_module.check_server_running(server):
             runtime_module.send_to_server(server, "\nsave-on\nsave-all\n")

@@ -6,6 +6,7 @@ import json
 import subprocess as sp
 import re
 import time
+import urllib.error
 import urllib.request
 
 import screen
@@ -20,6 +21,7 @@ from .custom import *
 import server.runtime as runtime_module
 
 VERSION_MANIFEST_URL = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
+METADATA_TIMEOUT_SECONDS = 30
 
 command_args = command_args.copy()
 command_args["setup"] = command_args["setup"].combine(
@@ -46,6 +48,22 @@ command_args["setup"] = command_args["setup"].combine(
 )
 
 
+def _reason(error):
+    """Return the short cause of a failed download."""
+    if isinstance(error, urllib.error.URLError) and not isinstance(error, urllib.error.HTTPError):
+        return str(error.reason)
+    if isinstance(error, downloader.DownloaderError):
+        return str(error.args[0])
+    return str(error)
+
+
+def _url_hint(server):
+    """Return the next step when the server jar can't be fetched."""
+    return "Check your connection, or give another address with: alphagsm {} setup -u URL".format(
+        getattr(server, "name", "<server>")
+    )
+
+
 def configure(
     server,
     ask,
@@ -63,9 +81,12 @@ def configure(
     allversions = []
     latest = None
     version_urls = {}
+    failure = None
     if version is not None or url is None:
         try:
-            versionsfile = urllib.request.urlopen(VERSION_MANIFEST_URL)
+            versionsfile = urllib.request.urlopen(
+                VERSION_MANIFEST_URL, timeout=METADATA_TIMEOUT_SECONDS
+            )
             versions = json.loads(versionsfile.read().decode("utf-8"))
             latest = versions["latest"]["release"]
             version_urls = {
@@ -77,6 +98,7 @@ def configure(
                 if v["type"] in ["release", "snapshot"]
             ]  # ditch other types as don't have servers
         except Exception as ex:
+            failure = "can't get the version list: " + _reason(ex)
             print(
                 "Error downloading list of versions: "
                 + str(ex)
@@ -120,10 +142,13 @@ def configure(
 
     if version is not None:
         try:
-            versionfile = urllib.request.urlopen(version_urls[version])
+            versionfile = urllib.request.urlopen(
+                version_urls[version], timeout=METADATA_TIMEOUT_SECONDS
+            )
             versiondata = json.loads(versionfile.read().decode("utf-8"))
             url = versiondata["downloads"]["server"]["url"]
         except KeyError:
+            failure = failure or "version {} isn't in Mojang's list".format(version)
             print(
                 "Version "
                 + str(version)
@@ -131,6 +156,7 @@ def configure(
                 + "Use --url if you need a custom server download."
             )
         except Exception as ex:
+            failure = "can't get version {}: {}".format(version, _reason(ex))
             print(
                 "Error downloading version details for "
                 + str(version)
@@ -144,10 +170,13 @@ def configure(
             url = server.data["url"]
         elif latest in version_urls:
             try:
-                versionfile = urllib.request.urlopen(version_urls[latest])
+                versionfile = urllib.request.urlopen(
+                    version_urls[latest], timeout=METADATA_TIMEOUT_SECONDS
+                )
                 versiondata = json.loads(versionfile.read().decode("utf-8"))
                 url = versiondata["downloads"]["server"]["url"]
-            except Exception:
+            except Exception as ex:
+                failure = "can't get version {}: {}".format(latest, _reason(ex))
                 url = None
         if ask:
             require_setup_input("download URL")
@@ -158,6 +187,11 @@ def configure(
             ).strip()
             if inp != "":
                 url = inp
+    if url is None:
+        raise ServerError(
+            "Can't find a Minecraft server download: {}".format(failure or "no download URL given"),
+            hint=_url_hint(server),
+        )
     server.data["url"] = url
 
     server.data["download_name"] = download_name
@@ -183,7 +217,6 @@ def install(server, *, eula=False):
         download_name, download_extension = os.path.splitext(
             server.data["download_name"]
         )
-        print(download_extension)
         decompress = ()
         if download_extension == ".zip":
             decompress = ("zip",)
@@ -214,10 +247,12 @@ def install(server, *, eula=False):
                 )
                 os.symlink(downloadpath, basetagpath)
         except downloader.DownloaderError as ex:
-            print("Error downloading minecraft_server.jar: ")
             raise ServerError(
-                "Error setting up server. Server file isn't already downloaded and can't download requested version"
-            )
+                "Can't download {}: {}".format(
+                    server.data["url"], _reason(ex.__cause__ or ex)
+                ),
+                hint=_url_hint(server),
+            ) from ex
         server.data["current_url"] = server.data["url"]
     else:
         print("Skipping download")

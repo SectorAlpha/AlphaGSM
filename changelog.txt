@@ -7,6 +7,7 @@ Historical detail lives in git history. Keep this file focused on release-facing
  high-level milestones.
 
 2026-12-24
+- Downloads and backups: a failed Minecraft jar, SteamCMD install or backup now ends with the cause (for example `Connection refused`, SteamCMD's own `ERROR!` line, or zip saying there is nothing to back up) instead of a generic message or traceback; SteamCMD and zip output appears as it happens, Mojang lookups time out after 30 seconds, and without a terminal SteamCMD no longer waits for input.
 - Setup (modules using the shared port prompt, and Terraria): a mistyped or out-of-range port is asked for again instead of ending setup, and a bad port given without a prompt fails with `Can't set the port: '<value>' isn't a valid port number`.
 - Minecraft (vanilla, paper, tekkit, custom): `setup --noask` without a port now uses 25565, moving to a free port if another server has it, instead of failing with `No Port`; a port you give is still refused if it conflicts.
 - CLI: without a terminal, `wipe` and `reset-world` fail with `needs confirmation` instead of exiting 0 as cancelled, setup prompts fail naming the missing value, and `connect` to a stopped server says it isn't running. Piping answers into `wipe`, `reset-world` or `setup` (for example `printf 'y\n' | alphagsm x wipe`) no longer works: pass `--yes`, or run `setup -n` with the values as setup arguments (for example `alphagsm x setup -n 27015 /srv/x`; add `--eula` for Minecraft).

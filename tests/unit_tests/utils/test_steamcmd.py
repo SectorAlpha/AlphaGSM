@@ -26,9 +26,9 @@ def test_download_runs_steamcmd_with_validate(monkeypatch):
     calls = []
     monkeypatch.setattr(steamcmd_module, "install_steamcmd", lambda: calls.append("install"))
     monkeypatch.setattr(
-        steamcmd_module.sp,
-        "run",
-        lambda cmd, stdout, stderr, text, check: (
+        steamcmd_module,
+        "_run_streaming",
+        lambda cmd: (
             calls.append(cmd)
             or sp.CompletedProcess(cmd, 0, "Success! App '232250' fully installed.\n")
         ),
@@ -57,9 +57,9 @@ def test_download_includes_goldsrc_mod_configuration(monkeypatch):
     calls = []
     monkeypatch.setattr(steamcmd_module, "install_steamcmd", lambda: calls.append("install"))
     monkeypatch.setattr(
-        steamcmd_module.sp,
-        "run",
-        lambda cmd, stdout, stderr, text, check: (
+        steamcmd_module,
+        "_run_streaming",
+        lambda cmd: (
             calls.append(cmd)
             or sp.CompletedProcess(cmd, 0, "Success! App '90' fully installed.\n")
         ),
@@ -99,9 +99,9 @@ def test_download_retries_until_steamcmd_reports_success(monkeypatch):
     monkeypatch.setattr(steamcmd_module.os.path, "abspath", lambda path: path)
     monkeypatch.setattr(steamcmd_module.time, "sleep", lambda seconds: calls.append(("sleep", seconds)))
     monkeypatch.setattr(
-        steamcmd_module.sp,
-        "run",
-        lambda cmd, stdout, stderr, text, check: calls.append(cmd) or outputs.pop(0),
+        steamcmd_module,
+        "_run_streaming",
+        lambda cmd: calls.append(cmd) or outputs.pop(0),
     )
 
     steamcmd_module.download("/srv/game", 232250, True, validate=False)
@@ -118,9 +118,9 @@ def test_download_raises_when_steamcmd_never_reports_success(monkeypatch):
     monkeypatch.setattr(steamcmd_module.os.path, "abspath", lambda path: path)
     monkeypatch.setattr(steamcmd_module.time, "sleep", lambda seconds: None)
     monkeypatch.setattr(
-        steamcmd_module.sp,
-        "run",
-        lambda cmd, stdout, stderr, text, check: sp.CompletedProcess(
+        steamcmd_module,
+        "_run_streaming",
+        lambda cmd: sp.CompletedProcess(
             cmd,
             0,
             "ERROR! Failed to install app '232250' (Missing configuration)\n",
@@ -129,11 +129,11 @@ def test_download_raises_when_steamcmd_never_reports_success(monkeypatch):
 
     try:
         steamcmd_module.download("/srv/game", 232250, True, validate=False)
-    except sp.CalledProcessError as ex:
+    except steamcmd_module.SteamCMDError as ex:
         assert ex.returncode == 0
         assert "Missing configuration" in ex.output
     else:
-        raise AssertionError("Expected steamcmd download failure to raise CalledProcessError")
+        raise AssertionError("Expected steamcmd download failure to raise SteamCMDError")
 
 
 def test_steamcmd_state_202_flake_matches_known_bare_flake_app_ids():
@@ -221,9 +221,9 @@ def test_download_retries_bare_state_202_for_sevendaystodie(monkeypatch):
     monkeypatch.setattr(steamcmd_module.os.path, "abspath", lambda path: path)
     monkeypatch.setattr(steamcmd_module.time, "sleep", lambda seconds: calls.append(("sleep", seconds)))
     monkeypatch.setattr(
-        steamcmd_module.sp,
-        "run",
-        lambda cmd, stdout, stderr, text, check: calls.append(cmd) or outputs.pop(0),
+        steamcmd_module,
+        "_run_streaming",
+        lambda cmd: calls.append(cmd) or outputs.pop(0),
     )
 
     steamcmd_module.download("/srv/game", 294420, True, validate=False)
@@ -233,7 +233,7 @@ def test_download_retries_bare_state_202_for_sevendaystodie(monkeypatch):
 
 def test_download_skips_subprocess_for_non_anonymous_login(monkeypatch):
     monkeypatch.setattr(steamcmd_module, "install_steamcmd", lambda: None)
-    monkeypatch.setattr(steamcmd_module.sp, "run", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("should not run")))
+    monkeypatch.setattr(steamcmd_module, "_run_streaming", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("should not run")))
 
     import pytest
     with pytest.raises(RuntimeError, match="SteamCMD username required"):
@@ -244,9 +244,9 @@ def test_download_forces_windows_platform_when_flag_set(monkeypatch):
     calls = []
     monkeypatch.setattr(steamcmd_module, "install_steamcmd", lambda: calls.append("install"))
     monkeypatch.setattr(
-        steamcmd_module.sp,
-        "run",
-        lambda cmd, stdout, stderr, text, check: (
+        steamcmd_module,
+        "_run_streaming",
+        lambda cmd: (
             calls.append(cmd)
             or sp.CompletedProcess(cmd, 0, "Success! App '232250' fully installed.\n")
         ),
@@ -269,9 +269,9 @@ def test_download_forces_named_platform_when_requested(monkeypatch):
     calls = []
     monkeypatch.setattr(steamcmd_module, "install_steamcmd", lambda: calls.append("install"))
     monkeypatch.setattr(
-        steamcmd_module.sp,
-        "run",
-        lambda cmd, stdout, stderr, text, check: (
+        steamcmd_module,
+        "_run_streaming",
+        lambda cmd: (
             calls.append(cmd)
             or sp.CompletedProcess(cmd, 0, "Success! App '222860' fully installed.\n")
         ),
@@ -299,9 +299,9 @@ def test_download_does_not_add_platform_flag_by_default(monkeypatch):
     calls = []
     monkeypatch.setattr(steamcmd_module, "install_steamcmd", lambda: calls.append("install"))
     monkeypatch.setattr(
-        steamcmd_module.sp,
-        "run",
-        lambda cmd, stdout, stderr, text, check: (
+        steamcmd_module,
+        "_run_streaming",
+        lambda cmd: (
             calls.append(cmd)
             or sp.CompletedProcess(cmd, 0, "Success! App '232250' fully installed.\n")
         ),
@@ -773,11 +773,13 @@ def _patch_steamcmd_download(monkeypatch, outputs):
     monkeypatch.setattr(steamcmd_module.os.path, "abspath", lambda path: path)
     monkeypatch.setattr(steamcmd_module.time, "sleep", lambda seconds: calls.append(("sleep", seconds)))
 
-    def run(cmd, stdout, stderr, text, check):
+    def run(cmd):
         calls.append(cmd)
-        return outputs.pop(0)
+        result = outputs.pop(0)
+        print(result.stdout, end="")
+        return result
 
-    monkeypatch.setattr(steamcmd_module.sp, "run", run)
+    monkeypatch.setattr(steamcmd_module, "_run_streaming", run)
     return calls
 
 
@@ -812,7 +814,7 @@ def test_download_does_not_retry_an_unrecognized_error(monkeypatch):
         ],
     )
 
-    with pytest.raises(sp.CalledProcessError) as error:
+    with pytest.raises(steamcmd_module.SteamCMDError) as error:
         steamcmd_module.download("/srv/game", 232250, True, validate=False)
 
     assert error.value.returncode == 8
@@ -833,7 +835,7 @@ def test_download_beta_branch_does_not_retry_an_unrecognized_error(monkeypatch):
         ],
     )
 
-    with pytest.raises(sp.CalledProcessError) as error:
+    with pytest.raises(steamcmd_module.SteamCMDError) as error:
         steamcmd_module.download(
             "/srv/game",
             730,
@@ -905,7 +907,7 @@ def test_hlds_resumes_partial_install_with_the_same_mod_and_directory(monkeypatc
 def test_hlds_partial_state_still_fails_after_retry_limit(monkeypatch):
     attempts = steamcmd_module.STEAMCMD_RETRIES
     calls = _patch_steamcmd_download(monkeypatch, [sp.CompletedProcess([], 8, _HLDS_PARTIAL_DOWNLOAD)] * attempts)
-    with pytest.raises(sp.CalledProcessError) as failure:
+    with pytest.raises(steamcmd_module.SteamCMDError) as failure:
         steamcmd_module.download("/srv/tfc", 90, True, validate=False, mod="tfc")
     assert len([call for call in calls if isinstance(call, list)]) == attempts
     assert failure.value.returncode == 8 and failure.value.output == _HLDS_PARTIAL_DOWNLOAD
@@ -926,7 +928,7 @@ def test_hlds_resume_requires_steamcmd_to_confirm_app_90(monkeypatch):
         sp.CompletedProcess([], 8, _HLDS_PARTIAL_DOWNLOAD),
         sp.CompletedProcess([], 0, "Success! App '70' fully installed.\n"),
     ])
-    with pytest.raises(sp.CalledProcessError) as failure:
+    with pytest.raises(steamcmd_module.SteamCMDError) as failure:
         steamcmd_module.download("/srv/tfc", 90, True, validate=False, mod="tfc")
     assert len([call for call in calls if isinstance(call, list)]) == 2
     assert "App '70'" in failure.value.output
@@ -958,7 +960,7 @@ def test_empires_interruption_still_fails_after_retry_limit(monkeypatch):
     calls = _patch_steamcmd_download(monkeypatch, [
         sp.CompletedProcess([], 8, _EMPIRES_PARTIAL_DOWNLOAD)
     ] * attempts)
-    with pytest.raises(sp.CalledProcessError) as failure:
+    with pytest.raises(steamcmd_module.SteamCMDError) as failure:
         steamcmd_module.download("/srv/empires", 460040, True)
     assert len([call for call in calls if isinstance(call, list)]) == attempts
     assert failure.value.returncode == 8
@@ -985,7 +987,7 @@ def test_empires_resume_requires_steamcmd_success_for_this_app(monkeypatch):
         sp.CompletedProcess([], 8, _EMPIRES_PARTIAL_DOWNLOAD),
         sp.CompletedProcess([], 0, "Success! App '232250' fully installed.\n"),
     ])
-    with pytest.raises(sp.CalledProcessError):
+    with pytest.raises(steamcmd_module.SteamCMDError):
         steamcmd_module.download("/srv/empires", 460040, True)
     assert len([call for call in calls if isinstance(call, list)]) == 2
 
@@ -1013,7 +1015,7 @@ def test_hlds_partial_validation_is_bounded_and_never_claims_success(monkeypatch
     calls = _patch_steamcmd_download(monkeypatch, [
         sp.CompletedProcess([], 8, _HLDS_PARTIAL_VALIDATION)
     ] * steamcmd_module.STEAMCMD_RETRIES)
-    with pytest.raises(sp.CalledProcessError) as failure:
+    with pytest.raises(steamcmd_module.SteamCMDError) as failure:
         steamcmd_module.download("/srv/dmc", 90, True, validate=False, mod="dmc")
     assert len([call for call in calls if isinstance(call, list)]) == steamcmd_module.STEAMCMD_RETRIES
     assert failure.value.returncode == 8
@@ -1040,7 +1042,7 @@ def test_hlds_partial_validation_resume_needs_explicit_success_for_app_90(monkey
         sp.CompletedProcess([], 8, _HLDS_PARTIAL_VALIDATION),
         sp.CompletedProcess([], 0, "Success! App '70' fully installed.\n"),
     ])
-    with pytest.raises(sp.CalledProcessError):
+    with pytest.raises(steamcmd_module.SteamCMDError):
         steamcmd_module.download("/srv/dmc", 90, True, validate=False, mod="dmc")
     assert len([call for call in calls if isinstance(call, list)]) == 2
 
@@ -1096,7 +1098,7 @@ def test_download_stops_after_steam_keeps_refusing_the_connection(monkeypatch):
         [sp.CompletedProcess(["cmd"], 3, _STEAM_CM_UNAVAILABLE)] * steamcmd_module.STEAMCMD_RETRIES,
     )
 
-    with pytest.raises(sp.CalledProcessError) as error:
+    with pytest.raises(steamcmd_module.SteamCMDError) as error:
         steamcmd_module.download("/srv/game", 476400, True, validate=False)
 
     assert error.value.returncode == 3
