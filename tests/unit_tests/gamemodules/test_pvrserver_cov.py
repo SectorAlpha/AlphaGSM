@@ -12,6 +12,7 @@ sys.modules.pop('gamemodules.pvrserver', None)
 with patch.dict('sys.modules', {'screen': MagicMock(), 'utils.backups': MagicMock(), 'utils.backups.backups': MagicMock(), 'utils.steamcmd': MagicMock()}):
     import gamemodules.pvrserver as mod
     from server import ServerError
+from utils.steamcmd import SteamCMDError
 
 
 def test_configure_basic(tmp_path):
@@ -105,6 +106,49 @@ def test_update_tolerates_steamcmd_0x602_when_executable_present(tmp_path, monke
             output="Error! App '622970' state is 0x602 after update job.",
         )),
     )
+
+    mod.update(server, validate=False, restart=False)
+
+    assert server._stopped
+    assert not server._started
+
+
+def _steamcmd_0x602_error():
+    return SteamCMDError(
+        "Couldn't install Steam app 622970",
+        8,
+        "Error! App '622970' state is 0x602 after update job.",
+    )
+
+
+def test_install_recovers_from_steamcmd_error_0x602_when_executable_present(tmp_path, monkeypatch):
+    server = DummyServer()
+    server.data["dir"] = str(tmp_path) + "/"
+    server.data["exe_name"] = "PavlovServer.sh"
+    (tmp_path / "PavlovServer.sh").write_text("")
+    monkeypatch.setattr(mod.steamcmd, "download", MagicMock(side_effect=_steamcmd_0x602_error()))
+
+    mod.install(server)
+
+
+def test_install_reraises_steamcmd_error_0x602_without_executable(tmp_path, monkeypatch):
+    server = DummyServer()
+    server.data["dir"] = str(tmp_path) + "/"
+    server.data["exe_name"] = "PavlovServer.sh"
+    monkeypatch.setattr(mod.steamcmd, "download", MagicMock(side_effect=_steamcmd_0x602_error()))
+
+    with pytest.raises(SteamCMDError):
+        mod.install(server)
+
+
+def test_update_recovers_from_steamcmd_error_0x602_when_executable_present(tmp_path, monkeypatch):
+    server = DummyServer()
+    server.data["dir"] = str(tmp_path) + "/"
+    server.data["exe_name"] = "PavlovServer.sh"
+    server.data["Steam_AppID"] = 622970
+    server.data["Steam_anonymous_login_possible"] = True
+    (tmp_path / "PavlovServer.sh").write_text("")
+    monkeypatch.setattr(mod.steamcmd, "download", MagicMock(side_effect=_steamcmd_0x602_error()))
 
     mod.update(server, validate=False, restart=False)
 
