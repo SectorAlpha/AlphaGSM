@@ -122,6 +122,7 @@ def test_minecraft_eula_prompt_points_at_the_eula_option(tmp_path, monkeypatch):
             original(field, **kwargs)
 
     monkeypatch.setattr(custom, "require_setup_input", only_guard_eula)
+    monkeypatch.setattr(custom.gamemodule_common, "require_setup_input", lambda *a, **k: None)
     monkeypatch.setattr("builtins.input", lambda prompt: "")
     server = SimpleNamespace(name="example", data={})
 

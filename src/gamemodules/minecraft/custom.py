@@ -170,27 +170,14 @@ def configure(
         # set the default to never back up
         server.data["backup"]["schedule"].append((profile, 0, "days"))
 
-    # assign the port to the server
-    if port is None and "port" in server.data:
-        port = server.data["port"]
-    if ask:
-        while True:
-            require_setup_input("port")
-            inp = input(
-                "Please specify the port to use for this server: "
-                + (str(port) if port is not None else "")
-            ).strip()
-            if port is not None and inp == "":
-                break
-            try:
-                port = int(inp)
-            except ValueError as v:
-                print(inp + " isn't a valid port number")
-                continue
-            break
-    if port is None:
-        raise ValueError("No Port")
-    server.data["port"] = port
+    # assign the port to the server; a defaulted port stays movable if another server has it
+    gamemodule_common.configure_port(
+        server,
+        ask,
+        port,
+        default_port=25565,
+        prompt="Please specify the port to use for this server:",
+    )
     server.data.setdefault("levelname", server.name)
     server.data.setdefault("gamemode", "survival")
     server.data.setdefault("difficulty", "easy")
