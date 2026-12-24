@@ -226,8 +226,28 @@ def _zip_reason(directory, data, returncode, output):
     errors = [line for line in output if "error:" in line]
     if errors:
         return "; ".join(errors)
-    last = [line for line in output if line]
-    return last[-1] if last else "zip exited with code {}".format(returncode)
+    # Unreadable files are only reported as warnings, followed by statistics.
+    warnings = [
+        line.split("zip warning:", 1)[1].strip()
+        for line in output if "zip warning:" in line
+    ]
+    return (_unreadable_reason(warnings) or "; ".join(warnings)
+            or "zip exited with code {}".format(returncode))
+
+
+def _unreadable_reason(warnings):
+    """Name the first file zip couldn't open, or return "" if there was none."""
+    prefix = "could not open for reading: "
+    unreadable = [index for index, text in enumerate(warnings) if text.startswith(prefix)]
+    if not unreadable:
+        return ""
+    first = unreadable[0]
+    reason = "zip couldn't read " + warnings[first][len(prefix):]
+    if first:  # zip prints the system's reason on the line before
+        reason += " ({})".format(warnings[first - 1])
+    if len(unreadable) > 1:
+        reason += " and {} more".format(len(unreadable) - 1)
+    return reason
 
 
 def checkdatavalue(data, key, *value):
