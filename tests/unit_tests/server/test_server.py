@@ -460,7 +460,7 @@ def test_get_commands_args_and_descriptions_merge_module_data():
 
 
 def test_run_command_dispatches_builtin_and_custom_methods(monkeypatch):
-    srv = make_server()
+    srv = make_server(data=DummyData({"dir": "/srv/game"}))
     calls = []
     monkeypatch.setattr(srv, "setup", lambda *args, **kwargs: calls.append(("setup", args, kwargs)))
     monkeypatch.setattr(srv, "connect", lambda *args, **kwargs: calls.append(("connect", args, kwargs)))
@@ -1675,7 +1675,7 @@ def test_restore_raises_for_out_of_range_index(monkeypatch):
 
 @pytest.mark.parametrize("command", ["wipe", "reset-world"])
 def test_world_reset_commands_share_dispatch(monkeypatch, command):
-    srv = make_server()
+    srv = make_server(data=DummyData({"dir": "/srv/game"}))
     calls = []
     monkeypatch.setattr(srv, "wipe", lambda **kwargs: calls.append(kwargs))
     srv.run_command(command, yes=True)
@@ -2274,7 +2274,7 @@ def test_run_command_dispatches_info(monkeypatch, capsys):
     import utils
     import sys, types
 
-    srv = make_server(data=DummyData({"port": 25565, "module": "minecraft.vanilla"}))
+    srv = make_server(data=DummyData({"dir": "/srv/mc", "port": 25565, "module": "minecraft.vanilla"}))
 
     fake_q = types.ModuleType("utils.query")
     fake_q.QueryError = OSError

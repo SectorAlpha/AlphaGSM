@@ -99,9 +99,12 @@ class JSONDataStore(MutableMapping):
         secrets_filename = getattr(self, "_secrets_filename", None)
         if secrets_filename and os.path.isfile(secrets_filename):
             with open(secrets_filename, "r", encoding="utf-8") as fp:
-                existing = json.load(fp)
+                try:
+                    existing = json.load(fp)
+                except ValueError as ex:
+                    raise CorruptDefinitionError(secrets_filename, "invalid JSON: " + str(ex)) from ex
             if not isinstance(existing, dict):
-                raise DataError("Expected a JSON object in secrets store: " + secrets_filename)
+                raise CorruptDefinitionError(secrets_filename, "expected a JSON object")
             self._dict.update(existing)
 
     def set_secret_keys(self, keys, secrets_filename):

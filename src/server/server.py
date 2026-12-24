@@ -8,6 +8,7 @@ For details of how to write a game server module see the gamemodules module in t
 
 # pylint: disable=too-many-lines
 
+import inspect
 import json
 import os
 import subprocess as sp
@@ -59,6 +60,11 @@ _ENABLED_AUTH_SERVERS_PATH = os.path.join(
     "enabled_auth_servers.conf",
 )
 MODULE_CATALOG = load_default_module_catalog()
+# Commands that work on a server that was created but not set up yet. "mod" only edits
+# the desired mod list until it is applied.
+SETUP_EXEMPT_COMMANDS = frozenset(
+    ("setup", "set", "dump", "status", "doctor", "help", "assets", "create", "mod")
+)
 _ENABLED_BYO_CATEGORY_DESCRIPTIONS = {
     "assets": "operator-supplied files or installed game content",
     "auth": "authenticated install access, entitlement, or account credentials",
@@ -696,7 +702,10 @@ class Server(object):
             raise ServerError("Invalid data store: No module specified")
         if module is None:
             truename, self.module = _findmodule(self.data["module"])
-        self._configure_secret_split()
+        try:
+            self._configure_secret_split()
+        except data.DataError as ex:
+            raise ServerError("Error reading data", ex)
         metadata_changed = runtime_module.sync_runtime_metadata(self, save=False)
         if truename != self.data["module"]:
             print(
@@ -835,6 +844,31 @@ class Server(object):
         for value in values:
             print(value)
 
+    def _required_setup_keys(self):
+        """Return the data keys a finished setup stores for this server's module.
+
+        Every module's configure stores the install folder; the port and executable are
+        required when its configure takes them.
+        """
+        configure = getattr(self.module, "configure", None)
+        if not callable(configure):
+            return ()
+        try:
+            params = inspect.signature(configure).parameters
+        except (TypeError, ValueError):
+            params = {}
+        return ("dir",) + tuple(key for key in ("port", "exe_name") if key in params)
+
+    def require_setup(self, command):
+        """Raise a ServerError if *command* needs a server that hasn't been set up yet."""
+        if command in SETUP_EXEMPT_COMMANDS:
+            return
+        if any(self.data.get(key) is None for key in self._required_setup_keys()):
+            raise ServerError(
+                "Server '{}' isn't set up yet".format(self.name),
+                hint="Run: alphagsm {} setup".format(self.name),
+            )
+
     def run_command(self, command, *args, **kwargs):
         """Run the specified command with the specified arguments on this server
 
@@ -845,6 +879,8 @@ class Server(object):
         required functions. It can also raise other Exceptions if the arguments don't match those
         required by either this or the backend module
         """
+        if command in self.default_commands or command in self.module.commands or command == "workshop":
+            self.require_setup(command)
         if command == "workshop":
             workshop_downloads.run_workshop_command(self, *args, **kwargs)
         elif command in self.default_commands:

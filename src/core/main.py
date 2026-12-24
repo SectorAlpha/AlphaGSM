@@ -90,7 +90,10 @@ def print_handled_ex(ex, what=None):
     if DEBUG:
         traceback.print_exc()
     why = format_error(ex)
-    print_error(why if what is None else what + ": " + why)
+    hint = getattr(ex, "hint", None)
+    if hint and not hint.startswith("Hint: "):
+        hint = "Hint: " + hint
+    print_error(why if what is None else what + ": " + why, hint)
 
 
 def print_parse_error(ex, tag, cmd):
@@ -441,6 +444,11 @@ def _wrapped_error(ex):
     return ex.__cause__
 
 
+def corrupt_hint(path):
+    """Return the next step for a server definition file that can't be used."""
+    return "Hint: Check {} for invalid JSON or values.".format(path)
+
+
 def load_server(tag, quiet=False):
     """
     Load an existing server, raising a CliError that says why it can't be loaded.
@@ -451,7 +459,7 @@ def load_server(tag, quiet=False):
     definition = tag + ".json"
     path = os.path.join(servermodule.DATAPATH, definition)
     corrupt = "Server definition {} is corrupt".format(definition)
-    fix_hint = "Hint: Fix or remove {}.".format(path)
+    fix_hint = corrupt_hint(path)
     try:
         if quiet:
             from contextlib import redirect_stdout
@@ -462,8 +470,11 @@ def load_server(tag, quiet=False):
     except ServerError as ex:
         cause = _wrapped_error(ex)
         if isinstance(cause, datamodule.CorruptDefinitionError):
-            raise CliError(corrupt + ": " + cause.reason, fix_hint,
-                           EXIT_CORRUPT_DEFINITION) from ex
+            raise CliError(
+                "Server definition {} is corrupt: {}".format(
+                    os.path.basename(cause.filename), cause.reason),
+                corrupt_hint(cause.filename), EXIT_CORRUPT_DEFINITION,
+            ) from ex
         if isinstance(cause, OSError):
             raise CliError(
                 "Can't read server definition {}: {}".format(

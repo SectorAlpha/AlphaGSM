@@ -126,6 +126,47 @@ def test_wrong_type_definition_exits_5(sandbox):
     assert_clean(result)
 
 
+def test_corrupt_definition_hint_never_suggests_removing_it(sandbox):
+    path = sandbox.definition("x", "{")
+    result = sandbox.run("x", "status")
+    assert result.returncode == 5
+    assert result.stderr.splitlines()[-1] == "Hint: Check {} for invalid JSON or values.".format(path)
+    assert "remove" not in result.stderr.lower()
+    assert_clean(result)
+
+
+def test_wrong_type_definition_hint_names_the_definition(sandbox):
+    path = sandbox.definition("x", '{"module": "minecraft.vanilla", "port": "abc"}')
+    result = sandbox.run("x", "status")
+    assert result.returncode == 5
+    assert result.stderr.splitlines()[-1] == "Hint: Check {} for invalid JSON or values.".format(path)
+    assert_clean(result)
+
+
+@pytest.mark.parametrize("secrets", ["{", "[1]"])
+def test_corrupt_secrets_file_exits_5_naming_it(sandbox, secrets):
+    sandbox.definition("x", '{"module": "minecraft.vanilla"}')
+    secrets_path = sandbox.datapath / "x.secrets.json"
+    secrets_path.write_text(secrets)
+    result = sandbox.run("x", "status")
+    assert result.returncode == 5
+    lines = result.stderr.splitlines()
+    assert lines[0].startswith("Error: Server definition x.secrets.json is corrupt:")
+    assert lines[-1] == "Hint: Check {} for invalid JSON or values.".format(secrets_path)
+    assert_clean(result)
+
+
+def test_command_before_setup_says_not_set_up(sandbox):
+    sandbox.definition("x", '{"module": "minecraft.vanilla"}')
+    result = sandbox.run("x", "start")
+    assert result.returncode == 1
+    assert result.stderr.splitlines() == [
+        "Error: Server 'x' isn't set up yet",
+        "Hint: Run: alphagsm x setup",
+    ]
+    assert_clean(result)
+
+
 @pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0,
                     reason="needs a user that file permissions apply to")
 def test_unreadable_definition_exits_4(sandbox):

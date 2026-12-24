@@ -10,6 +10,7 @@ import os
 import socket
 import sys
 from types import SimpleNamespace
+import warnings
 
 from utils.settings import settings
 
@@ -438,10 +439,33 @@ def iter_managed_servers(server):
         path = os.path.join(datapath, filename)
         try:
             store = data_module.JSONDataStore(path)
-        except Exception:
+            module = _load_server_module(SimpleNamespace(data=store, module=None))
+        except Exception as exc:  # pylint: disable=broad-exception-caught
+            _warn_skipped_server(other_name, exc)
             continue
-        module = _load_server_module(SimpleNamespace(data=store, module=None))
         yield SimpleNamespace(name=other_name, data=store, module=module)
+
+
+def _warn_skipped_server(name, exc):
+    """Warn that a server definition was left out of the port checks."""
+
+    warnings.warn(
+        "Skipping server '{}' in port checks: its definition can't be used: {}".format(name, exc),
+        RuntimeWarning,
+        stacklevel=3,
+    )
+
+
+def _managed_claim_sets(server):
+    """Yield (managed server, claim set) pairs, skipping definitions that can't be read."""
+
+    for managed_server in iter_managed_servers(server):
+        try:
+            claims = collect_claim_set(managed_server)
+        except (data_module.DataError, ValueError, TypeError) as exc:
+            _warn_skipped_server(managed_server.name, exc)
+            continue
+        yield managed_server, claims
 
 
 def _managed_server_datapath():
@@ -517,8 +541,7 @@ def detect_conflicts(server, overrides=None, include_live=True):
             )
 
     seen_managed = set()
-    for managed_server in iter_managed_servers(server):
-        other_claims = collect_claim_set(managed_server)
+    for managed_server, other_claims in _managed_claim_sets(server):
         for endpoint in claim_set.endpoints:
             for other in other_claims.endpoints:
                 if not _endpoint_conflicts(endpoint, other):
