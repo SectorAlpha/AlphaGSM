@@ -654,8 +654,15 @@ def test_restore_that_cannot_remove_its_folder_says_so_without_calling_it_interr
     name = _names(root)[0]
     (root / "world" / "a").write_bytes(b"changed")
 
+    real_rmtree = backups_module.shutil.rmtree
+
     def refuse(path, *args, **kwargs):
-        raise PermissionError(13, "Permission denied", str(path))
+        # Only the restore staging folder refuses to go; other cleanups
+        # (for example tempfile.TemporaryDirectory, which uses shutil.rmtree
+        # on Python 3.10) behave normally.
+        if os.path.basename(str(path)).startswith(".alphagsm-restore-"):
+            raise PermissionError(13, "Permission denied", str(path))
+        return real_rmtree(path, *args, **kwargs)
 
     monkeypatch.setattr(backups_module.shutil, "rmtree", refuse)
     backups_module.restore(str(root), name, TARGETS)
