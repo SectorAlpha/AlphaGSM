@@ -15,6 +15,10 @@
 ## be a path starting with ~ as otherwise all users will share the same files.
 # alphagsm_path = ~/.alphagsm 
 
+## user - how long "start" watches a new server before reporting success. If the server
+## exits within this time, start fails and shows the last log lines. 0 turns this off.
+# start_check_seconds = 3
+
 [backup]
 ## user - where should the backups be stored relative to the game servers directory
 # directory = backup

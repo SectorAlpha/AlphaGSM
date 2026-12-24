@@ -18,6 +18,7 @@ import contextlib
 import ctypes
 import ipaddress
 import json
+import math
 import os
 import posixpath
 import re
@@ -27,6 +28,7 @@ import socket
 import stat
 import subprocess as sp
 import sys
+import time
 
 from server import ServerError
 from server import platform_support
@@ -2830,6 +2832,72 @@ def print_runtime_doctor_report(server, *, report=None):
     elif "mount_path_identity" in report:
         print("Mount path identity: " + report["mount_path_identity"])
     return report
+
+
+DEFAULT_START_CHECK_SECONDS = 3.0
+# Colour, cursor and title sequences that terminal multiplexers leave in logs.
+_TERMINAL_CODES = re.compile(
+    r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[@-_])|[\x00-\x08\x0b-\x1f\x7f]"
+)
+
+
+def _start_check_seconds():
+    """Return ``[core] start_check_seconds``; 0 turns the start check off."""
+
+    value = settings.user.getsection("core").get(
+        "start_check_seconds", DEFAULT_START_CHECK_SECONDS
+    )
+    try:
+        seconds = float(value)
+    except ValueError:
+        seconds = -1.0
+    if not math.isfinite(seconds) or seconds < 0:
+        print(
+            "Warning: start_check_seconds must be a number of seconds, not '{}'; using {:g}".format(
+                value, DEFAULT_START_CHECK_SECONDS
+            ),
+            file=sys.stderr,
+        )
+        return DEFAULT_START_CHECK_SECONDS
+    return seconds
+
+
+def _last_log_lines(server, runtime, count=5):
+    """Return up to *count* non-blank lines from the end of the server's log."""
+
+    try:
+        logs = runtime.read_logs(server, lines=50)
+    except DockerUnavailableError:
+        raise
+    except (RuntimeError, OSError):
+        return []
+    lines = (_TERMINAL_CODES.sub("", line).rstrip() for line in logs.split("\n"))
+    return [line for line in lines if line][-count:]
+
+
+def verify_server_stayed_up(server, runtime):
+    """Raise ServerError if *server* exits within the start check window."""
+
+    window = _start_check_seconds()
+    if not window:
+        return
+    deadline = time.monotonic() + window
+    while runtime.is_running(server):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return
+        time.sleep(min(0.2, remaining))
+    message = "Server '{}' stopped straight after starting".format(server.name)
+    lines = _last_log_lines(server, runtime)
+    if lines:
+        print("Last log lines:")
+        for line in lines:
+            print("  " + line)
+        sys.stdout.flush()
+        message += ": " + lines[-1].strip()
+    else:
+        message += " and logged nothing"
+    raise ServerError(message, hint="See the full log: alphagsm {} logs".format(server.name))
 
 
 class BaseRuntime:

@@ -1054,6 +1054,7 @@ class Server(object):
         else:
             prestart(self, *args, **kwargs)
         runtime.start(self, *args, **kwargs)
+        runtime_module.verify_server_stayed_up(self, runtime)
         try:
             poststart = self.module.poststart
         except AttributeError:

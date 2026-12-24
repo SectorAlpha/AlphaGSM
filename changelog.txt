@@ -7,6 +7,7 @@ Historical detail lives in git history. Keep this file focused on release-facing
  high-level milestones.
 
 2026-12-24
+- Start: a server that exits within 3 seconds now makes `start` fail (exit 1) with its last log lines instead of reporting success; change or turn off the wait with `[core] start_check_seconds` (0 disables).
 - Docker: when the daemon can't be reached or `docker` isn't installed, commands on Docker-backed servers say so and exit 4 instead of reporting the server as stopped (`status` prints `Server status unknown: ...`).
 - Setup: nothing is saved until the chosen port and folder pass their checks, a failed install leaves the server definition as it was, and a folder that is, holds or sits inside another server's install folder is refused.
 - Downloads and backups: a failed Minecraft jar, SteamCMD install or backup now ends with the cause (for example `Connection refused`, SteamCMD's own `ERROR!` line, or zip saying there is nothing to back up) instead of a generic message or traceback; SteamCMD and zip output appears as it happens, Mojang lookups time out after 30 seconds, and without a terminal SteamCMD no longer waits for input. Failed backups and invalid backup settings now exit 1 instead of 3.
