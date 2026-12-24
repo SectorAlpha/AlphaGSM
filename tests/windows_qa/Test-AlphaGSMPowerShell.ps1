@@ -34,6 +34,19 @@ function Invoke-Wrapper {
     }
 }
 
+function Invoke-WrapperProcess {
+    <# Run alphagsm.ps1 in a child PowerShell with -File, as scripts and tasks do. #>
+    $shell = (Get-Process -Id $PID).Path
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $lines = @(& $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $wrapper @args 2>&1 | ForEach-Object { "$_" })
+        return @{ Code = $LASTEXITCODE; Text = ($lines -join "`n") }
+    } finally {
+        $ErrorActionPreference = $previous
+    }
+}
+
 function Invoke-WrapperJson {
     <# Only stdout reaches ConvertFrom-Json, exactly as in a user's pipeline. #>
     $previous = $ErrorActionPreference
@@ -87,15 +100,19 @@ if ($PSVersionTable.PSVersion -ge [version]'7.3') {
 }
 Assert-True (-not (Test-Path Env:PYTHONIOENCODING)) 'the caller environment is restored'
 
-# Clear errors before any Python runs.
-$savedPython = $env:ALPHAGSM_PYTHON
-$env:ALPHAGSM_PYTHON = 'C:\no\such\python.exe'
-Assert-True ((Invoke-Wrapper --version).Code -eq 9) 'a wrong ALPHAGSM_PYTHON stops with exit code 9'
-$env:ALPHAGSM_PYTHON = $savedPython
-if (-not $env:ALPHAGSM_PYTHON) { Remove-Item Env:ALPHAGSM_PYTHON -ErrorAction SilentlyContinue }
+# Clear errors before any Python runs, read from the wrapper's own stderr.
 if (-not (Test-Path -LiteralPath (Join-Path $repo 'alphagsm.conf')) -and -not $env:ALPHAGSM_CONFIG_LOCATION) {
-    $missing = Invoke-Wrapper --version
-    Assert-True ($missing.Code -eq 2 -and $missing.Text -match 'alphagsm.conf-template') 'a missing alphagsm.conf explains how to create it'
+    $missing = Invoke-WrapperProcess --version
+    Assert-True ($missing.Code -eq 2 -and $missing.Text -match 'alphagsm.conf-template') "a missing alphagsm.conf explains how to create it ($($missing.Code))"
+}
+$savedPython = $env:ALPHAGSM_PYTHON
+$savedConfig = $env:ALPHAGSM_CONFIG_LOCATION
+$env:ALPHAGSM_CONFIG_LOCATION = $PSCommandPath
+$env:ALPHAGSM_PYTHON = 'C:\no\such\python.exe'
+$wrongPython = Invoke-WrapperProcess --version
+Assert-True ($wrongPython.Code -eq 9 -and $wrongPython.Text -match 'ALPHAGSM_PYTHON') "a wrong ALPHAGSM_PYTHON stops with exit code 9 ($($wrongPython.Code))"
+foreach ($pair in @(@('ALPHAGSM_PYTHON', $savedPython), @('ALPHAGSM_CONFIG_LOCATION', $savedConfig))) {
+    if ($pair[1]) { Set-Item -Path "Env:$($pair[0])" -Value $pair[1] } else { Remove-Item -Path "Env:$($pair[0])" -ErrorAction SilentlyContinue }
 }
 
 # Isolated AlphaGSM state, like scripts/verify_binary.py.
@@ -111,12 +128,16 @@ $env:APPDATA = Join-Path $work 'AppData\Roaming'
 $paths = "[core]`nalphagsm_path = $userconf`n[downloader]`ndb_path = $userconf\downloads\db.txt`ntarget_path = $userconf\downloads\files`n"
 Set-Content -LiteralPath (Join-Path $work 'alphagsm.conf') -Value $paths -Encoding Ascii
 Set-Content -LiteralPath (Join-Path $userconf 'alphagsm.conf') -Encoding Ascii -Value ($paths +
-    "[server]`ndatapath = $userconf\conf`n[runtime]`nbackend = subprocess`n[process]`nbackend = subprocess`n" +
+    "[server]`ndatapath = $userconf\conf`n[runtime]`nbackend = process`n[process]`nbackend = subprocess`n" +
     "[screen]`nscreenlog_path = $userconf\logs`nsessiontag = AlphaGSM-PowerShell#`nkeeplogs = 1`n")
 $env:ALPHAGSM_CONFIG_LOCATION = Join-Path $work 'alphagsm.conf'
 
 $version = Invoke-Wrapper --version
 Assert-True ($version.Code -eq 0 -and $version.Text -match '^AlphaGSM \S+') "--version works ($($version.Text))"
+$fileVersion = Invoke-WrapperProcess --version
+Assert-True ($fileVersion.Code -eq 0 -and $fileVersion.Text -eq $version.Text) 'powershell -File alphagsm.ps1 works the same'
+$failed = Invoke-WrapperProcess nosuchserver status
+Assert-True ($failed.Code -eq 1) "powershell -File keeps AlphaGSM's exit code ($($failed.Code))"
 $help = Invoke-Wrapper --help
 Assert-True ($help.Code -eq 0 -and $help.Text -match 'alphagsm SERVER COMMAND') '--help works'
 $desktop = Invoke-WrapperJson desktop capabilities
@@ -125,7 +146,8 @@ $qa = Invoke-WrapperJson qa capabilities
 Assert-True ($null -ne $qa -and $qa.schemaVersion -eq 1) 'qa capabilities JSON goes through the pipeline'
 Assert-True ((Invoke-Wrapper nosuchserver status).Code -eq 1) 'an unknown server keeps AlphaGSM exit code 1'
 $created = Invoke-Wrapper 'ps test' create minecraft.vanilla
-Assert-True ($created.Code -eq 0) "a server name with a space reaches AlphaGSM ($($created.Text.Split("`n")[0]))"
+Assert-True ($created.Code -eq 0) 'a server name with a space reaches AlphaGSM'
+if ($created.Code -ne 0) { Write-Host $created.Text }
 $again = Invoke-Wrapper 'ps test' create minecraft.vanilla
 Assert-True ($again.Code -ne 0 -and $again.Text -match 'already') 'the same spaced name is found again'
 $notSetUp = Invoke-Wrapper 'ps test' info --json
