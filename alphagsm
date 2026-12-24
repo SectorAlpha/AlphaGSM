@@ -4,6 +4,9 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "src"))
 
+from utils.output_streams import configure_output_streams  # pylint: disable=wrong-import-position
+configure_output_streams()
+
 if len(sys.argv) == 3 and sys.argv[1] == "--_supervise-process":
     from screen.supervisor import serve
     sys.exit(serve(sys.argv[2]))

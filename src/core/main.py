@@ -1,6 +1,7 @@
 """Top-level command-line entry points and dispatch helpers for AlphaGSM."""
 
 from utils.cmdparse import cmdparse
+from utils.output_streams import configure_output_streams
 from server import Server, ServerError, server as servermodule
 from . import multiplexer as mp
 from . import self_update
@@ -59,6 +60,8 @@ def main(name, args):
 
     The main role of this function is to sanitize the command input from the user.
     """
+
+    configure_output_streams()
 
     if not args or args[0] in ("--welcome", "--skip-welcome"):
         from .welcome import dispatch as welcome_dispatch

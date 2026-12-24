@@ -6,6 +6,9 @@ server support, CI, packaging, or workflow defaults.
 Historical detail lives in git history. Keep this file focused on release-facing notes and
  high-level milestones.
 
+2026-12-24
+- CLI: output is line-buffered even when piped, so scripts and AlphaGSM Desktop see progress as it happens.
+
 2026-12-22
 - CI: the frozen delegated-control check installs the hash-locked update verifier before building, since every frozen binary now bundles it.
 - Self-update: refuse to install an authenticated release that is not strictly newer than the running build on Linux and macOS too, so a development or CI build can no longer replace itself with an older release.
