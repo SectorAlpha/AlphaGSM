@@ -370,6 +370,16 @@ def _get_module_hook(module, hook_name):
     return None
 
 
+def _folders_overlap(first, second, pathmod=os.path):
+    """Return whether two resolved folders are the same or one holds the other."""
+    first, second = pathmod.normcase(first), pathmod.normcase(second)
+    try:
+        common = pathmod.commonpath((first, second))
+    except ValueError:  # e.g. different Windows drives
+        return False
+    return common in (first, second)
+
+
 def _findmodule(name):
     """Resolve a game module name through the canonical catalog."""
 
@@ -1009,8 +1019,7 @@ class Server(object):
             other_dir = other.data.get("dir")
             if not isinstance(other_dir, str) or not other_dir:
                 continue
-            taken = os.path.realpath(other_dir)
-            if os.path.commonpath((chosen, taken)) in (chosen, taken):
+            if _folders_overlap(chosen, os.path.realpath(other_dir)):
                 raise ServerError(
                     "Can't use {}: it's the install folder of server '{}'".format(
                         install_dir, other.name

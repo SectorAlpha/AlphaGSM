@@ -1,7 +1,9 @@
 """Setup only saves choices that pass its checks, and undoes them if installing fails."""
 
 import json
+import ntpath
 import socket
+from types import SimpleNamespace
 
 import pytest
 
@@ -136,3 +138,27 @@ def test_failed_repeat_setup_keeps_the_previous_choices(monkeypatch, tmp_path):
         server.setup(25700, str(tmp_path / "elsewhere"), ask=False)
 
     assert _definition(tmp_path, "a") == before
+
+
+@pytest.mark.parametrize("first, second, overlap", [
+    (r"C:\servers\a", r"D:\servers\a", False),
+    (r"C:\Srv\a", r"c:\srv", True),
+    (r"c:\srv", "C:/SRV/a", True),
+    (r"C:\Srv", r"c:\srv", True),
+    (r"C:\srv", r"C:\srv2", False),
+])
+def test_windows_folder_overlap(first, second, overlap):
+    assert server_module._folders_overlap(first, second, ntpath) is overlap
+
+
+def test_importing_assets_without_a_folder_says_how_to_set_one(monkeypatch, tmp_path):
+    server = _server()
+    monkeypatch.setattr(
+        server_module.runtime_module, "get_runtime",
+        lambda current: SimpleNamespace(is_running=lambda _server: False),
+    )
+
+    with pytest.raises(server_module.ServerError, match="before importing assets") as caught:
+        server_module.assets_module._guard_stopped(server)
+
+    assert caught.value.hint == "Run alphagsm a setup --assets PATH"
