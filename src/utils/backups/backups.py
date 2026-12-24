@@ -42,6 +42,7 @@ import calendar
 import datetime
 import fnmatch
 import glob
+import json
 import os
 import re
 import shutil
@@ -63,6 +64,9 @@ TIMESTAMPFORMAT = settings.user.getsection("backup").get(
     "timestamptformat", DEFAULT_TIMESTAMPFORMAT
 )
 SAFETY_TAG = "pre-restore"
+KEEP_SAFETY_COPIES = 3
+# Every archive AlphaGSM writes records what it was made from in this member.
+MANIFEST = ".alphagsm-manifest.json"
 _CHUNK = 1 << 20
 _STAGING_PREFIX = ".alphagsm-"
 
@@ -176,6 +180,7 @@ def _parse_name(filename):
 def backup(dir, config, profile=None):  # pylint: disable=redefined-builtin
     """Create a backup archive for a directory using the supplied backup config."""
     now = _utcnow()
+    _warn_leftovers(dir)
     backups = {}
     for tag, timestamp, filename in list_backups(dir):
         backups.setdefault(tag, []).append((filename, timestamp))
@@ -216,11 +221,15 @@ def _write_backup(directory, tag, now, data):
 
 def _create_archive(directory, data, temporary, targetname):
     """Write the profile's files to *temporary* and publish it only when complete."""
-    entries = _archive_entries(directory, data["targets"], data.get("exclusions") or [])
-    if not entries:
+    exclusions = list(data.get("exclusions") or [])
+    entries = _archive_entries(directory, data["targets"], exclusions)
+    if not entries and not data.get("absent"):
         raise BackupError("Can't back up: " + _nothing_reason(directory, data["targets"]))
+    record = {"version": 1, "targets": list(data["targets"]), "exclusions": exclusions,
+              "absent": list(data.get("absent") or [])}
     try:
         with zipfile.ZipFile(temporary, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr(MANIFEST, json.dumps(record))
             for path, arcname in entries:
                 print("  adding: " + arcname, flush=True)
                 _add_entry(archive, path, arcname)
@@ -366,16 +375,21 @@ def list_backups(dir):  # pylint: disable=redefined-builtin
     return result
 
 
-def restore(dir, filename, targets=None, prepare=None):  # pylint: disable=redefined-builtin
-    """Replace *targets* in *dir* with their contents in the backup *filename*.
+def restore(dir, filename, targets=None, prepare=None, exclusions=None):  # pylint: disable=redefined-builtin,too-many-arguments
+    """Replace the targets of the backup *filename* in *dir* with its contents.
 
     *filename* must be a name from ``list_backups``. The archive is checked
     before anything is written, then *prepare* (if given) is called, the current
     targets are saved as a ``pre-restore`` backup, the archive is extracted into a
-    hidden folder inside *dir* and each target is swapped in by renaming. Targets
-    the archive holds nothing for are left as they are. Without *targets*, the
-    top-level entries of the archive are the targets.
+    hidden folder inside *dir* and each target is swapped in by renaming. Live
+    files matching the exclusions are kept. Targets the archive holds nothing for
+    are left as they are, unless its record says they didn't exist.
+
+    The targets and exclusions recorded in the archive win; *targets* and
+    *exclusions* (the profile's) are used for older archives without a record,
+    and without those the deepest folder each top-level entry shares.
     """
+    _warn_leftovers(dir)
     if filename not in [entry[2] for entry in list_backups(dir)]:
         raise BackupError("No backup named " + filename)
     try:
@@ -384,8 +398,13 @@ def restore(dir, filename, targets=None, prepare=None):  # pylint: disable=redef
         raise BackupError("Backup {} is damaged: it isn't a readable zip archive ({})".format(
             filename, exc)) from exc
     with archive:
-        members = _checked_members(archive, filename, dir)
-        plan = _plan(dir, targets, members)
+        members, record = _checked_members(archive, filename, dir)
+        if record is not None:
+            targets, exclusions = record["targets"], record["exclusions"]
+        elif targets is None:
+            targets = _deepest_common(members)
+        exclusions = list(exclusions or [])
+        plan = _plan(dir, targets, members, record["absent"] if record else [])
         if not plan:
             raise BackupError("Backup {} holds nothing to restore".format(filename))
         if prepare is not None:
@@ -403,13 +422,67 @@ def restore(dir, filename, targets=None, prepare=None):  # pylint: disable=redef
             except OSError as exc:
                 raise BackupError("Can't restore {}: couldn't extract it ({})".format(
                     filename, exc.strerror or exc)) from exc
-            _swap(dir, staging, plan, filename)
+            _swap(dir, staging, plan, filename, exclusions)
         except BackupError as exc:
             keep = getattr(exc, "keep_staging", False)
             raise
         finally:
             if not keep:
                 shutil.rmtree(staging, ignore_errors=True)
+    _prune_safety_copies(dir)
+
+
+def _warn_leftovers(root):
+    """Name staging folders a killed restore left behind."""
+    try:
+        names = sorted(os.listdir(root))
+    except OSError:
+        return
+    for name in names:
+        if name.startswith(_STAGING_PREFIX + "restore-"):
+            print("Warning: an earlier restore was interrupted and left {}. If files are "
+                  "missing, restore the newest pre-restore backup or run that restore again; "
+                  "delete the folder once everything looks right.".format(
+                      os.path.join(root, name)))
+
+
+def _prune_safety_copies(root):
+    """Keep only the newest KEEP_SAFETY_COPIES pre-restore backups."""
+    copies = [entry[2] for entry in list_backups(root) if entry[0] == SAFETY_TAG]
+    for name in copies[:-KEEP_SAFETY_COPIES]:
+        print("Removing old pre-restore backup: " + name)
+        try:
+            os.remove(os.path.join(root, BACKUPDIR, name))
+        except OSError as exc:
+            print("Warning: couldn't remove {} ({})".format(name, exc.strerror or exc))
+
+
+def _deepest_common(members):
+    """For each top-level entry, the deepest path all its stored members share."""
+    groups = {}
+    for _, parts, _ in members:
+        shared = groups.setdefault(parts[0], parts)
+        length = 0
+        while length < min(len(shared), len(parts)) and shared[length] == parts[length]:
+            length += 1
+        groups[parts[0]] = shared[:length]
+    return [glob.escape("/".join(parts)) for parts in groups.values()]
+
+
+def _read_record(archive, filename):
+    """Return the archive's record of its targets, exclusions and absent paths."""
+    damaged = BackupError("Backup {} is damaged: its {} can't be read".format(filename, MANIFEST))
+    try:
+        record = json.loads(archive.read(MANIFEST).decode("utf-8"))
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise damaged from exc
+    if not isinstance(record, dict):
+        raise damaged
+    for key in ("targets", "exclusions", "absent"):
+        value = record.setdefault(key, [])
+        if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+            raise damaged
+    return record
 
 
 def _checked_members(archive, filename, root):
@@ -425,12 +498,20 @@ def _checked_members(archive, filename, root):
     unsafe = "Backup {} is unsafe to restore: {} ".format
     members = []
     links = {}
+    seen = set()
+    record = None
     for info in archive.infolist():
+        if info.filename == MANIFEST:
+            record = _read_record(archive, filename)
+            continue
         parts = _split(info.filename)
         if parts is None:
             raise BackupError(unsafe(filename, info.filename) + "is outside the server folder")
         if not parts:
             continue
+        if parts in seen:
+            raise BackupError(unsafe(filename, info.filename) + "appears more than once")
+        seen.add(parts)
         is_link = info.create_system == 3 and stat.S_ISLNK(info.external_attr >> 16)
         if is_link:
             target = archive.read(info).decode("utf-8", "surrogateescape")
@@ -444,7 +525,7 @@ def _checked_members(archive, filename, root):
             if parts[:length] in links:
                 raise BackupError(unsafe(filename, info.filename)
                                   + "is inside the link " + links[parts[:length]])
-    return members
+    return members, record
 
 
 def _link_inside(root, parts, target):
@@ -460,10 +541,11 @@ def _matches(parts, pattern):
         fnmatch.fnmatchcase(part, wanted) for part, wanted in zip(parts, pattern))
 
 
-def _plan(root, targets, members):
-    """Return the paths (as parts) to replace, outermost only."""
-    if targets is None:
-        targets = sorted({parts[0] for _, parts, _ in members})
+def _plan(root, targets, members, absent):
+    """Return the paths (as parts) to replace, outermost only.
+
+    *absent* paths didn't exist when the backup was made, so they are removed.
+    """
     backup_parts = _split(_posix(BACKUPDIR)) if not os.path.isabs(BACKUPDIR) else None
     plan = set()
     missing = []
@@ -477,6 +559,11 @@ def _plan(root, targets, members):
             missing.append(target)
             continue
         plan.update(stored, _expand(root, target))
+    for path in absent:
+        parts = _split(path)
+        if not parts:
+            raise BackupError("Can't restore: {} isn't inside {}".format(path, root))
+        plan.add(parts)
     if missing:
         print("Not in this backup, left as is: " + ", ".join(missing))
     for parts in list(plan):
@@ -491,14 +578,17 @@ def _plan(root, targets, members):
 
 
 def _save_current(root, filename, plan):
-    """Back up what the restore is about to replace."""
-    current = [glob.escape("/".join(parts)) for parts in plan
-               if os.path.lexists(os.path.join(root, *parts))]
-    if not current:
-        print("Nothing to save before restoring: none of its files exist yet.")
-        return
+    """Back up what the restore is about to replace, recording what didn't exist."""
+    current, absent = [], []
+    for parts in plan:
+        exists = os.path.lexists(os.path.join(root, *parts))
+        if exists:
+            current.append(glob.escape("/".join(parts)))
+        else:
+            absent.append("/".join(parts))  # literal paths, not patterns
     try:
-        name = _write_backup(root, SAFETY_TAG, _utcnow(), {"targets": current})
+        name = _write_backup(root, SAFETY_TAG, _utcnow(),
+                             {"targets": current, "absent": absent})
     except BackupError as exc:
         reason = str(exc).replace("Can't back up: ", "", 1)
         raise BackupError("Can't restore {}: couldn't make the pre-restore backup: {}".format(
@@ -538,7 +628,30 @@ def _extract(archive, members, new_root, plan):
             os.chmod(dest, mode)
 
 
-def _swap(root, staging, plan, filename):
+def _keep_excluded(root, new_root, plan, exclusions, journal):
+    """Move live files matching *exclusions* into the restored tree so they survive."""
+    if not exclusions:
+        return
+    pending = [parts for parts in plan if os.path.lexists(os.path.join(root, *parts))]
+    while pending:
+        parts = pending.pop()
+        live = os.path.join(root, *parts)
+        new = os.path.join(new_root, *parts)
+        name = "/".join(parts)
+        folder = os.path.isdir(live) and not os.path.islink(live)
+        names = [name, name + "/"] if folder else [name]
+        if not os.path.lexists(new) and any(
+                fnmatch.fnmatchcase(candidate, pattern)
+                for candidate in names for pattern in exclusions):
+            make_state_dirs(os.path.dirname(new), 0o755)
+            os.rename(live, new)
+            journal.append((new, live))
+        elif folder and (not os.path.lexists(new) or (
+                os.path.isdir(new) and not os.path.islink(new))):
+            pending.extend(parts + (child,) for child in os.listdir(live))
+
+
+def _swap(root, staging, plan, filename, exclusions=()):
     """Move each live path aside and the restored one in; undo all of it on failure.
 
     If undoing fails, the error has ``keep_staging`` set: the replaced files are
@@ -546,6 +659,7 @@ def _swap(root, staging, plan, filename):
     """
     journal = []
     try:
+        _keep_excluded(root, os.path.join(staging, "new"), plan, exclusions, journal)
         for parts in plan:
             live = os.path.join(root, *parts)
             new = os.path.join(staging, "new", *parts)

@@ -82,9 +82,15 @@ Backups use ZIP archives, written and read by AlphaGSM itself (no `zip` or
 advertises the shared command but has no backup hook.
 Restore checks the whole archive before changing anything, stops the server,
 saves the current files as a `pre-restore <time>.zip` backup (listed and
-restorable like any other), then replaces each of the backup profile's targets
-with its contents, so files added since the backup are removed. Targets the
-backup doesn't hold are left as they are. A server stopped for the restore
+restorable like any other; restoring it undoes the restore, and the newest 3
+are kept), then replaces each of the backup's targets with its contents, so
+files added since the backup are removed. Live files matching the profile's
+exclusions are kept, and targets the backup doesn't hold are left as they are.
+Backups holding entries or symlinks that point outside the server folder
+(including absolute symlinks in older backups) are refused. If a restore is
+interrupted, its hidden `.alphagsm-restore-*` folder is named in a warning on
+the next backup or restore; restore the newest pre-restore backup or re-run the
+restore, then delete that folder. A server stopped for the restore
 stays stopped until you start it again. `reset-world` / `wipe` default to `--mode soft`
 and delete world data, with a confirmation prompt (`-Y` skips it).
 `--mode hard` reinstalls the server files and puts declared configuration back.

@@ -1619,7 +1619,7 @@ def test_restore_by_index_stops_running_server(monkeypatch, capsys):
     fake_bu = types.ModuleType("utils.backups.backups")
     fake_bu.list_backups = lambda d: entries
 
-    def fake_restore(d, f, targets=None, prepare=None):
+    def fake_restore(d, f, targets=None, prepare=None, exclusions=None):
         calls.append(("check", f))
         prepare()
         calls.append(("restore", f, targets))
@@ -1650,7 +1650,7 @@ def test_restore_by_filename_skips_stop_when_not_running(monkeypatch, capsys):
     fake_bu = types.ModuleType("utils.backups.backups")
     fake_bu.list_backups = lambda d: entries
 
-    def fake_restore(d, f, targets=None, prepare=None):
+    def fake_restore(d, f, targets=None, prepare=None, exclusions=None):
         prepare()
         calls.append(("restore", f))
     fake_bu.restore = fake_restore
@@ -1715,7 +1715,7 @@ def test_restore_refuses_a_name_not_in_the_listing(monkeypatch, name):
 def test_restore_replaces_the_profile_targets(monkeypatch):
     srv = make_server(data=DummyData({"dir": "/srv/game", "backup": {"profiles": {
         "base": {"targets": ["world"]},
-        "full": {"base": "base", "targets": ["server.properties"]},
+        "full": {"base": "base", "targets": ["server.properties"], "exclusions": ["*.tmp"]},
     }}}))
     calls = []
     _fake_backups(
@@ -1723,21 +1723,23 @@ def test_restore_replaces_the_profile_targets(monkeypatch):
         [_make_backup_entry("full", "2024-01-01 00:00:00", "full 2024.01.01 00-00-00.000000.zip"),
          _make_backup_entry("pre-restore", "2024-01-02 00:00:00",
                             "pre-restore 2024.01.02 00-00-00.000000.zip")],
-        restore=lambda d, f, targets=None, prepare=None: calls.append((f, targets)),
+        restore=lambda d, f, targets=None, prepare=None, exclusions=None: calls.append(
+            (f, targets, exclusions)),
     )
     monkeypatch.setattr(server_module.screen, "check_screen_exists", lambda n: False)
 
     srv.restore(backup="0")
     srv.restore(backup="1")
 
-    assert calls == [("full 2024.01.01 00-00-00.000000.zip", ["world", "server.properties"]),
-                     ("pre-restore 2024.01.02 00-00-00.000000.zip", None)]
+    assert calls == [("full 2024.01.01 00-00-00.000000.zip", ["world", "server.properties"],
+                      ["*.tmp"]),
+                     ("pre-restore 2024.01.02 00-00-00.000000.zip", None, None)]
 
 
 def test_failed_restore_still_says_the_server_was_stopped(monkeypatch, capsys):
     srv = make_server(data=DummyData({"dir": "/srv/game"}))
 
-    def broken_restore(d, f, targets=None, prepare=None):
+    def broken_restore(d, f, targets=None, prepare=None, exclusions=None):
         prepare()
         raise server_module.ServerError("Can't restore snap.zip: disk full")
     _fake_backups(monkeypatch, [_make_backup_entry("default", "2024-01-01 00:00:00", "snap.zip")],

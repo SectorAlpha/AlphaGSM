@@ -1,4 +1,5 @@
 import datetime
+import json
 from pathlib import Path
 import shutil
 import zipfile
@@ -77,7 +78,11 @@ def test_backup_writes_zip_and_prunes_old_files(tmp_path, monkeypatch, capsys):
 
     created = backup_dir / "child 2024.01.10 12-00-00.000000.zip"
     with zipfile.ZipFile(created) as archive:
-        assert sorted(archive.namelist()) == ["ops.json", "world/", "world/region"]
+        assert sorted(archive.namelist()) == [
+            ".alphagsm-manifest.json", "ops.json", "world/", "world/region"]
+        assert json.loads(archive.read(".alphagsm-manifest.json")) == {
+            "version": 1, "targets": ["world", "ops.json"], "exclusions": ["*.tmp"],
+            "absent": []}
         assert archive.read("world/region") == b"region"
     assert not (backup_dir / old_name).exists()
     assert (backup_dir / keep_name).exists()

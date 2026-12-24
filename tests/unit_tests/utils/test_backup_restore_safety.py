@@ -149,13 +149,14 @@ def test_restore_targets_missing_from_archive_are_left_alone(tmp_path, capsys):
     assert "server.properties" in capsys.readouterr().out
 
 
-def test_restore_without_targets_uses_the_archive_contents(tmp_path):
+def test_restore_without_targets_or_record_replaces_only_what_is_stored(tmp_path):
     root = _server(tmp_path)
     _write_archive(root / "backup" / NEW_NAME, {"world/a": b"from backup"})
 
     backups_module.restore(str(root), NEW_NAME)
 
-    assert sorted(os.listdir(root / "world")) == ["a"]
+    assert (root / "world" / "a").read_bytes() == b"from backup"
+    assert sorted(os.listdir(root / "world")) == ["a", "b"]
     assert (root / "server.properties").read_text() == "motd=old\n"
 
 
@@ -354,3 +355,165 @@ def test_failed_extract_changes_nothing(tmp_path, monkeypatch):
         "Can't restore " + name + ": couldn't extract it (No space left on device)")
     assert _snapshot(root) == before
     assert not [entry for entry in os.listdir(root) if entry.startswith(".alphagsm")]
+
+
+def _bepinex(tmp_path):
+    root = tmp_path / "server"
+    (root / "BepInEx" / "config").mkdir(parents=True)
+    (root / "BepInEx" / "plugins").mkdir()
+    (root / "BepInEx" / "config" / "a.cfg").write_text("old")
+    (root / "BepInEx" / "plugins" / "p.dll").write_text("plugin")
+    (root / "mods").mkdir()
+    (root / "mods" / "m").write_text("mod")
+    return root
+
+
+def test_pre_restore_round_trip_with_nested_target_is_an_exact_undo(tmp_path):
+    root = _bepinex(tmp_path)
+    config = {"profiles": {"default": {"targets": ["BepInEx/config", "mods"]}}}
+    backups_module.backup(str(root), config, "default")
+    name = _names(root)[0]
+    (root / "BepInEx" / "config" / "a.cfg").write_text("new")
+    (root / "BepInEx" / "config" / "added.cfg").write_text("added")
+    (root / "BepInEx" / "plugins" / "q.dll").write_text("second plugin")
+    for path in (root / "mods").iterdir():
+        path.unlink()
+    (root / "mods").rmdir()
+    before = _snapshot(root)
+
+    backups_module.restore(str(root), name, ["BepInEx/config", "mods"])
+    assert (root / "mods" / "m").read_text() == "mod"
+    assert (root / "BepInEx" / "plugins" / "q.dll").exists()
+    safety = [entry for entry in _names(root) if entry.startswith("pre-restore ")][0]
+    backups_module.restore(str(root), safety)
+
+    assert _snapshot(root) == before
+    assert not (root / "mods").exists()  # the restore created it, the undo removes it
+
+
+def test_old_archive_without_a_record_replaces_the_deepest_common_paths(tmp_path):
+    root = _bepinex(tmp_path)
+    (root / "BepInEx" / "config" / "later.cfg").write_text("later")
+    (root / "backup").mkdir()
+    _write_archive(root / "backup" / OLD_NAME,
+                   {"BepInEx/config/": b"", "BepInEx/config/a.cfg": b"from backup"})
+
+    backups_module.restore(str(root), OLD_NAME)
+
+    assert (root / "BepInEx" / "config" / "a.cfg").read_text() == "from backup"
+    assert not (root / "BepInEx" / "config" / "later.cfg").exists()
+    assert (root / "BepInEx" / "plugins" / "p.dll").read_text() == "plugin"
+    assert (root / "mods" / "m").read_text() == "mod"
+
+
+EXCLUDING = {"profiles": {"snapshot": {"targets": ["world"],
+                                       "exclusions": ["*.tmp", "world/cache/*"]}}}
+
+
+def test_excluded_live_files_survive_restore(tmp_path):
+    root = _server(tmp_path)
+    backups_module.backup(str(root), EXCLUDING, "snapshot")
+    name = _names(root)[0]
+    (root / "world" / "scratch.tmp").write_text("excluded")
+    (root / "world" / "cache").mkdir()
+    (root / "world" / "cache" / "c").write_text("cached")
+    (root / "world" / "added").write_text("not excluded")
+
+    backups_module.restore(str(root), name)
+
+    assert (root / "world" / "scratch.tmp").read_text() == "excluded"
+    assert (root / "world" / "cache" / "c").read_text() == "cached"
+    assert not (root / "world" / "added").exists()
+    assert (root / "world" / "a").read_bytes() == b"region a"
+
+
+def test_old_archive_uses_the_profile_exclusions_given(tmp_path):
+    root = _server(tmp_path)
+    _write_archive(root / "backup" / OLD_NAME, {"world/": b"", "world/a": b"restored"})
+    (root / "world" / "scratch.tmp").write_text("excluded")
+
+    backups_module.restore(str(root), OLD_NAME, ["world"], exclusions=["*.tmp"])
+
+    assert (root / "world" / "scratch.tmp").read_text() == "excluded"
+    assert (root / "world" / "a").read_bytes() == b"restored"
+    assert not (root / "world" / "b").exists()
+
+
+def test_failed_swap_puts_excluded_files_back(tmp_path, monkeypatch):
+    root = _server(tmp_path)
+    config = {"profiles": {"snapshot": {"targets": ["world", "server.properties"],
+                                        "exclusions": ["*.tmp"]}}}
+    backups_module.backup(str(root), config, "snapshot")
+    name = _names(root)[0]
+    (root / "world" / "scratch.tmp").write_text("excluded")
+    before = _snapshot(root)
+    real_rename = os.rename
+
+    def flaky_rename(src, dst):
+        if os.path.basename(dst) == "server.properties" and ".alphagsm" in src:
+            monkeypatch.setattr(backups_module.os, "rename", real_rename)
+            raise OSError(28, "No space left on device")
+        return real_rename(src, dst)
+    monkeypatch.setattr(backups_module.os, "rename", flaky_rename)
+
+    with pytest.raises(backups_module.BackupError):
+        backups_module.restore(str(root), name)
+
+    assert _snapshot(root) == before
+
+
+@pytest.mark.filterwarnings("ignore:Duplicate name")
+def test_duplicate_members_are_refused(tmp_path):
+    root = _server(tmp_path)
+    _write_archive(root / "backup" / NEW_NAME,
+                   {"world/a": b"ok", "world/l": ("a",)})
+    with zipfile.ZipFile(root / "backup" / NEW_NAME, "a") as archive:
+        archive.writestr("world/l", b"written through the link")
+    before = _snapshot(root)
+
+    with pytest.raises(backups_module.BackupError,
+                       match="is unsafe to restore: world/l appears more than once"):
+        backups_module.restore(str(root), NEW_NAME, TARGETS)
+
+    assert _snapshot(root) == before
+
+
+def test_duplicate_safe_members_are_refused(tmp_path):
+    root = _server(tmp_path)
+    _write_archive(root / "backup" / NEW_NAME, {"world/a": b"one"})
+    with pytest.warns(UserWarning):
+        with zipfile.ZipFile(root / "backup" / NEW_NAME, "a") as archive:
+            archive.writestr("world/a", b"two")
+
+    with pytest.raises(backups_module.BackupError,
+                       match="unsafe to restore: world/a appears more than once"):
+        backups_module.restore(str(root), NEW_NAME, TARGETS)
+
+
+def test_leftover_restore_folders_are_reported(tmp_path, capsys):
+    root = _server(tmp_path)
+    leftover = root / ".alphagsm-restore-abc123"
+    leftover.mkdir()
+
+    backups_module.backup(str(root), CONFIG, "snapshot")
+    backups_module.restore(str(root), _names(root)[0], TARGETS)
+
+    out = capsys.readouterr().out
+    assert out.count("Warning: an earlier restore was interrupted and left " + str(leftover)) == 2
+    assert "pre-restore backup" in out
+    assert leftover.exists()
+
+
+def test_only_the_newest_three_pre_restore_copies_are_kept(tmp_path):
+    root = _server(tmp_path)
+    old = ["pre-restore 2024.01.0{} 00-00-00.000000.zip".format(day) for day in range(1, 5)]
+    for name in old:
+        _write_archive(root / "backup" / name, {"world/a": b"x"})
+    _write_archive(root / "backup" / NEW_NAME, {"world/a": b"restored"})
+
+    backups_module.restore(str(root), NEW_NAME, TARGETS)
+
+    safety = [entry for entry in _names(root) if entry.startswith("pre-restore ")]
+    assert len(safety) == 3
+    assert safety[:2] == old[2:]
+    assert NEW_NAME in _names(root)

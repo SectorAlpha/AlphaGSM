@@ -1223,9 +1223,12 @@ class Server(object):
                 hint="Run 'alphagsm {} restore' to list the backups.".format(self.name),
             )
         config = self.data.get("backup") or {}
-        targets = None  # pre-restore copies and removed profiles: the archive's contents
+        # Used only for archives without their own record; otherwise the
+        # archive's recorded targets and exclusions win.
+        targets = exclusions = None
         if entry[0] in config.get("profiles", {}):
-            targets = backup_utils.getprofiledata(config, entry[0]).get("targets")
+            profile = backup_utils.getprofiledata(config, entry[0])
+            targets, exclusions = profile.get("targets"), profile.get("exclusions")
         stopped = []
 
         def stop_if_running():
@@ -1239,7 +1242,8 @@ class Server(object):
             .format(self.name)
         )
         try:
-            backup_utils.restore(game_dir, filename, targets, prepare=stop_if_running)
+            backup_utils.restore(game_dir, filename, targets, prepare=stop_if_running,
+                                 exclusions=exclusions)
         except BaseException:
             if stopped:
                 print(stopped_note)
