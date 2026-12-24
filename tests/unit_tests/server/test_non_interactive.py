@@ -1,5 +1,6 @@
 """Callers without a terminal get a clear error instead of a silent cancel."""
 
+import io
 import sys
 from types import SimpleNamespace
 
@@ -8,6 +9,7 @@ import pytest
 from server import Server, ServerError
 import server.runtime as runtime_module
 import utils.gamemodules.common as gamemodule_common
+from utils.interaction import require_setup_input, require_tty
 
 
 @pytest.fixture(autouse=True)
@@ -127,3 +129,31 @@ def test_minecraft_eula_prompt_points_at_the_eula_option(tmp_path, monkeypatch):
         custom.configure(server, True, 1, str(tmp_path))
 
     assert "--eula" in error.value.hint
+
+
+def _closed_stream():
+    stream = io.StringIO()
+    stream.close()
+    return stream
+
+
+def _broken_stream():
+    def isatty():
+        raise OSError("bad file descriptor")
+
+    return SimpleNamespace(isatty=isatty)
+
+
+@pytest.mark.parametrize("stream", [None, _closed_stream(), _broken_stream()], ids=["none", "closed", "broken"])
+def test_unusable_stdin_counts_as_no_terminal(monkeypatch, stream):
+    monkeypatch.setattr(sys, "stdin", stream)
+
+    with pytest.raises(ServerError, match="needs confirmation"):
+        require_tty("Wiping world data")
+
+
+def test_setup_prompt_message_is_exact():
+    with pytest.raises(ServerError) as error:
+        require_setup_input("port")
+
+    assert str(error.value) == "Setup needs a value for port: stdin is not a terminal"
