@@ -77,9 +77,15 @@ alphagsm mymc restore 0        # restore by index
 alphagsm mymc restore backup-filename.zip
 ```
 
-Backups use ZIP archives. Check the module's backup support: TF2 currently
+Backups use ZIP archives, written and read by AlphaGSM itself (no `zip` or
+`unzip` program needed). Check the module's backup support: TF2 currently
 advertises the shared command but has no backup hook.
-Restore stops the server first. `reset-world` / `wipe` default to `--mode soft`
+Restore checks the whole archive before changing anything, stops the server,
+saves the current files as a `pre-restore <time>.zip` backup (listed and
+restorable like any other), then replaces each of the backup profile's targets
+with its contents, so files added since the backup are removed. Targets the
+backup doesn't hold are left as they are. A server stopped for the restore
+stays stopped until you start it again. `reset-world` / `wipe` default to `--mode soft`
 and delete world data, with a confirmation prompt (`-Y` skips it).
 `--mode hard` reinstalls the server files and puts declared configuration back.
 `set memory 2g` and `set cpus 1.5` cap a Docker game container. A Java server

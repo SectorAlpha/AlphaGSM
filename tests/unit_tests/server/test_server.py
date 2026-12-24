@@ -1604,7 +1604,7 @@ def test_restore_prints_message_when_no_backups_exist(monkeypatch, capsys):
     assert "No backups found" in capsys.readouterr().out
 
 
-def test_restore_by_index_stops_running_server(monkeypatch):
+def test_restore_by_index_stops_running_server(monkeypatch, capsys):
     entries = [
         _make_backup_entry("default", "2024-01-01 00:00:00", "default 2024.01.01 00:00:00.000000.zip"),
     ]
@@ -1618,17 +1618,25 @@ def test_restore_by_index_stops_running_server(monkeypatch):
     import sys, types
     fake_bu = types.ModuleType("utils.backups.backups")
     fake_bu.list_backups = lambda d: entries
-    fake_bu.restore = lambda d, f: calls.append(("restore", f))
+
+    def fake_restore(d, f, targets=None, prepare=None):
+        calls.append(("check", f))
+        prepare()
+        calls.append(("restore", f, targets))
+    fake_bu.restore = fake_restore
     monkeypatch.setattr(utils.backups, "backups", fake_bu)
     monkeypatch.setitem(sys.modules, "utils.backups.backups", fake_bu)
 
     srv.restore(backup="0")
 
-    assert "stop" in calls
-    assert ("restore", "default 2024.01.01 00:00:00.000000.zip") in calls
+    name = "default 2024.01.01 00:00:00.000000.zip"
+    assert calls == [("check", name), "stop", ("restore", name, None)]
+    out = capsys.readouterr().out
+    assert out.rstrip().endswith(
+        "Server was stopped for the restore. Start it again with: alphagsm alpha start")
 
 
-def test_restore_by_filename_skips_stop_when_not_running(monkeypatch):
+def test_restore_by_filename_skips_stop_when_not_running(monkeypatch, capsys):
     entries = [
         _make_backup_entry("default", "2024-01-01 00:00:00", "snap.zip"),
     ]
@@ -1641,13 +1649,18 @@ def test_restore_by_filename_skips_stop_when_not_running(monkeypatch):
     import sys, types
     fake_bu = types.ModuleType("utils.backups.backups")
     fake_bu.list_backups = lambda d: entries
-    fake_bu.restore = lambda d, f: calls.append(("restore", f))
+
+    def fake_restore(d, f, targets=None, prepare=None):
+        prepare()
+        calls.append(("restore", f))
+    fake_bu.restore = fake_restore
     monkeypatch.setattr(utils.backups, "backups", fake_bu)
     monkeypatch.setitem(sys.modules, "utils.backups.backups", fake_bu)
 
     srv.restore(backup="snap.zip")
 
     assert calls == [("restore", "snap.zip")]
+    assert "was stopped" not in capsys.readouterr().out
 
 
 def test_restore_raises_for_out_of_range_index(monkeypatch):
@@ -1666,6 +1679,78 @@ def test_restore_raises_for_out_of_range_index(monkeypatch):
 
     with pytest.raises(server_module.ServerError, match="out of range"):
         srv.restore(backup="5")
+
+
+def _fake_backups(monkeypatch, entries, restore=None):
+    import sys
+    import types
+    import utils.backups
+    from utils.backups import backups as real_backups
+
+    fake_bu = types.ModuleType("utils.backups.backups")
+    fake_bu.list_backups = lambda d: entries
+    fake_bu.getprofiledata = real_backups.getprofiledata
+    fake_bu.restore = restore
+    monkeypatch.setattr(utils.backups, "backups", fake_bu)
+    monkeypatch.setitem(sys.modules, "utils.backups.backups", fake_bu)
+
+
+@pytest.mark.parametrize("name", ["../x.zip", "/abs/x.zip", "other.zip"])
+def test_restore_refuses_a_name_not_in_the_listing(monkeypatch, name):
+    srv = make_server(data=DummyData({"dir": "/srv/game"}))
+    called = []
+    _fake_backups(monkeypatch, [_make_backup_entry("default", "2024-01-01 00:00:00", "snap.zip")],
+                  restore=lambda *args, **kwargs: called.append(args))
+    monkeypatch.setattr(server_module.screen, "check_screen_exists", lambda n: True)
+    monkeypatch.setattr(srv, "stop", lambda: called.append("stop"))
+
+    with pytest.raises(server_module.ServerError) as error:
+        srv.restore(backup=name)
+
+    assert str(error.value) == "No backup named " + name
+    assert error.value.hint == "Run 'alphagsm alpha restore' to list the backups."
+    assert not called
+
+
+def test_restore_replaces_the_profile_targets(monkeypatch):
+    srv = make_server(data=DummyData({"dir": "/srv/game", "backup": {"profiles": {
+        "base": {"targets": ["world"]},
+        "full": {"base": "base", "targets": ["server.properties"]},
+    }}}))
+    calls = []
+    _fake_backups(
+        monkeypatch,
+        [_make_backup_entry("full", "2024-01-01 00:00:00", "full 2024.01.01 00-00-00.000000.zip"),
+         _make_backup_entry("pre-restore", "2024-01-02 00:00:00",
+                            "pre-restore 2024.01.02 00-00-00.000000.zip")],
+        restore=lambda d, f, targets=None, prepare=None: calls.append((f, targets)),
+    )
+    monkeypatch.setattr(server_module.screen, "check_screen_exists", lambda n: False)
+
+    srv.restore(backup="0")
+    srv.restore(backup="1")
+
+    assert calls == [("full 2024.01.01 00-00-00.000000.zip", ["world", "server.properties"]),
+                     ("pre-restore 2024.01.02 00-00-00.000000.zip", None)]
+
+
+def test_failed_restore_still_says_the_server_was_stopped(monkeypatch, capsys):
+    srv = make_server(data=DummyData({"dir": "/srv/game"}))
+
+    def broken_restore(d, f, targets=None, prepare=None):
+        prepare()
+        raise server_module.ServerError("Can't restore snap.zip: disk full")
+    _fake_backups(monkeypatch, [_make_backup_entry("default", "2024-01-01 00:00:00", "snap.zip")],
+                  restore=broken_restore)
+    monkeypatch.setattr(server_module.screen, "check_screen_exists", lambda n: True)
+    monkeypatch.setattr(srv, "stop", lambda: None)
+
+    with pytest.raises(server_module.ServerError, match="disk full"):
+        srv.restore(backup="snap.zip")
+
+    out = capsys.readouterr().out
+    assert "Restore complete" not in out
+    assert "Server was stopped for the restore. Start it again with: alphagsm alpha start" in out
 
 
 # ---------------------------------------------------------------------------

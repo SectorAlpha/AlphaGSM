@@ -1,0 +1,356 @@
+"""Restores check the archive first, replace their targets and keep a safety copy."""
+
+import datetime
+import os
+import stat
+import zipfile
+
+import pytest
+
+import utils.backups.backups as backups_module
+
+# pylint: disable=missing-function-docstring
+
+CONFIG = {"profiles": {"snapshot": {"targets": ["world", "server.properties"]}}}
+TARGETS = CONFIG["profiles"]["snapshot"]["targets"]
+OLD_NAME = "snapshot 2024.01.01 00:00:00.000000.zip"
+NEW_NAME = "snapshot 2024.01.02 00-00-00.000000.zip"
+
+
+@pytest.fixture(autouse=True)
+def _backup_dir(monkeypatch):
+    monkeypatch.setattr(backups_module, "BACKUPDIR", "backup")
+
+
+def _server(tmp_path):
+    root = tmp_path / "server"
+    (root / "world").mkdir(parents=True)
+    (root / "world" / "a").write_bytes(b"region a")
+    (root / "world" / "b").write_bytes(b"region b")
+    (root / "server.properties").write_text("motd=old\n")
+    (root / "outside.txt").write_text("not a target")
+    (root / "backup").mkdir()
+    return root
+
+
+def _snapshot(root):
+    return {
+        path.relative_to(root).as_posix(): path.read_bytes()
+        for path in sorted(root.rglob("*"))
+        if path.is_file() and "backup" not in path.relative_to(root).parts
+    }
+
+
+def _write_archive(path, members, compression=zipfile.ZIP_STORED):
+    with zipfile.ZipFile(path, "w", compression) as archive:
+        for name, data in members.items():
+            if isinstance(data, tuple):  # (link target,) -> symlink member
+                info = zipfile.ZipInfo(name)
+                info.create_system = 3
+                info.external_attr = (stat.S_IFLNK | 0o777) << 16
+                archive.writestr(info, data[0])
+            else:
+                archive.writestr(name, data)
+
+
+def _names(root):
+    return [entry[2] for entry in backups_module.list_backups(str(root))]
+
+
+def test_corrupt_archive_changes_nothing(tmp_path, capsys):
+    root = _server(tmp_path)
+    payload = b"R" * 4096
+    archive = root / "backup" / NEW_NAME
+    _write_archive(archive, {"world/a": b"good", "world/region.mca": payload,
+                             "server.properties": b"motd=new\n"})
+    data = bytearray(archive.read_bytes())
+    middle = data.index(payload) + len(payload) // 2
+    data[middle:middle + 8] = b"XXXXXXXX"
+    archive.write_bytes(bytes(data))
+    before = _snapshot(root)
+    prepared = []
+
+    with pytest.raises(backups_module.BackupError) as error:
+        backups_module.restore(str(root), NEW_NAME, TARGETS,
+                               prepare=lambda: prepared.append(True))
+
+    assert str(error.value) == (
+        "Backup " + NEW_NAME + " is damaged: world/region.mca failed its check")
+    assert _snapshot(root) == before
+    assert not prepared
+    assert sorted(os.listdir(root)) == ["backup", "outside.txt", "server.properties", "world"]
+    assert _names(root) == [NEW_NAME]
+    assert "pre-restore" not in capsys.readouterr().out
+
+
+def test_truncated_archive_is_damaged(tmp_path):
+    root = _server(tmp_path)
+    archive = root / "backup" / NEW_NAME
+    _write_archive(archive, {"world/a": b"good" * 100})
+    archive.write_bytes(archive.read_bytes()[:40])
+    before = _snapshot(root)
+
+    with pytest.raises(backups_module.BackupError,
+                       match="^Backup " + NEW_NAME + " is damaged: "):
+        backups_module.restore(str(root), NEW_NAME, TARGETS)
+
+    assert _snapshot(root) == before
+
+
+def test_restore_replaces_targets(tmp_path):
+    root = _server(tmp_path)
+    backups_module.backup(str(root), CONFIG, "snapshot")
+    name = _names(root)[0]
+    (root / "world" / "new-region").write_bytes(b"made after the backup")
+    (root / "world" / "a").write_bytes(b"changed")
+    (root / "server.properties").write_text("motd=changed\n")
+    (root / "outside.txt").write_text("changed outside")
+    (root / "later.txt").write_text("not a target either")
+
+    backups_module.restore(str(root), name, TARGETS)
+
+    assert not (root / "world" / "new-region").exists()
+    assert (root / "world" / "a").read_bytes() == b"region a"
+    assert (root / "world" / "b").read_bytes() == b"region b"
+    assert (root / "server.properties").read_text() == "motd=old\n"
+    assert (root / "outside.txt").read_text() == "changed outside"
+    assert (root / "later.txt").read_text() == "not a target either"
+    assert not [entry for entry in os.listdir(root) if entry.startswith(".alphagsm")]
+
+
+def test_restore_keeps_file_modes_and_symlinks(tmp_path):
+    if os.name == "nt":
+        pytest.skip("POSIX modes and symlinks")
+    root = _server(tmp_path)
+    start = root / "world" / "start.sh"
+    start.write_text("#!/bin/sh\n")
+    start.chmod(0o750)
+    os.symlink("a", root / "world" / "latest")
+    backups_module.backup(str(root), CONFIG, "snapshot")
+    name = _names(root)[0]
+    start.unlink()
+    (root / "world" / "latest").unlink()
+
+    backups_module.restore(str(root), name, TARGETS)
+
+    assert stat.S_IMODE(start.stat().st_mode) == 0o750
+    assert os.readlink(root / "world" / "latest") == "a"
+
+
+def test_restore_targets_missing_from_archive_are_left_alone(tmp_path, capsys):
+    root = _server(tmp_path)
+    _write_archive(root / "backup" / NEW_NAME, {"world/a": b"from backup"})
+
+    backups_module.restore(str(root), NEW_NAME, TARGETS + ["mods"])
+
+    assert (root / "world" / "a").read_bytes() == b"from backup"
+    assert not (root / "world" / "b").exists()
+    assert (root / "server.properties").read_text() == "motd=old\n"
+    assert "server.properties" in capsys.readouterr().out
+
+
+def test_restore_without_targets_uses_the_archive_contents(tmp_path):
+    root = _server(tmp_path)
+    _write_archive(root / "backup" / NEW_NAME, {"world/a": b"from backup"})
+
+    backups_module.restore(str(root), NEW_NAME)
+
+    assert sorted(os.listdir(root / "world")) == ["a"]
+    assert (root / "server.properties").read_text() == "motd=old\n"
+
+
+@pytest.mark.parametrize("name", [
+    "../x.zip", "/etc/x.zip", "backup/" + NEW_NAME, "missing 2024.01.01 00-00-00.000000.zip",
+])
+def test_restore_rejects_names_not_in_listing(tmp_path, name):
+    root = _server(tmp_path)
+    _write_archive(root / "backup" / NEW_NAME, {"world/a": b"x"})
+    _write_archive(tmp_path / "x.zip", {"world/a": b"x"})
+    before = _snapshot(root)
+
+    with pytest.raises(backups_module.BackupError) as error:
+        backups_module.restore(str(root), name, TARGETS)
+
+    assert str(error.value) == "No backup named " + name
+    assert _snapshot(root) == before
+
+
+@pytest.mark.parametrize("members", [
+    {"world/a": b"ok", "world/../../escape": b"x"},
+    {"world/a": b"ok", "/abs/escape": b"x"},
+    {"world/a": b"ok", "world\\..\\..\\escape": b"x"},
+    {"world/a": b"ok", "C:/escape": b"x"},
+    {"world/a": b"ok", "world/link": ("../../outside-server",)},
+    {"world/a": b"ok", "world/link": ("/etc",)},
+    {"world/link": ("..",), "world/link/../escape": b"x"},
+    {"world/link": ("b",), "world/link/through": b"x"},
+], ids=["dotdot", "absolute", "backslash", "drive", "relative-link", "absolute-link",
+        "dotdot-via-link", "through-link"])
+def test_restore_rejects_unsafe_members(tmp_path, members):
+    root = _server(tmp_path)
+    _write_archive(root / "backup" / NEW_NAME, members)
+    before = _snapshot(root)
+    prepared = []
+
+    with pytest.raises(backups_module.BackupError) as error:
+        backups_module.restore(str(root), NEW_NAME, TARGETS,
+                               prepare=lambda: prepared.append(True))
+
+    assert str(error.value).startswith("Backup " + NEW_NAME + " is unsafe to restore: ")
+    assert _snapshot(root) == before
+    assert not prepared
+    assert not (tmp_path / "escape").exists()
+    assert not (tmp_path / "outside-server").exists()
+    assert sorted(os.listdir(root)) == ["backup", "outside.txt", "server.properties", "world"]
+
+
+def test_restore_allows_links_inside_the_server(tmp_path):
+    if os.name == "nt":
+        pytest.skip("POSIX symlinks")
+    root = _server(tmp_path)
+    _write_archive(root / "backup" / NEW_NAME,
+                   {"world/a": b"new", "world/link": ("../server.properties",)})
+
+    backups_module.restore(str(root), NEW_NAME, TARGETS)
+
+    assert os.readlink(root / "world" / "link") == "../server.properties"
+
+
+def test_backup_names_have_no_colons(tmp_path):
+    root = _server(tmp_path)
+
+    backups_module.backup(str(root), CONFIG, "snapshot")
+
+    (name,) = _names(root)
+    assert ":" not in name
+    stamp = name[len("snapshot "):-len(".zip")]
+    datetime.datetime.strptime(stamp, "%Y.%m.%d %H-%M-%S.%f")
+
+
+def test_old_colon_names_still_list_and_restore(tmp_path):
+    root = _server(tmp_path)
+    _write_archive(root / "backup" / OLD_NAME, {"world/a": b"old style"})
+    _write_archive(root / "backup" / NEW_NAME, {"world/a": b"new style"})
+
+    listed = backups_module.list_backups(str(root))
+
+    assert [entry[2] for entry in listed] == [OLD_NAME, NEW_NAME]
+    assert listed[0][1] == datetime.datetime(2024, 1, 1)
+    backups_module.restore(str(root), OLD_NAME, TARGETS)
+    assert (root / "world" / "a").read_bytes() == b"old style"
+    backups_module.backup(str(root), CONFIG, "snapshot")  # old names don't break a new backup
+    assert OLD_NAME in _names(root)
+
+
+def test_backup_ignores_safety_copies_when_pruning(tmp_path):
+    root = _server(tmp_path)
+    config = {"profiles": {"snapshot": {"targets": ["world"], "lifetime": [1, "day"]}}}
+    _write_archive(root / "backup" / "pre-restore 2020.01.01 00-00-00.000000.zip",
+                   {"world/a": b"x"})
+
+    backups_module.backup(str(root), config, "snapshot")
+
+    assert "pre-restore 2020.01.01 00-00-00.000000.zip" in _names(root)
+
+
+def test_safety_copy_before_restore(tmp_path, capsys):
+    root = _server(tmp_path)
+    backups_module.backup(str(root), CONFIG, "snapshot")
+    name = _names(root)[0]
+    (root / "world" / "a").write_bytes(b"current state")
+    order = []
+
+    backups_module.restore(str(root), name, TARGETS,
+                           prepare=lambda: order.append(list(_names(root))))
+
+    assert order == [[name]]  # prepare runs before the safety copy is written
+    names = _names(root)
+    safety = [entry for entry in names if entry.startswith("pre-restore ")]
+    assert len(safety) == 1 and ":" not in safety[0]
+    with zipfile.ZipFile(root / "backup" / safety[0]) as archive:
+        assert archive.read("world/a") == b"current state"
+        assert archive.read("server.properties") == b"motd=old\n"
+        assert "outside.txt" not in archive.namelist()
+    assert safety[0] in capsys.readouterr().out
+    assert (root / "world" / "a").read_bytes() == b"region a"
+    # The safety copy restores like any other backup.
+    backups_module.restore(str(root), safety[0])
+    assert (root / "world" / "a").read_bytes() == b"current state"
+
+
+def test_failed_swap_puts_everything_back(tmp_path, monkeypatch):
+    root = _server(tmp_path)
+    backups_module.backup(str(root), CONFIG, "snapshot")
+    name = _names(root)[0]
+    (root / "world" / "a").write_bytes(b"current")
+    (root / "server.properties").write_text("motd=current\n")
+    before = _snapshot(root)
+    real_rename = os.rename
+    moved = []
+    failed = []
+
+    def flaky_rename(src, dst):
+        if (not failed and os.path.basename(dst) == "server.properties"
+                and ".alphagsm" in src):
+            failed.append(src)
+            raise OSError(28, "No space left on device")
+        moved.append((src, dst))
+        return real_rename(src, dst)
+    monkeypatch.setattr(backups_module.os, "rename", flaky_rename)
+
+    with pytest.raises(backups_module.BackupError, match="^Can't restore " + name):
+        backups_module.restore(str(root), name, TARGETS)
+
+    assert moved
+    assert _snapshot(root) == before
+    assert not [entry for entry in os.listdir(root) if entry.startswith(".alphagsm")]
+
+
+def test_backup_unreadable_file_is_named(tmp_path):
+    if os.name == "nt" or os.geteuid() == 0:
+        pytest.skip("needs POSIX permissions and a non-root user")
+    root = _server(tmp_path)
+    locked = root / "world" / "b"
+    locked.chmod(0)
+    try:
+        with pytest.raises(backups_module.BackupError) as error:
+            backups_module.backup(str(root), CONFIG, "snapshot")
+    finally:
+        locked.chmod(0o600)
+
+    assert str(error.value) == "Can't back up: couldn't read world/b (Permission denied)"
+    assert _names(root) == []
+
+
+def test_backup_holding_none_of_the_targets_changes_nothing(tmp_path):
+    root = _server(tmp_path)
+    _write_archive(root / "backup" / NEW_NAME, {"mods/x": b"x"})
+    before = _snapshot(root)
+    prepared = []
+
+    with pytest.raises(backups_module.BackupError) as error:
+        backups_module.restore(str(root), NEW_NAME, TARGETS,
+                               prepare=lambda: prepared.append(True))
+
+    assert str(error.value) == "Backup " + NEW_NAME + " holds nothing to restore"
+    assert _snapshot(root) == before and not prepared
+
+
+def test_failed_extract_changes_nothing(tmp_path, monkeypatch):
+    root = _server(tmp_path)
+    backups_module.backup(str(root), CONFIG, "snapshot")
+    name = _names(root)[0]
+    (root / "world" / "a").write_bytes(b"current")
+    before = _snapshot(root)
+
+    def full_disk(*args, **kwargs):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(backups_module.shutil, "copyfileobj", full_disk)
+
+    with pytest.raises(backups_module.BackupError) as error:
+        backups_module.restore(str(root), name, TARGETS)
+
+    assert str(error.value) == (
+        "Can't restore " + name + ": couldn't extract it (No space left on device)")
+    assert _snapshot(root) == before
+    assert not [entry for entry in os.listdir(root) if entry.startswith(".alphagsm")]

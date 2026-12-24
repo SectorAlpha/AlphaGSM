@@ -37,19 +37,34 @@ Months and years are calender months and years respectively and month rounds the
 range for the resulting month.
 """
 
-import subprocess as sp
-import os
-import datetime
+
 import calendar
+import datetime
+import fnmatch
 import glob
+import os
+import re
+import shutil
+import stat
 import tempfile
+import time
+import zipfile
+from pathlib import PureWindowsPath
+
 from server.errors import ServerError
 from utils.settings import settings
+from utils.state_io import make_state_dirs
 
 BACKUPDIR = settings.user.getsection("backup").get("directory", "backup")
+# Names never contain ':' (invalid in Windows file names); older backups used it.
+DEFAULT_TIMESTAMPFORMAT = "%Y.%m.%d %H-%M-%S.%f"
+LEGACY_TIMESTAMPFORMAT = "%Y.%m.%d %H:%M:%S.%f"
 TIMESTAMPFORMAT = settings.user.getsection("backup").get(
-    "timestamptformat", "%Y.%m.%d %H:%M:%S.%f"
+    "timestamptformat", DEFAULT_TIMESTAMPFORMAT
 )
+SAFETY_TAG = "pre-restore"
+_CHUNK = 1 << 20
+_STAGING_PREFIX = ".alphagsm-"
 
 __all__ = ["BackupError", "backup", "checkdatavalue", "list_backups", "restore"]
 
@@ -128,35 +143,51 @@ def doschedule(config, now, backups):
     return tag
 
 
-def backup(dir, config, profile=None):
-    """Create a backup archive for a directory using the supplied backup config."""
-    now = datetime.datetime.utcnow()
-    if not os.path.exists(os.path.join(dir, BACKUPDIR)):
-        os.mkdir(os.path.join(dir, BACKUPDIR))
-    backups = {}
-    for f in os.listdir(os.path.join(dir, BACKUPDIR)):
-        if f[-4:] != ".zip" or f[0] == ".":
-            continue
-        tag, timestamp = f[:-4].split(" ", 1)
-        timestamp = datetime.datetime.strptime(timestamp, TIMESTAMPFORMAT)
-        if tag not in backups:
-            backups[tag] = []
-        backups[tag].append((f, timestamp))
-    for key, val in backups.items():
-        val.sort(key=lambda ft: ft[1])
 
-    if profile == None:
+
+def _utcnow():
+    """The current UTC time without a time zone, as backup names use."""
+    return datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+
+
+def _name_formats():
+    """Timestamp formats to try when reading a backup name, newest first."""
+    formats = []
+    for fmt in (TIMESTAMPFORMAT.replace(":", "-"), TIMESTAMPFORMAT,
+                DEFAULT_TIMESTAMPFORMAT, LEGACY_TIMESTAMPFORMAT):
+        if fmt not in formats:
+            formats.append(fmt)
+    return formats
+
+
+def _parse_name(filename):
+    """Return (tag, timestamp) for a backup file name, or None if it isn't one."""
+    if not filename.endswith(".zip") or filename.startswith(".") or " " not in filename:
+        return None
+    tag, stamp = filename[:-4].split(" ", 1)
+    for fmt in _name_formats():
+        try:
+            return tag, datetime.datetime.strptime(stamp, fmt)
+        except ValueError:
+            continue
+    return None
+
+
+def backup(dir, config, profile=None):  # pylint: disable=redefined-builtin
+    """Create a backup archive for a directory using the supplied backup config."""
+    now = _utcnow()
+    backups = {}
+    for tag, timestamp, filename in list_backups(dir):
+        backups.setdefault(tag, []).append((filename, timestamp))
+
+    if profile is None:
         profile = doschedule(config, now, backups)
     data = getprofiledata(config, profile)
-    targetname = os.path.join(
-        BACKUPDIR, profile + " " + now.strftime(TIMESTAMPFORMAT) + ".zip"
-    )
-    # Keep partial archives hidden and on the same filesystem as publication.
-    with tempfile.TemporaryDirectory(prefix=".alphagsm-backup-", dir=os.path.join(dir, BACKUPDIR)) as staging:
-        temporary = os.path.abspath(os.path.join(staging, "archive.zip"))
-        _create_archive(dir, data, temporary, targetname)
+    _write_backup(dir, profile, now, data)
 
     for tag, files in backups.items():
+        if tag not in config.get("profiles", {}):  # e.g. pre-restore copies
+            continue
         profile = getprofiledata(config, tag)
         if "lifetime" not in profile:
             continue
@@ -171,83 +202,387 @@ def backup(dir, config, profile=None):
                 break
 
 
+def _write_backup(directory, tag, now, data):
+    """Write a backup named after *tag* and *now*; return its file name."""
+    filename = "{} {}.zip".format(tag, now.strftime(TIMESTAMPFORMAT.replace(":", "-")))
+    backup_dir = os.path.join(directory, BACKUPDIR)
+    make_state_dirs(backup_dir, 0o755)
+    # Keep partial archives hidden and on the same filesystem as publication.
+    with tempfile.TemporaryDirectory(prefix=_STAGING_PREFIX + "backup-", dir=backup_dir) as staging:
+        temporary = os.path.abspath(os.path.join(staging, "archive.zip"))
+        _create_archive(directory, data, temporary, os.path.join(BACKUPDIR, filename))
+    return filename
+
+
 def _create_archive(directory, data, temporary, targetname):
-    """Publish an archive only after the archiver exits successfully."""
-    cmd = (
-        ["zip", "-ry", temporary]
-        + data["targets"]
-        + ["-x", os.path.join(BACKUPDIR, "*")]
-    )
-    if "exclusions" in data and len(data["exclusions"]) > 0:
-        cmd += data["exclusions"]
+    """Write the profile's files to *temporary* and publish it only when complete."""
+    entries = _archive_entries(directory, data["targets"], data.get("exclusions") or [])
+    if not entries:
+        raise BackupError("Can't back up: " + _nothing_reason(directory, data["targets"]))
     try:
-        returncode, output = _run_zip(cmd, directory)
-        if returncode == 0:
-            os.replace(temporary, os.path.join(directory, targetname))
-            return
-    except FileNotFoundError as exc:
-        if exc.filename != "zip":
-            raise BackupError("Can't back up: {}".format(exc)) from exc
-        raise BackupError(
-            "Can't back up: the zip program isn't installed",
-            hint="Install zip and run the backup again.",
-        ) from exc
+        with zipfile.ZipFile(temporary, "w", zipfile.ZIP_DEFLATED) as archive:
+            for path, arcname in entries:
+                print("  adding: " + arcname, flush=True)
+                _add_entry(archive, path, arcname)
+        os.replace(temporary, os.path.join(directory, targetname))
     except OSError as exc:
-        raise BackupError("Can't back up: {}".format(exc)) from exc
-    raise BackupError("Can't back up: " + _zip_reason(directory, data, returncode, output))
+        raise BackupError("Can't back up: couldn't write the archive ({})".format(
+            exc.strerror or exc)) from exc
 
 
-def _run_zip(cmd, directory):
-    """Run zip, showing its output as it arrives, and return its exit code and lines."""
-    lines = []
-    with sp.Popen(cmd, cwd=directory, stdout=sp.PIPE, stderr=sp.STDOUT,
-                  text=True, errors="replace") as proc:
+def _nothing_reason(directory, targets):
+    """Say why there was nothing to put in the archive."""
+    missing = [target for target in targets if not _expand(directory, target)]
+    if missing:
+        return "nothing to back up, these don't exist in {}: {}".format(
+            directory, ", ".join(missing))
+    return "nothing to back up, every target is excluded"
+
+
+def _unreadable(arcname, exc):
+    return BackupError("Can't back up: couldn't read {} ({})".format(
+        arcname, exc.strerror or exc))
+
+
+def _archive_entries(directory, targets, exclusions):
+    """Return (path, name in archive) for every file and folder to back up."""
+    excluded = list(exclusions) + [_posix(BACKUPDIR) + "/*", _STAGING_PREFIX + "*"]
+    seen = set()
+    entries = []
+    for target in targets:
+        for parts in _expand(directory, target):
+            for path, arcname in _walk(os.path.join(directory, *parts), "/".join(parts)):
+                if arcname in seen or any(
+                        fnmatch.fnmatchcase(arcname, pattern) for pattern in excluded):
+                    continue
+                seen.add(arcname)
+                entries.append((path, arcname))
+    return entries
+
+
+def _walk(path, arcname):
+    """Yield a path and, for a real folder, everything under it; links aren't followed."""
+    if os.path.islink(path) or not os.path.isdir(path):
+        yield path, arcname
+        return
+    yield path, arcname + "/"
+    try:
+        names = sorted(os.listdir(path))
+    except OSError as exc:
+        raise _unreadable(arcname, exc) from exc
+    for name in names:
+        yield from _walk(os.path.join(path, name), arcname + "/" + name)
+
+
+def _zip_info(arcname, status):
+    """A ZipInfo carrying the file's mode and modification time."""
+    when = time.localtime(status.st_mtime)[:6]
+    info = zipfile.ZipInfo(arcname, when if when[0] >= 1980 else (1980, 1, 1, 0, 0, 0))
+    info.external_attr = (status.st_mode & 0xFFFF) << 16
+    return info
+
+
+def _add_entry(archive, path, arcname):
+    """Add one file, folder or symlink (stored as a link, like zip -y)."""
+    try:
+        status = os.lstat(path)
+    except OSError as exc:
+        raise _unreadable(arcname, exc) from exc
+    info = _zip_info(arcname, status)
+    if stat.S_ISLNK(status.st_mode):
+        archive.writestr(info, os.readlink(path))
+        return
+    if stat.S_ISDIR(status.st_mode):
+        info.external_attr |= 0x10  # MS-DOS folder flag
+        archive.writestr(info, b"")
+        return
+    if not stat.S_ISREG(status.st_mode):
+        print("  skipping {}: not a regular file".format(arcname))
+        return
+    info.compress_type = zipfile.ZIP_DEFLATED
+    info.file_size = status.st_size
+    try:
+        source = open(path, "rb")  # pylint: disable=consider-using-with
+    except OSError as exc:
+        raise _unreadable(arcname, exc) from exc
+    with source, archive.open(info, "w") as target:
+        while True:
+            try:
+                chunk = source.read(_CHUNK)
+            except OSError as exc:
+                raise _unreadable(arcname, exc) from exc
+            if not chunk:
+                break
+            target.write(chunk)
+
+
+def _posix(path):
+    return path.replace(os.sep, "/").strip("/")
+
+
+def _split(name):
+    """Split an archive or target path into its parts, or None if it leaves the folder."""
+    if name.startswith(("/", "\\")) or PureWindowsPath(name).drive or os.path.isabs(name):
+        return None
+    parts = [part for part in re.split(r"[\\/]", name) if part not in ("", ".")]
+    if ".." in parts:
+        return None
+    return tuple(parts)
+
+
+def _expand(directory, target):
+    """Return the parts of each existing path in *directory* that *target* matches."""
+    parts = _split(target)
+    if not parts:
+        raise BackupError("Backup target {} isn't inside {}".format(target, directory))
+    found = [()]
+    for part in parts:
+        matches = []
+        for prefix in found:
+            base = os.path.join(directory, *prefix)
+            if not glob.has_magic(part):
+                if os.path.lexists(os.path.join(base, part)):
+                    matches.append(prefix + (part,))
+                continue
+            if os.path.islink(base) or not os.path.isdir(base):
+                continue
+            matches.extend(prefix + (name,) for name in sorted(os.listdir(base))
+                           if fnmatch.fnmatchcase(name, part))
+        found = matches
+    return found
+
+
+def list_backups(dir):  # pylint: disable=redefined-builtin
+    """Return a sorted list of (tag, datetime, filename) for all backups in *dir*."""
+    result = []
+    backup_dir = os.path.join(dir, BACKUPDIR)
+    if not os.path.isdir(backup_dir):
+        return result
+    for filename in os.listdir(backup_dir):
+        parsed = _parse_name(filename)
+        if parsed:
+            result.append(parsed + (filename,))
+    result.sort(key=lambda x: x[1])
+    return result
+
+
+def restore(dir, filename, targets=None, prepare=None):  # pylint: disable=redefined-builtin
+    """Replace *targets* in *dir* with their contents in the backup *filename*.
+
+    *filename* must be a name from ``list_backups``. The archive is checked
+    before anything is written, then *prepare* (if given) is called, the current
+    targets are saved as a ``pre-restore`` backup, the archive is extracted into a
+    hidden folder inside *dir* and each target is swapped in by renaming. Targets
+    the archive holds nothing for are left as they are. Without *targets*, the
+    top-level entries of the archive are the targets.
+    """
+    if filename not in [entry[2] for entry in list_backups(dir)]:
+        raise BackupError("No backup named " + filename)
+    try:
+        archive = zipfile.ZipFile(os.path.join(dir, BACKUPDIR, filename))
+    except (zipfile.BadZipFile, OSError, EOFError, ValueError) as exc:
+        raise BackupError("Backup {} is damaged: it isn't a readable zip archive ({})".format(
+            filename, exc)) from exc
+    with archive:
+        members = _checked_members(archive, filename, dir)
+        plan = _plan(dir, targets, members)
+        if not plan:
+            raise BackupError("Backup {} holds nothing to restore".format(filename))
+        if prepare is not None:
+            prepare()
+        _save_current(dir, filename, plan)
         try:
-            for line in proc.stdout:
-                lines.append(line.strip())
-                print(line, end="", flush=True)
-        except BaseException:
-            proc.kill()
+            staging = tempfile.mkdtemp(prefix=_STAGING_PREFIX + "restore-", dir=dir)
+        except OSError as exc:
+            raise BackupError("Can't restore {}: couldn't make a folder in {} ({})".format(
+                filename, dir, exc.strerror or exc)) from exc
+        keep = False
+        try:
+            try:
+                _extract(archive, members, os.path.join(staging, "new"), plan)
+            except OSError as exc:
+                raise BackupError("Can't restore {}: couldn't extract it ({})".format(
+                    filename, exc.strerror or exc)) from exc
+            _swap(dir, staging, plan, filename)
+        except BackupError as exc:
+            keep = getattr(exc, "keep_staging", False)
             raise
-    return proc.returncode, lines
+        finally:
+            if not keep:
+                shutil.rmtree(staging, ignore_errors=True)
 
 
-def _zip_reason(directory, data, returncode, output):
-    """Say why zip failed."""
-    if returncode == 12:  # zip's "nothing to do"
-        missing = [
-            target for target in data["targets"]
-            if not glob.glob(os.path.join(glob.escape(directory), target))
-        ]
-        if missing:
-            return "nothing to back up, these don't exist in {}: {}".format(
-                directory, ", ".join(missing))
-        return "nothing to back up, every target is excluded"
-    errors = [line for line in output if "error:" in line]
-    if errors:
-        return "; ".join(errors)
-    # Unreadable files are only reported as warnings, followed by statistics.
-    warnings = [
-        line.split("zip warning:", 1)[1].strip()
-        for line in output if "zip warning:" in line
-    ]
-    return (_unreadable_reason(warnings) or "; ".join(warnings)
-            or "zip exited with code {}".format(returncode))
+def _checked_members(archive, filename, root):
+    """Read every member to check it, and refuse members that leave *root*."""
+    for info in archive.infolist():
+        try:
+            with archive.open(info) as member:
+                while member.read(_CHUNK):
+                    pass
+        except Exception as exc:  # pylint: disable=broad-except
+            raise BackupError("Backup {} is damaged: {} failed its check".format(
+                filename, info.filename)) from exc
+    unsafe = "Backup {} is unsafe to restore: {} ".format
+    members = []
+    links = {}
+    for info in archive.infolist():
+        parts = _split(info.filename)
+        if parts is None:
+            raise BackupError(unsafe(filename, info.filename) + "is outside the server folder")
+        if not parts:
+            continue
+        is_link = info.create_system == 3 and stat.S_ISLNK(info.external_attr >> 16)
+        if is_link:
+            target = archive.read(info).decode("utf-8", "surrogateescape")
+            if not _link_inside(root, parts, target):
+                raise BackupError(unsafe(filename, info.filename)
+                                  + "links outside the server folder")
+            links[parts] = info.filename
+        members.append((info, parts, is_link))
+    for info, parts, _ in members:
+        for length in range(1, len(parts)):
+            if parts[:length] in links:
+                raise BackupError(unsafe(filename, info.filename)
+                                  + "is inside the link " + links[parts[:length]])
+    return members
 
 
-def _unreadable_reason(warnings):
-    """Name the first file zip couldn't open, or return "" if there was none."""
-    prefix = "could not open for reading: "
-    unreadable = [index for index, text in enumerate(warnings) if text.startswith(prefix)]
-    if not unreadable:
-        return ""
-    first = unreadable[0]
-    reason = "zip couldn't read " + warnings[first][len(prefix):]
-    if first:  # zip prints the system's reason on the line before
-        reason += " ({})".format(warnings[first - 1])
-    if len(unreadable) > 1:
-        reason += " and {} more".format(len(unreadable) - 1)
-    return reason
+def _link_inside(root, parts, target):
+    if PureWindowsPath(target).drive:
+        return False
+    root = os.path.abspath(root)
+    resolved = os.path.normpath(os.path.join(root, *parts[:-1], target))
+    return os.path.commonpath([root, resolved]) == root
+
+
+def _matches(parts, pattern):
+    return len(parts) == len(pattern) and all(
+        fnmatch.fnmatchcase(part, wanted) for part, wanted in zip(parts, pattern))
+
+
+def _plan(root, targets, members):
+    """Return the paths (as parts) to replace, outermost only."""
+    if targets is None:
+        targets = sorted({parts[0] for _, parts, _ in members})
+    backup_parts = _split(_posix(BACKUPDIR)) if not os.path.isabs(BACKUPDIR) else None
+    plan = set()
+    missing = []
+    for target in targets:
+        pattern = _split(target)
+        if not pattern:
+            raise BackupError("Can't restore: target {} isn't inside {}".format(target, root))
+        stored = {parts[:len(pattern)] for _, parts, _ in members
+                  if _matches(parts[:len(pattern)], pattern)}
+        if not stored:
+            missing.append(target)
+            continue
+        plan.update(stored, _expand(root, target))
+    if missing:
+        print("Not in this backup, left as is: " + ", ".join(missing))
+    for parts in list(plan):
+        if parts[0].startswith(_STAGING_PREFIX) or (
+                backup_parts and parts[:len(backup_parts)] == backup_parts):
+            plan.discard(parts)
+        elif backup_parts and backup_parts[:len(parts)] == parts:
+            raise BackupError("Can't restore: target {} holds the backup folder".format(
+                "/".join(parts)))
+    return sorted(parts for parts in plan
+                  if not any(parts[:length] in plan for length in range(1, len(parts))))
+
+
+def _save_current(root, filename, plan):
+    """Back up what the restore is about to replace."""
+    current = [glob.escape("/".join(parts)) for parts in plan
+               if os.path.lexists(os.path.join(root, *parts))]
+    if not current:
+        print("Nothing to save before restoring: none of its files exist yet.")
+        return
+    try:
+        name = _write_backup(root, SAFETY_TAG, _utcnow(), {"targets": current})
+    except BackupError as exc:
+        reason = str(exc).replace("Can't back up: ", "", 1)
+        raise BackupError("Can't restore {}: couldn't make the pre-restore backup: {}".format(
+            filename, reason)) from exc
+    print("Made a pre-restore backup of the current files: " + name)
+
+
+def _under(parts, plan):
+    return any(parts[:len(entry)] == entry for entry in plan)
+
+
+def _extract(archive, members, new_root, plan):
+    """Write the planned members under *new_root*, keeping modes, times and links."""
+    folder_modes = []
+    for info, parts, is_link in members:
+        if not _under(parts, plan):
+            continue
+        dest = os.path.join(new_root, *parts)
+        mode = (info.external_attr >> 16) & 0o7777
+        if info.is_dir():
+            make_state_dirs(dest, 0o755)
+            if mode:
+                folder_modes.append((dest, mode))
+            continue
+        make_state_dirs(os.path.dirname(dest), 0o755)
+        if is_link:
+            os.symlink(archive.read(info).decode("utf-8", "surrogateescape"), dest)
+            continue
+        with archive.open(info) as source, open(dest, "wb") as target:
+            shutil.copyfileobj(source, target, _CHUNK)
+        if mode and os.name != "nt":
+            os.chmod(dest, mode)
+        stamp = time.mktime(info.date_time + (0, 0, -1))
+        os.utime(dest, (stamp, stamp))
+    if os.name != "nt":
+        for dest, mode in reversed(folder_modes):
+            os.chmod(dest, mode)
+
+
+def _swap(root, staging, plan, filename):
+    """Move each live path aside and the restored one in; undo all of it on failure.
+
+    If undoing fails, the error has ``keep_staging`` set: the replaced files are
+    still in *staging*.
+    """
+    journal = []
+    try:
+        for parts in plan:
+            live = os.path.join(root, *parts)
+            new = os.path.join(staging, "new", *parts)
+            if os.path.lexists(live):
+                old = os.path.join(staging, "old", *parts)
+                make_state_dirs(os.path.dirname(old), 0o700)
+                os.rename(live, old)
+                journal.append((old, live))
+            if os.path.lexists(new):
+                make_state_dirs(os.path.dirname(live), 0o755)
+                os.rename(new, live)
+                journal.append((live, new))
+    except BaseException as exc:
+        failed = _undo(journal)
+        if not isinstance(exc, OSError):
+            raise
+        why = exc.strerror or str(exc)
+        if failed:
+            error = BackupError(
+                "Can't restore {}: {}".format(filename, why),
+                hint="Some replaced files couldn't be put back; they are in " + staging,
+            )
+            error.keep_staging = True
+            raise error from exc
+        raise BackupError("Can't restore {}: {}; nothing was changed".format(
+            filename, why)) from exc
+
+
+def _undo(journal):
+    """Reverse the renames in *journal*; return True if any could not be reversed."""
+    failed = False
+    for moved_to, moved_from in reversed(journal):
+        try:
+            os.rename(moved_to, moved_from)
+        except OSError:
+            failed = True
+    return failed
 
 
 def checkdatavalue(data, key, *value):
@@ -320,36 +655,3 @@ def checkdatavalue(data, key, *value):
         return [profile, amount, unit]
     else:
         raise BackupError("Invalid key")
-
-
-def list_backups(dir):
-    """Return a sorted list of (tag, datetime, filename) for all backups in *dir*."""
-    result = []
-    backup_dir = os.path.join(dir, BACKUPDIR)
-    if not os.path.isdir(backup_dir):
-        return result
-    for f in os.listdir(backup_dir):
-        if not f.endswith(".zip") or f.startswith("."):
-            continue
-        try:
-            tag, timestamp_str = f[:-4].split(" ", 1)
-            timestamp = datetime.datetime.strptime(timestamp_str, TIMESTAMPFORMAT)
-        except ValueError:
-            continue
-        result.append((tag, timestamp, f))
-    result.sort(key=lambda x: x[1])
-    return result
-
-
-def restore(dir, filename):
-    """Restore the backup archive *filename* (basename only) into *dir*.
-
-    Raises BackupError if the file does not exist or extraction fails.
-    """
-    backup_dir = os.path.join(dir, BACKUPDIR)
-    filepath = os.path.join(backup_dir, filename)
-    if not os.path.isfile(filepath):
-        raise BackupError("Backup file not found: " + filename)
-    result = sp.run(["unzip", "-o", filepath, "-d", dir], check=False)
-    if result.returncode != 0:
-        raise BackupError("Failed to restore backup: " + filename)
