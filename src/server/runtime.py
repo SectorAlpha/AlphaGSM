@@ -734,14 +734,26 @@ def _normalize_host_dependency_specs(specs, server_name):
     ]
 
 
-def _command_argv(command):
-    """Return an argv list for *command*."""
+def _command_argv(command, *, windows=None):
+    """Return an argv list for *command*.
+
+    A configured executable path is one argument even with spaces. On Windows,
+    POSIX shell splitting would read every backslash in C:\\...\\java.exe as an
+    escape and drop it, so Windows commands split on whitespace and quotes only.
+    """
 
     if isinstance(command, (list, tuple)):
         return [str(part) for part in command if str(part).strip()]
     command = str(command or "").strip()
     if not command:
         return []
+    if os.path.isfile(command):
+        return [command]
+    if os.name == "nt" if windows is None else windows:
+        return [
+            part[1:-1] if len(part) > 1 and part[0] == part[-1] == '"' else part
+            for part in shlex.split(command, posix=False)
+        ]
     return shlex.split(command)
 
 

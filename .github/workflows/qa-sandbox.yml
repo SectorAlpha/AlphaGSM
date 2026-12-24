@@ -1,7 +1,7 @@
 name: QA sandbox boundaries
 on:
   pull_request:
-    paths: ['src/core/qa/**', 'tests/unit_tests/core/test_control_qa*', 'tests/backend_integration_tests/test_qa*', '.github/workflows/qa-sandbox.yml', 'qa/**', 'requirements*.txt', 'src/core/__init__.py', 'alphagsm']
+    paths: ['src/core/qa/**', 'tests/unit_tests/core/test_control_qa*', 'tests/backend_integration_tests/test_qa*', '.github/workflows/qa-sandbox.yml', 'qa/**', 'tests/windows_qa/**', 'requirements*.txt', 'src/core/__init__.py', 'alphagsm']
   workflow_dispatch:
 permissions:
   contents: read
@@ -9,6 +9,19 @@ concurrency:
   group: qa-sandbox-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 jobs:
+  windows-tester-kit:
+    # Hosted runners cannot start Windows Sandbox; this checks the kit, not a sandbox run.
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: {persist-credentials: false}
+      - name: Kit checks on Windows PowerShell 5.1 (the PowerShell inside Windows Sandbox)
+        shell: powershell
+        run: ./tests/windows_qa/Test-WindowsQAKit.ps1
+      - name: Kit checks on PowerShell 7
+        shell: pwsh
+        run: ./tests/windows_qa/Test-WindowsQAKit.ps1
   policy:
     runs-on: ubuntu-24.04
     steps:
