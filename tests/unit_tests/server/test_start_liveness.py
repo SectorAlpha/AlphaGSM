@@ -153,14 +153,24 @@ def test_zero_disables_the_check(monkeypatch, clock):
     assert runtime.checks == 0
 
 
-@pytest.mark.parametrize("logs", ["", "\n  \n", runtime_module.RuntimeError("no log"), OSError("gone")])
-def test_exit_without_any_log_still_fails(monkeypatch, clock, capsys, logs):
+@pytest.mark.parametrize(
+    "logs,hint",
+    [
+        ("", "See the full log: alphagsm alpha logs"),
+        ("\n  \n", "See the full log: alphagsm alpha logs"),
+        # No log file (tmux can lose an instant crash): "logs" would only fail.
+        (runtime_module.RuntimeError("No log file found at: x"), None),
+        (OSError("gone"), None),
+    ],
+)
+def test_exit_without_any_log_still_fails(monkeypatch, clock, capsys, logs, hint):
     set_window(monkeypatch, "1")
 
     with pytest.raises(ServerError) as error:
         runtime_module.verify_server_stayed_up(SERVER, FakeRuntime([True, False], logs))
 
-    assert str(error.value) == "Server 'alpha' stopped straight after starting and logged nothing"
+    assert str(error.value) == "Server 'alpha' stopped straight after starting and no log was captured"
+    assert error.value.hint == hint
     assert capsys.readouterr().out == ""
 
 

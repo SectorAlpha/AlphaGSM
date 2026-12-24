@@ -2863,14 +2863,17 @@ def _start_check_seconds():
 
 
 def _last_log_lines(server, runtime, count=5):
-    """Return up to *count* non-blank lines from the end of the server's log."""
+    """Return up to *count* non-blank lines from the end of the server's log.
+
+    None means there is no log to read at all.
+    """
 
     try:
         logs = runtime.read_logs(server, lines=50)
     except DockerUnavailableError:
         raise
     except (RuntimeError, OSError):
-        return []
+        return None
     lines = (_TERMINAL_CODES.sub("", line).rstrip() for line in logs.split("\n"))
     return [line for line in lines if line][-count:]
 
@@ -2896,8 +2899,10 @@ def verify_server_stayed_up(server, runtime):
         sys.stdout.flush()
         message += ": " + lines[-1].strip()
     else:
-        message += " and logged nothing"
-    raise ServerError(message, hint="See the full log: alphagsm {} logs".format(server.name))
+        message += " and no log was captured"
+    # "logs" would only fail when there is no log to read.
+    hint = None if lines is None else "See the full log: alphagsm {} logs".format(server.name)
+    raise ServerError(message, hint=hint)
 
 
 class BaseRuntime:
