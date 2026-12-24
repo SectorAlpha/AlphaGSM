@@ -210,7 +210,6 @@ def configure(
     # if exe_name is not asigned, use the function default one
     if not "exe_name" in server.data:
         server.data["exe_name"] = exe_name
-    server.data.save()
 
     # required since we are returning args and kwargs.
     # essentially the default version of this line would be return (),{}

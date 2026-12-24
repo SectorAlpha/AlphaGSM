@@ -127,6 +127,15 @@ class JSONDataStore(MutableMapping):
             self._load_secrets()
 
     @contextmanager
+    def deferred_saves(self):
+        """Ignore save() calls made in the body; the caller saves afterwards, if at all."""
+        self._transaction_depth += 1
+        try:
+            yield self
+        finally:
+            self._transaction_depth -= 1
+
+    @contextmanager
     def transaction(self):
         """Reload under a lock, mutate, then save when the outer context exits.
 

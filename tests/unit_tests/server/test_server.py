@@ -1216,7 +1216,7 @@ def test_setup_treats_interactively_changed_port_as_explicit(monkeypatch):
     assert srv.data["port_claim_policy"]["port"] == "explicit"
 
 
-def test_setup_persists_explicit_policy_before_raising_on_explicit_conflict(monkeypatch):
+def test_setup_saves_nothing_when_an_explicit_port_conflicts(monkeypatch):
     srv = make_server(data=DummyData({"port": 27015, "queryport": 27016}), module=DummyModule())
     srv.get_command_args = lambda command: server_module.CmdSpec(
         optionalarguments=(server_module.ArgSpec("port", "Primary server port", int),)
@@ -1237,8 +1237,7 @@ def test_setup_persists_explicit_policy_before_raising_on_explicit_conflict(monk
     with pytest.raises(server_module.ServerError):
         srv.setup(27015, ask=False)
 
-    assert srv.data["port_claim_policy"]["port"] == "explicit"
-    assert srv.data.saved >= 1
+    assert srv.data.saved == 0
 
 
 def test_setup_preserves_existing_explicit_port_policy_when_args_omitted(monkeypatch):

@@ -12,6 +12,7 @@ import inspect
 import json
 import os
 import subprocess as sp
+import contextlib
 import copy
 from . import data
 from .module_catalog import load_default_module_catalog
@@ -953,30 +954,71 @@ class Server(object):
             )
 
     def setup(self, *args, ask=True, assets_source=None, auth_profile=None, steam_dir=None, **kwargs):
-        """Setup this server. Once this returns the server should be ready to start."""
+        """Setup this server. Once this returns the server should be ready to start.
+
+        Nothing is saved until the chosen settings pass their checks, and a failed
+        install puts the definition back as it was.
+        """
         if sum(source is not None for source in (assets_source, auth_profile, steam_dir)) > 1:
             raise ServerError("Select only one of --auth-profile, --steam-dir or --assets")
-        explicit_keys = self._explicit_setup_port_keys(args, kwargs)
-        claim_values_before = self._claim_affecting_value_snapshot(self.data)
-        args, kwargs = self.module.configure(self, ask, *args, **kwargs)
-        if ask:
-            explicit_keys.update(
-                self._interactive_setup_explicit_keys(claim_values_before, self.data)
-            )
-        runtime_module.sync_runtime_metadata(self, save=True)
-        self._resolve_setup_port_claims(explicit_keys)
-        runtime_module.sync_runtime_metadata(self, save=True)
+        before = copy.deepcopy(dict(self.data))
+        # configure() hooks save as they go, so hold those writes back.
+        defer_saves = getattr(self.data, "deferred_saves", contextlib.nullcontext)
+        with defer_saves():
+            explicit_keys = self._explicit_setup_port_keys(args, kwargs)
+            claim_values_before = self._claim_affecting_value_snapshot(self.data)
+            args, kwargs = self.module.configure(self, ask, *args, **kwargs)
+            if ask:
+                explicit_keys.update(
+                    self._interactive_setup_explicit_keys(claim_values_before, self.data)
+                )
+            self._assert_install_dir_unshared()
+            runtime_module.sync_runtime_metadata(self, save=True)
+            self._resolve_setup_port_claims(explicit_keys)
+            runtime_module.sync_runtime_metadata(self, save=True)
+            try:
+                runtime_module.assert_platform_requirements(self, phase="setup")
+                runtime_module.assert_host_install_requirements(self, phase="setup")
+            except runtime_module.RuntimeError as ex:
+                raise ServerError(str(ex))
+        # Saved before installing so other servers see the claimed ports and folder.
+        committed = dict(self.data) != before
+        if committed:
+            self.data.save()
         try:
-            runtime_module.assert_platform_requirements(self, phase="setup")
-            runtime_module.assert_host_install_requirements(self, phase="setup")
-        except runtime_module.RuntimeError as ex:
-            raise ServerError(str(ex))
-        assets_module.prepare_for_setup(
-            self, assets_source=assets_source, auth_profile=auth_profile, steam_dir=steam_dir
-        )
-        self.module.install(self, *args, **kwargs)
-        runtime_module.sync_runtime_metadata(self, save=True)
+            assets_module.prepare_for_setup(
+                self, assets_source=assets_source, auth_profile=auth_profile, steam_dir=steam_dir
+            )
+            self.module.install(self, *args, **kwargs)
+            runtime_module.sync_runtime_metadata(self, save=True)
+        except BaseException:
+            if committed or dict(self.data) != before:
+                self.data.clear()
+                self.data.update(before)
+                self.data.save()
+            raise
         diagnostics_module.record_installation_provenance(self, "setup")
+
+    def _assert_install_dir_unshared(self):
+        """Refuse an install folder that is, holds or sits inside another server's."""
+        install_dir = self.data.get("dir")
+        if not install_dir:
+            return
+        chosen = os.path.realpath(install_dir)
+        for other in port_manager.iter_managed_servers(self):
+            other_dir = other.data.get("dir")
+            if not isinstance(other_dir, str) or not other_dir:
+                continue
+            taken = os.path.realpath(other_dir)
+            if os.path.commonpath((chosen, taken)) in (chosen, taken):
+                raise ServerError(
+                    "Can't use {}: it's the install folder of server '{}'".format(
+                        install_dir, other.name
+                    ),
+                    hint="Choose a different folder, e.g. alphagsm {} setup -n PORT DIR".format(
+                        self.name
+                    ),
+                )
 
     def assets(self, action, source=None, *, output=None, as_json=False, auth_profile=None):
         """Manage module-declared owned game content without launching a game."""
@@ -2087,8 +2129,6 @@ class Server(object):
 
         recommendation = port_manager.recommend_shift(self)
         if effective_explicit_keys:
-            if changed:
-                self.data.save()
             raise ServerError(
                 self._build_port_conflict_error(
                     "Can't complete setup because explicit port choices conflict: ",
