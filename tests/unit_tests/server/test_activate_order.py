@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 import core.program
+import server.errors as errors_module
 import server.server as server_module
 from server import ServerError
 
@@ -116,7 +117,7 @@ HINT = "Hint: Install cron or allow your user to use crontab, then try again."
 NO_CRONTAB = "Can't read crontab; No crontab program 'crontab'"
 
 
-def run_activate(monkeypatch, tmp_path, server, *args):
+def run_activate(monkeypatch, tmp_path, server, *args, command="activate"):
     """Run `alphagsm mc activate` through the CLI entry point.
 
     Returns the exit status and the lines written to standard error.
@@ -129,7 +130,7 @@ def run_activate(monkeypatch, tmp_path, server, *args):
     server.require_setup = lambda *a, **k: None
     monkeypatch.setattr(main_module.servermodule, "DATAPATH", str(tmp_path))
     monkeypatch.setattr(main_module, "load_server", lambda tag, quiet=False: server)
-    code = main_module.main("alphagsm", ["mc", "activate", *args])
+    code = main_module.main("alphagsm", ["mc", command, *args])
     return code, errors.getvalue().splitlines()
 
 
@@ -187,3 +188,66 @@ def test_activate_with_delay_does_not_claim_a_stopped_server_is_running(
     assert code == 4
     assert errors[0].startswith("Error: Can't activate mc: ")
     assert "running" not in errors[0]
+
+
+def test_deactivate_without_a_usable_crontab_does_not_stop(cron, monkeypatch, tmp_path):
+    stopped = []
+
+    def unreadable(*args, **kwargs):
+        raise OSError(NO_CRONTAB)
+
+    monkeypatch.setattr(server_module.crontab, "CronTab", unreadable)
+    monkeypatch.setattr(server_module.runtime_module, "check_server_running", lambda server: True)
+    server = make_server()
+    server.stop = lambda: stopped.append(True)
+
+    code, errors = run_activate(monkeypatch, tmp_path, server, command="deactivate")
+
+    assert code == 4
+    assert stopped == []
+    assert errors == ["Error: Can't deactivate mc: " + NO_CRONTAB, HINT]
+
+
+@pytest.mark.parametrize("command", ["activate", "deactivate"])
+def test_crontab_hint_on_windows_says_activate_is_not_supported(
+        cron, monkeypatch, tmp_path, command):
+    def unreadable(*args, **kwargs):
+        raise OSError(NO_CRONTAB)
+
+    monkeypatch.setattr(server_module.crontab, "CronTab", unreadable)
+    monkeypatch.setattr(errors_module, "_on_windows", lambda: True)
+
+    code, errors = run_activate(monkeypatch, tmp_path, make_server(), command=command)
+
+    assert code == 4
+    assert errors[0] == "Error: Can't {} mc: {}".format(command, NO_CRONTAB)
+    assert errors[1] == (
+        "Hint: {} isn't supported on Windows; use Task Scheduler to start the "
+        "server at boot, or start it manually.".format(command))
+
+
+def test_crontab_error_hint_follows_os_name(monkeypatch):
+    monkeypatch.setattr(errors_module.os, "name", "nt")
+    windows = errors_module.CrontabError("mc", OSError("no crontab"))
+    monkeypatch.setattr(errors_module.os, "name", "posix")
+    posix = errors_module.CrontabError("mc", OSError("no crontab"), action="deactivate")
+
+    assert "isn't supported on Windows" in windows.hint
+    assert windows.reason == "Can't activate mc: no crontab"
+    assert posix.hint == HINT
+    assert posix.reason == "Can't deactivate mc: no crontab"
+
+
+def test_deactivate_failing_to_write_crontab_is_a_crontab_error(cron):
+    cron.append(FakeJob(PROGRAM + " mc start"))
+
+    def fail():
+        raise OSError("crontab: permission denied")
+
+    cron.write = fail
+
+    with pytest.raises(errors_module.CrontabError) as error:
+        make_server().deactivate()
+
+    assert error.value.reason == "Can't deactivate mc: crontab: permission denied"
+    assert error.value.hint == HINT

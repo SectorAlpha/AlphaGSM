@@ -2380,13 +2380,16 @@ class Server(object):
             ct.write()
 
     def deactivate(self, stop=True):
-        """Activate the server by disabling it in crontab and optionally stopping it if it is running"""
+        """Check the crontab, stop the server if wanted, then remove it from start-on-boot."""
         from core import program
 
         programpath = program.PATH
+        try:
+            ct = crontab.CronTab(user=True)
+        except OSError as ex:
+            raise CrontabError(self.name, ex, action="deactivate") from ex
         if stop and runtime_module.check_server_running(self):
             self.stop()
-        ct = crontab.CronTab(user=True)
         jobs = (
             (job, _parsecmd(job.command.split()))
             for job in ct
@@ -2415,7 +2418,10 @@ class Server(object):
                         + " ".join(servers)
                         + " start"
                     )
-            ct.write()
+            try:
+                ct.write()
+            except OSError as ex:
+                raise CrontabError(self.name, ex, action="deactivate") from ex
 
 
 def _parsekeyelement(el):
