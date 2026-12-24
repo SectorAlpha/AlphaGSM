@@ -19,10 +19,14 @@ else:
 
 
 def expandcustomuser(path, user):
-    """Expand a `~/` path using the home directory of the named user."""
+    """Expand a `~/` path for the named user.
+
+    For the current user (or no user) `$HOME` wins, as it does for the rest of
+    AlphaGSM; another user's home comes from the password database.
+    """
     if path[0:2] == "~/":
-        if IS_WINDOWS or user is None:
-            return os.path.expanduser("~") + path[1:]
+        if IS_WINDOWS or user is None or user == current_user():
+            return os.path.expanduser(path)
         return pwd.getpwnam(user).pw_dir + path[1:]
     return path
 

@@ -2325,10 +2325,16 @@ class Server(object):
         self.data.save()
 
     def activate(self, start=True):
-        """Activate the server by enabling it in crontab and optionally starting it if not already running"""
+        """Start the server if wanted and needed, then enable it in crontab.
+
+        The crontab is only written once the start has succeeded, so a server
+        that fails to start is not registered to start at boot.
+        """
         from core import program
 
         programpath = program.PATH
+        if start and not runtime_module.check_server_running(self):
+            self.start()
         ct = crontab.CronTab(user=True)
         jobs = (
             (job, _parsecmd(job.command.split()))
@@ -2359,8 +2365,6 @@ class Server(object):
         else:
             ct.new(command=programpath + " " + self.name + " start").every_reboot()
             ct.write()
-        if start and not runtime_module.check_server_running(self):
-            self.start()
 
     def deactivate(self, stop=True):
         """Activate the server by disabling it in crontab and optionally stopping it if it is running"""
@@ -2383,7 +2387,7 @@ class Server(object):
             if cmd[0] == programpath and self.name in cmd[1] and cmd[2:] == ["start"]
         ]
         if len(jobs) == 0:
-            print("Server isn't active. Can't deactivate")
+            print(self.name + " was not activated")
         else:
             for job, servers in jobs:
                 if len(servers) == 1:

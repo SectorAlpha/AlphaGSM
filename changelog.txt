@@ -7,6 +7,7 @@ Historical detail lives in git history. Keep this file focused on release-facing
  high-level milestones.
 
 2026-12-24
+- Downloads are cached under `$HOME` for the current user instead of the home listed in the password database; `activate` only adds the start-on-boot entry once the server has started, and `deactivate` on a server with no entry says `<name> was not activated`.
 - Folders AlphaGSM creates for its own state are no longer group- or world-writable under a permissive umask such as 002, and the "must not be group- or world-writable" error for an existing folder now gives the `chmod go-w` command to fix it.
 - Start: a server that exits within 3 seconds now makes `start` fail (exit 1) with its last log lines instead of reporting success; change or turn off the wait with `[core] start_check_seconds` (0 disables).
 - Docker: when the daemon can't be reached or `docker` isn't installed, commands on Docker-backed servers say so and exit 4 instead of reporting the server as stopped (`status` prints `Server status unknown: ...`).
