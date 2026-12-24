@@ -54,8 +54,18 @@ def test_frozen_explicit_missing_configuration_remains_an_error(monkeypatch, tmp
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setenv("ALPHAGSM_CONFIG_LOCATION", str(tmp_path / "missing.conf"))
     settings = object.__new__(_settings.Settings)
-    with pytest.raises(FileNotFoundError):
+    with pytest.raises(_settings.ConfigError) as error:
         _ = settings.system
+    # A missing explicit config stays an error (the CLI exits 4 for ConfigError).
+    assert error.value.path == str(tmp_path / "missing.conf")
+    assert error.value.reason == "Config file not found"
+    assert isinstance(error.value.__cause__, FileNotFoundError)
+    # The lazy-load cache miss must not be chained into the reported failure.
+    chain, link = [], error.value
+    while link is not None:
+        chain.append(link)
+        link = link.__cause__ or link.__context__
+    assert not any(isinstance(link, AttributeError) for link in chain), chain
 
 
 def test_frozen_cli_version_boots_with_no_system_or_user_config(tmp_path):
