@@ -163,3 +163,10 @@ def test_debug_still_prints_traceback(capsys, monkeypatch):
     assert status == 1
     assert "Traceback (most recent call last)" in err
     assert "Error: Can't find server 'nosuch'" in err
+
+
+def test_bare_help_prints_help(capsys):
+    status, out, err = run(capsys, "help")
+    assert status == 0
+    assert "Top-level commands" in out
+    assert "Error" not in err

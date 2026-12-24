@@ -130,7 +130,7 @@ def main(name, args):
     if len(args) >= 1 and args[0].lower() == "self-update":
         return self_update.run_self_update(name, args[1:], stderr=stderr)
 
-    if len(args) == 1 and (args[0].lower() in ("-h", "-?", "--help")):
+    if len(args) == 1 and (args[0].lower() in ("-h", "-?", "--help", "help")):
         args = ["*/*", "help"]
     #  if no arguments are called
     if len(args) < 1:
