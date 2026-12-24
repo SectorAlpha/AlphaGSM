@@ -24,7 +24,7 @@ from . import assets as assets_module
 from .modsupport import workshop_downloads
 from .settable_keys import KeyResolutionError, resolve_requested_key
 from .settable_keys import get_effective_aliases
-from .errors import ServerError
+from .errors import CrontabError, ServerError
 from .module_contract import validate_module_contract
 from importlib import import_module
 import screen
@@ -2327,14 +2327,27 @@ class Server(object):
     def activate(self, start=True):
         """Start the server if wanted and needed, then enable it in crontab.
 
-        The crontab is only written once the start has succeeded, so a server
-        that fails to start is not registered to start at boot.
+        The crontab is checked before starting, and only written once the start
+        has succeeded, so a server that fails to start is not registered to
+        start at boot.
         """
+        try:
+            crontab.CronTab(user=True)
+        except OSError as ex:
+            raise CrontabError(self.name, ex) from ex
+        if start and not runtime_module.check_server_running(self):
+            self.start()
+        try:
+            self._add_boot_entry()
+        except OSError as ex:
+            running = start or runtime_module.check_server_running(self)
+            raise CrontabError(self.name, ex, running) from ex
+
+    def _add_boot_entry(self):
+        """Add this server to the start-on-boot line of the user's crontab."""
         from core import program
 
         programpath = program.PATH
-        if start and not runtime_module.check_server_running(self):
-            self.start()
         ct = crontab.CronTab(user=True)
         jobs = (
             (job, _parsecmd(job.command.split()))

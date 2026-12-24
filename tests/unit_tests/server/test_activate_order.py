@@ -1,6 +1,7 @@
 """`activate` only registers start-on-boot once the server has started."""
 
 import importlib
+import io
 from types import SimpleNamespace
 
 import pytest
@@ -109,3 +110,80 @@ def test_deactivate_without_entry_says_not_active(cron, monkeypatch, capsys):
     assert code == 0
     assert "mc was not activated" in capsys.readouterr().out
     assert cron.writes == 0
+
+
+HINT = "Hint: Install cron or allow your user to use crontab, then try again."
+NO_CRONTAB = "Can't read crontab; No crontab program 'crontab'"
+
+
+def run_activate(monkeypatch, tmp_path, server, *args):
+    """Run `alphagsm mc activate` through the CLI entry point.
+
+    Returns the exit status and the lines written to standard error.
+    """
+    errors = io.StringIO()
+    # core.main binds sys.stderr at import, so capsys can't see what it writes.
+    monkeypatch.setattr(main_module, "stderr", errors)
+    server.module = SimpleNamespace(commands=(), command_args={}, command_descriptions={})
+    server.data = {}
+    server.require_setup = lambda *a, **k: None
+    monkeypatch.setattr(main_module.servermodule, "DATAPATH", str(tmp_path))
+    monkeypatch.setattr(main_module, "load_server", lambda tag, quiet=False: server)
+    code = main_module.main("alphagsm", ["mc", "activate", *args])
+    return code, errors.getvalue().splitlines()
+
+
+def test_activate_without_a_usable_crontab_does_not_start(cron, monkeypatch, tmp_path):
+    started = []
+
+    def unreadable(*args, **kwargs):
+        raise OSError(NO_CRONTAB)
+
+    monkeypatch.setattr(server_module.crontab, "CronTab", unreadable)
+
+    code, errors = run_activate(monkeypatch, tmp_path, make_server(lambda: started.append(True)))
+
+    assert code == 4
+    assert started == []
+    assert errors == ["Error: Can't activate mc: " + NO_CRONTAB, HINT]
+
+
+@pytest.mark.parametrize("failing", ["read", "write"])
+def test_activate_failing_after_start_says_server_is_running(
+        cron, monkeypatch, tmp_path, failing):
+    started = []
+
+    def fail():
+        raise OSError("crontab: permission\ndenied\n")
+
+    def open_crontab(*args, **kwargs):
+        if failing == "read" and started:
+            fail()
+        return cron
+
+    monkeypatch.setattr(server_module.crontab, "CronTab", open_crontab)
+    cron.write = fail
+
+    code, errors = run_activate(monkeypatch, tmp_path, make_server(lambda: started.append(True)))
+
+    assert code == 4
+    assert started == [True]
+    assert errors == [
+        "Error: Can't activate mc: crontab: permission denied. "
+        "The server is running but won't restart automatically.",
+        HINT,
+    ]
+
+
+def test_activate_with_delay_does_not_claim_a_stopped_server_is_running(
+        cron, monkeypatch, tmp_path):
+    def fail():
+        raise OSError("crontab: permission denied")
+
+    cron.write = fail
+
+    code, errors = run_activate(monkeypatch, tmp_path, make_server(fail_start), "--delay")
+
+    assert code == 4
+    assert errors[0].startswith("Error: Can't activate mc: ")
+    assert "running" not in errors[0]

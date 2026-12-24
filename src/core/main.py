@@ -466,6 +466,8 @@ def _run_one_unlocked(name, server, cmd, args):
                     return print_docker_unavailable(docker_error, cmd)
                 print_handled_ex(ex)
                 return 1
+            except ConfigError:
+                raise  # main() reports environment problems with exit status 4
             except Exception as ex:
                 print_handled_ex(ex, "Command '{}' failed".format(cmd))
                 return 3
