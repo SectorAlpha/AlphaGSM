@@ -17,6 +17,7 @@ from utils.state_io import make_state_dirs
 from server.modsupport.workshop import normalize_workshop_identifier
 from server.modsupport.errors import ModSupportError
 from server.errors import ServerError
+from utils.interaction import stdin_is_tty
 
 # SteamCMD prefers an existing Steam directory, but an explicit configuration
 # must always win regardless of whether that default directory exists.
@@ -473,7 +474,7 @@ def _run_streaming(proc_list):
     """Run SteamCMD, passing its output through as it arrives, and also return it."""
     # Without a terminal nobody can answer a password or Steam Guard prompt, so
     # give SteamCMD end-of-file instead of letting it wait forever.
-    stdin = None if sys.stdin is not None and sys.stdin.isatty() else sp.DEVNULL
+    stdin = None if stdin_is_tty() else sp.DEVNULL
     decoder = io.IncrementalNewlineDecoder(
         codecs.getincrementaldecoder("utf-8")("replace"), translate=True
     )

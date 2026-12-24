@@ -1103,3 +1103,28 @@ def test_download_stops_after_steam_keeps_refusing_the_connection(monkeypatch):
 
     assert error.value.returncode == 3
     assert sum(1 for call in calls if isinstance(call, list)) == steamcmd_module.STEAMCMD_RETRIES
+
+
+class _ClosedStdin:
+    def isatty(self):
+        raise ValueError("I/O operation on closed file")
+
+
+def test_run_streaming_treats_closed_stdin_as_no_terminal(monkeypatch):
+    import sys
+
+    seen = {}
+    real_popen = sp.Popen
+
+    def popen(*args, **kwargs):
+        seen["stdin"] = kwargs.get("stdin")
+        return real_popen(*args, **kwargs)
+
+    monkeypatch.setattr(steamcmd_module.sys, "stdin", _ClosedStdin())
+    monkeypatch.setattr(steamcmd_module.sp, "Popen", popen)
+
+    result = steamcmd_module._run_streaming([sys.executable, "-c", "print('steam ok')"])
+
+    assert seen["stdin"] == sp.DEVNULL
+    assert result.returncode == 0
+    assert "steam ok" in result.stdout
