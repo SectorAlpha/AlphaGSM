@@ -1,6 +1,7 @@
 """World deletion must preview, confirm, and stay within the installation."""
 
 from pathlib import Path
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -8,6 +9,12 @@ import pytest
 from server import Server, ServerError
 import server.runtime as runtime_module
 from utils.cmdparse.cmdparse import parse
+
+
+@pytest.fixture(autouse=True)
+def operator_terminal(monkeypatch):
+    """Confirmations are answered by mocking input(), so these tests stand in for a terminal."""
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True, raising=False)
 
 
 @pytest.fixture

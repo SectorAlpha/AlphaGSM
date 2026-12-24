@@ -17,6 +17,7 @@ from server import ServerError
 from server.settable_keys import SettingSpec
 import server.runtime as runtime_module
 from utils import backups as backup_utils
+from utils.interaction import require_setup_input
 from utils import github_releases
 from utils.cmdparse.cmdspec import ArgSpec, CmdSpec, OptSpec
 from utils.gamemodules import common as gamemodule_common
@@ -242,6 +243,7 @@ def configure_base(
     if port is None:
         port = server.data.get("port", 7777)
     if ask:
+        require_setup_input("port")
         inp = input(
             "Please specify the port to use for this server: [%s] " % (port,)
         ).strip()
@@ -252,6 +254,7 @@ def configure_base(
     if dir is None:
         dir = server.data.get("dir") or os.path.expanduser(os.path.join("~", server.name))
         if ask:
+            require_setup_input("install directory")
             inp = input(
                 "Where would you like to install the Terraria server: [%s] " % (dir,)
             ).strip()

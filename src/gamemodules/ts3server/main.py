@@ -13,6 +13,7 @@ import screen
 import server.runtime as runtime_module
 from server import ServerError
 from utils.backups import backups as backup_utils
+from utils.interaction import require_setup_input
 from utils.cmdparse.cmdspec import ArgSpec, CmdSpec, OptSpec
 from utils.gamemodules import common as gamemodule_common
 
@@ -113,6 +114,7 @@ def configure(server, ask, port=None, dir=None, *, version=None, url=None, exe_n
     if port is None:
         port = server.data.get("port", 9987)
     if ask:
+        require_setup_input("port")
         inp = input("Please specify the port to use for this server: [%s] " % (port,)).strip()
         if inp:
             port = int(inp)
@@ -121,6 +123,7 @@ def configure(server, ask, port=None, dir=None, *, version=None, url=None, exe_n
     if dir is None:
         dir = server.data.get("dir") or os.path.expanduser(os.path.join("~", server.name))
         if ask:
+            require_setup_input("install directory")
             inp = input("Where would you like to install the TeamSpeak 3 server: [%s] " % (dir,)).strip()
             if inp:
                 dir = inp

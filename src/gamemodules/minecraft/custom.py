@@ -9,6 +9,7 @@ import server.runtime as runtime_module
 import downloader
 import utils.updatefs
 from utils.cmdparse.cmdspec import CmdSpec, OptSpec, ArgSpec
+from utils.interaction import require_setup_input
 from utils.gamemodules.minecraft import messaging as minecraft_messaging
 from utils.gamemodules.minecraft.worlds import java_world_paths
 from utils.gamemodules import common as gamemodule_common
@@ -174,6 +175,7 @@ def configure(
         port = server.data["port"]
     if ask:
         while True:
+            require_setup_input("port")
             inp = input(
                 "Please specify the port to use for this server: "
                 + (str(port) if port is not None else "")
@@ -200,6 +202,7 @@ def configure(
         dir = runtime_module.suggest_install_dir(server, server.data.get("dir"))
         if ask:
             # set a custom location to install the directory?
+            require_setup_input("install directory")
             inp = input(
                 "Where would you like to install the minecraft server: [" + dir + "] "
             ).strip()
@@ -210,6 +213,7 @@ def configure(
     # lets sign the eula
     if eula is None:
         if ask:
+            require_setup_input("EULA acceptance", hint="Re-run setup with --eula to accept it, or run it in a terminal")
             eula = input(
                 "Please confirm you have read the eula (y/yes or n/no): "
             ).strip().lower() in ("y", "yes")

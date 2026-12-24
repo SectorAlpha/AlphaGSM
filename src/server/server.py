@@ -1079,6 +1079,11 @@ class Server(object):
     def connect(self):
         """Connect to the screen session to manually interact with the server"""
         try:
+            if not runtime_module.get_runtime(self).is_running(self):
+                raise ServerError(
+                    "Error: Can't connect to a server that isn't running",
+                    hint="Start it with: alphagsm {} start".format(self.name),
+                )
             runtime_module.connect_to_server(self)
         except runtime_module.RuntimeError as ex:
             raise ServerError(str(ex))

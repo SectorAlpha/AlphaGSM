@@ -13,6 +13,7 @@ import downloader
 from server import ServerError
 import utils.updatefs
 from utils.cmdparse.cmdspec import CmdSpec, OptSpec, ArgSpec
+from utils.interaction import require_setup_input
 from . import custom as cust
 from .custom import *
 
@@ -89,6 +90,7 @@ def configure(
                 version = "latest"
             if ask:
                 while True:
+                    require_setup_input("Minecraft version")
                     inp = input(
                         'Please specify the version of minecraft to use.\nEnter "latest" for the latest version ('
                         + str(latest)
@@ -148,6 +150,7 @@ def configure(
             except Exception:
                 url = None
         if ask:
+            require_setup_input("download URL")
             inp = input(
                 "Please give the download url for the minecraft server:\n["
                 + str(url)

@@ -7,6 +7,7 @@ Historical detail lives in git history. Keep this file focused on release-facing
  high-level milestones.
 
 2026-12-24
+- CLI: without a terminal, `wipe` and `reset-world` fail with `needs confirmation` (use `--yes`) instead of exiting 0 as cancelled, setup prompts fail naming the missing value (use `-n`, or `--eula`), and `connect` to a stopped server says it isn't running.
 - CLI: a command on a server that was created but not set up says `Error: Server '<name>' isn't set up yet` with `Hint: Run alphagsm <name> setup` instead of a missing key; a corrupt `<name>.secrets.json` exits 5 naming that file, corrupt-definition hints no longer suggest removing the file, and one corrupt server definition no longer stops port checks for the others (it is skipped with a `Warning:` line).
 - CLI: config and environment problems (missing or unparsable config, unknown runtime backend, unusable data folder, unreadable server definition) exit 4, a corrupt server definition exits 5, Ctrl+C exits 130 with `Interrupted.`, and other unexpected failures exit 3, each with one `Error:` line instead of a traceback; an unknown server reads `Error: Can't find server '<name>'`.
 - CLI: failures print one plain `Error: ...` message (usage errors add where to find help) instead of the full help or a tuple; a successful `create` no longer prints help, `'*' list`/`status` with no servers succeeds quietly, and a missing command now exits 2.

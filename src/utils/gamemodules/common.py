@@ -12,6 +12,7 @@ import os
 from server import ServerError
 from server.settable_keys import KeyResolutionError, SettingSpec, resolve_requested_key
 from utils.cmdparse.cmdspec import ArgSpec, CmdSpec, OptSpec
+from utils.interaction import require_setup_input
 from utils.gamemodules import installers
 
 
@@ -122,6 +123,7 @@ def configure_port(server, ask, port, *, default_port, prompt):
     if port is None:
         port = server.data.get("port", default_port)
     if ask:
+        require_setup_input("port")
         inp = input("%s [%s] " % (prompt, port)).strip()
         if inp:
             port = int(inp)
@@ -161,6 +163,7 @@ def configure_install_dir(server, ask, dir, *, prompt):
     if dir is None:
         dir = server.data.get("dir") or os.path.expanduser(os.path.join("~", server.name))
     if ask:
+        require_setup_input("install directory")
         inp = input("%s [%s] " % (prompt, dir)).strip()
         if inp:
             dir = inp
@@ -246,6 +249,7 @@ def configure_download_source(
     elif url_key not in server.data and default_url is not None:
         server.data[url_key] = default_url
     if ask and url is None and server.data.get(url_key):
+        require_setup_input("download URL")
         inp = input("%s [%s] " % (prompt, server.data[url_key])).strip()
         if inp:
             server.data[url_key] = inp
@@ -284,6 +288,7 @@ def configure_resolved_download_source(
         server.data[version_key] = str(version)
 
     if ask and url is None and server.data.get(url_key):
+        require_setup_input("download URL")
         inp = input("%s [%s] " % (prompt, server.data[url_key])).strip()
         if inp:
             server.data[url_key] = inp
