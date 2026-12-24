@@ -69,6 +69,9 @@ KEEP_SAFETY_COPIES = 3
 MANIFEST = ".alphagsm-manifest.json"
 _CHUNK = 1 << 20
 _STAGING_PREFIX = ".alphagsm-"
+_RESTORE_PREFIX = _STAGING_PREFIX + "restore-"
+_DONE_PREFIX = _RESTORE_PREFIX + "done-"  # a finished restore's folder that couldn't be removed
+_DONE_MARKER = ".alphagsm-restore-done"
 
 __all__ = ["BackupError", "backup", "checkdatavalue", "list_backups", "restore"]
 
@@ -299,6 +302,7 @@ def _add_entry(archive, path, arcname):
         raise _unreadable(arcname, exc) from exc
     info = _zip_info(arcname, status)
     if stat.S_ISLNK(status.st_mode):
+        info.create_system = 3  # Unix, so the link mode is honoured on restore (even from Windows)
         archive.writestr(info, os.readlink(path))
         return
     if stat.S_ISDIR(status.st_mode):
@@ -412,11 +416,11 @@ def restore(dir, filename, targets=None, prepare=None, exclusions=None):  # pyli
             prepare()
         safety_copy = _save_current(dir, filename, plan)
         try:
-            staging = tempfile.mkdtemp(prefix=_STAGING_PREFIX + "restore-", dir=dir)
+            staging = tempfile.mkdtemp(prefix=_RESTORE_PREFIX, dir=dir)
         except OSError as exc:
             raise BackupError("Can't restore {}: couldn't make a folder in {} ({})".format(
                 filename, dir, exc.strerror or exc)) from exc
-        keep = False
+        keep = finished = False
         try:
             try:
                 _extract(archive, members, os.path.join(staging, "new"), plan)
@@ -424,13 +428,74 @@ def restore(dir, filename, targets=None, prepare=None, exclusions=None):  # pyli
                 raise BackupError("Can't restore {}: couldn't extract it ({})".format(
                     filename, exc.strerror or exc)) from exc
             _swap(dir, staging, plan, filename, exclusions)
+            finished = True
         except BackupError as exc:
             keep = getattr(exc, "keep_staging", False)
             raise
         finally:
             if not keep:
-                shutil.rmtree(staging, ignore_errors=True)
+                _discard_staging(staging, finished)
     _prune_safety_copies(dir, safety_copy)
+
+
+def _discard_staging(staging, finished):
+    """Remove a restore's hidden folder, or mark it as not left by an interrupted restore."""
+    if _remove_tree(staging):
+        return
+    head, name = os.path.split(staging)
+    done = os.path.join(head, _DONE_PREFIX + name[len(_RESTORE_PREFIX):])
+    try:
+        os.rename(staging, done)
+    except OSError:
+        done = staging
+        try:
+            with open(os.path.join(staging, _DONE_MARKER), "w", encoding="utf-8"):
+                pass
+        except OSError:
+            pass
+    print("{}, but couldn't remove {}. You can delete it.".format(
+        "Restore finished" if finished else "Restore stopped", done))
+
+
+def _remove_tree(path):
+    """Delete *path*, making read-only folders and files writable if needed; True if it's gone."""
+    for attempt in range(2):
+        try:
+            shutil.rmtree(path)
+            return True
+        except FileNotFoundError:
+            return True
+        except OSError:
+            if attempt:
+                return False
+            _make_tree_writable(path)
+    return False
+
+
+def _make_tree_writable(path):
+    """Give the owner write access through *path* (clears the read-only attribute on Windows)."""
+    def writable(entry, folder):
+        try:
+            mode = stat.S_IMODE(os.lstat(entry).st_mode)
+            os.chmod(entry, mode | stat.S_IRWXU if folder else mode | stat.S_IWUSR | stat.S_IRUSR)
+        except OSError:
+            pass
+    writable(path, True)
+    for current, folders, files in os.walk(path):
+        for name in folders:
+            if not os.path.islink(os.path.join(current, name)):
+                writable(os.path.join(current, name), True)
+        for name in files:
+            if not os.path.islink(os.path.join(current, name)):
+                writable(os.path.join(current, name), False)
+
+
+def _inside(root, path):
+    """True if *path* is *root* or under it; paths on another drive are outside."""
+    try:
+        return os.path.commonpath([root, path]) == root
+    except ValueError:
+        return False
 
 
 def _refuse_linked_parents(root, filename, plan):
@@ -446,7 +511,7 @@ def _refuse_linked_parents(root, filename, plan):
                 continue
             link = "/".join(parts[:length])
             real = os.path.realpath(parent)
-            inside = os.path.commonpath([real_root, real]) == real_root
+            inside = _inside(real_root, real)
             why = "goes through the link " + link if inside else (
                 "goes through a link that points outside the server folder")
             raise BackupError(
@@ -463,11 +528,15 @@ def _warn_leftovers(root):
     except OSError:
         return
     for name in names:
-        if name.startswith(_STAGING_PREFIX + "restore-"):
+        if not name.startswith(_RESTORE_PREFIX):
+            continue
+        path = os.path.join(root, name)
+        if name.startswith(_DONE_PREFIX) or os.path.exists(os.path.join(path, _DONE_MARKER)):
+            print("Note: {} is left over from a finished restore. You can delete it.".format(path))
+        else:
             print("Warning: an earlier restore was interrupted and left {}. If files are "
                   "missing, restore the newest pre-restore backup or run that restore again; "
-                  "delete the folder once everything looks right.".format(
-                      os.path.join(root, name)))
+                  "delete the folder once everything looks right.".format(path))
 
 
 def _prune_safety_copies(root, newest):
@@ -558,7 +627,7 @@ def _link_inside(root, parts, target):
         return False
     root = os.path.abspath(root)
     resolved = os.path.normpath(os.path.join(root, *parts[:-1], target))
-    return os.path.commonpath([root, resolved]) == root
+    return _inside(root, resolved)
 
 
 def _matches(parts, pattern):

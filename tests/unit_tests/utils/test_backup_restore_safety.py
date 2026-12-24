@@ -610,3 +610,104 @@ def test_pruning_never_removes_the_new_pre_restore_copy(tmp_path):
     assert len(safety) == 3
     assert safety[1:] == future[1:]
     assert not safety[0].startswith("pre-restore 2099")
+
+
+def _skip_unless_posix_user():
+    if os.name == "nt" or os.geteuid() == 0:
+        pytest.skip("POSIX permissions as a normal user")
+
+
+def _make_writable(path):
+    for entry in [path, *path.rglob("*")]:
+        if entry.is_dir() and not entry.is_symlink():
+            entry.chmod(0o755)
+
+
+def test_restore_removes_its_folder_even_with_read_only_folders(tmp_path, capsys):
+    _skip_unless_posix_user()
+    root = _server(tmp_path)
+    locked = root / "world" / "locked"
+    locked.mkdir()
+    (locked / "data").write_text("locked data")
+    locked.chmod(0o555)
+    try:
+        backups_module.backup(str(root), CONFIG, "snapshot")
+        name = _names(root)[0]
+
+        backups_module.restore(str(root), name, TARGETS)
+        assert not [entry for entry in os.listdir(root) if entry.startswith(".alphagsm")]
+        assert (locked / "data").read_text() == "locked data"
+        capsys.readouterr()
+
+        backups_module.backup(str(root), CONFIG, "snapshot")
+        out = capsys.readouterr().out
+        assert "interrupted" not in out
+        assert "Restore finished" not in out
+    finally:
+        _make_writable(root)
+
+
+def test_restore_that_cannot_remove_its_folder_says_so_without_calling_it_interrupted(
+        tmp_path, monkeypatch, capsys):
+    root = _server(tmp_path)
+    backups_module.backup(str(root), CONFIG, "snapshot")
+    name = _names(root)[0]
+    (root / "world" / "a").write_bytes(b"changed")
+
+    def refuse(path, *args, **kwargs):
+        raise PermissionError(13, "Permission denied", str(path))
+
+    monkeypatch.setattr(backups_module.shutil, "rmtree", refuse)
+    backups_module.restore(str(root), name, TARGETS)
+    monkeypatch.undo()
+    monkeypatch.setattr(backups_module, "BACKUPDIR", "backup")
+
+    out = capsys.readouterr().out
+    leftovers = [entry for entry in os.listdir(root) if entry.startswith(".alphagsm")]
+    assert len(leftovers) == 1
+    leftover = os.path.join(str(root), leftovers[0])
+    assert "Restore finished, but couldn't remove {}. You can delete it.".format(leftover) in out
+    assert (root / "world" / "a").read_bytes() == b"region a"
+
+    backups_module.backup(str(root), CONFIG, "snapshot")
+    out = capsys.readouterr().out
+    assert "interrupted" not in out
+    assert leftover in out
+    assert "You can delete it." in out
+
+
+def test_refusal_treats_a_link_on_another_drive_as_outside(tmp_path, monkeypatch):
+    root, _ = _linked_world(tmp_path)
+    (root / "world").unlink()
+    os.symlink("world.real", root / "world")
+    name = _names(root)[0]
+
+    def other_drive(paths):
+        raise ValueError("Paths don't have the same drive")
+
+    monkeypatch.setattr(backups_module.os.path, "commonpath", other_drive)
+
+    with pytest.raises(backups_module.BackupError,
+                       match="goes through a link that points outside the server folder"):
+        backups_module.restore(str(root), name)
+
+
+def test_link_entries_are_marked_as_unix_even_when_written_on_windows(tmp_path, monkeypatch):
+    if os.name == "nt":
+        pytest.skip("POSIX symlinks")
+    root = _server(tmp_path)
+    os.symlink("a", root / "world" / "latest")
+    real_zip_info = backups_module._zip_info
+
+    def windows_zip_info(arcname, status):
+        info = real_zip_info(arcname, status)
+        info.create_system = 0  # what zipfile picks on Windows
+        return info
+
+    monkeypatch.setattr(backups_module, "_zip_info", windows_zip_info)
+    backups_module.backup(str(root), CONFIG, "snapshot")
+
+    with zipfile.ZipFile(root / "backup" / _names(root)[0]) as archive:
+        link = archive.getinfo("world/latest")
+    assert link.create_system == 3
+    assert stat.S_ISLNK(link.external_attr >> 16)
