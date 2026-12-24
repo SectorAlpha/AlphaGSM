@@ -84,7 +84,8 @@ $echo = 'import json, sys; sys.stdout.write(json.dumps(sys.argv[1:], ensure_asci
 function Test-ArgumentRoundTrip {
     param([string]$Mode)
     $output = (Invoke-AlphaGSMNative -FilePath $python.FilePath -ArgumentList (@($python.Prefix) + @('-c', $echo) + $cases)) -join ''
-    $received = @($output | ConvertFrom-Json)
+    # Windows PowerShell 5.1 emits a JSON array as one object; enumerate it.
+    $received = @(($output | ConvertFrom-Json) | ForEach-Object { $_ })
     Assert-True ($received.Count -eq $cases.Count) "$Mode mode passes $($cases.Count) arguments (got $($received.Count): $output)"
     for ($index = 0; $index -lt [Math]::Min($received.Count, $cases.Count); $index++) {
         Assert-True ([string]$received[$index] -ceq $cases[$index]) "$Mode mode keeps argument [$($cases[$index])]"
