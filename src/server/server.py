@@ -939,10 +939,13 @@ class Server(object):
                 self.restore(*args, **kwargs)
             elif command in ("wipe", "reset-world"):
                 self.wipe(*args, **kwargs)
-            elif command == "query":
-                self.query(*args, **kwargs)
-            elif command == "info":
-                self.info(*args, **kwargs)
+            elif command in ("query", "info"):
+                try:
+                    getattr(self, command)(*args, **kwargs)
+                except ServerError:
+                    # A Docker server can't answer while Docker itself is away.
+                    runtime_module.assert_runtime_reachable(self)
+                    raise
             elif command == "doctor":
                 self.doctor(*args, **kwargs)
             elif command == "assets":

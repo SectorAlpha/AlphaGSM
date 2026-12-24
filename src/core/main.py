@@ -31,6 +31,10 @@ EXIT_CONFIG = 4
 EXIT_CORRUPT_DEFINITION = 5
 EXIT_INTERRUPTED = 130
 
+DOCKER_HINT = "Hint: Start Docker, or check that your user can reach it (docker info)."
+DOCKER_MISSING_HINT = (
+    "Hint: Install Docker, or set 'backend = process' under [runtime] in the AlphaGSM config."
+)
 DATAPATH_HINT = "Hint: Check [server] datapath in the AlphaGSM config."
 
 
@@ -114,6 +118,30 @@ def usage_hint(tag=None, cmd=None):
     return "Run 'alphagsm {} help{}' for usage.".format(tag, command)
 
 
+def docker_unavailable_cause(ex):
+    """Return the DockerUnavailableError behind *ex*, if there is one."""
+    while ex is not None:
+        if isinstance(ex, runtime.DockerUnavailableError):
+            return ex
+        ex = ex.__cause__ or ex.__context__
+    return None
+
+
+def print_docker_unavailable(ex, cmd=None):
+    """Report that Docker can't be asked and return the exit status for it."""
+    if DEBUG:
+        traceback.print_exc()
+    missing = ex.missing
+    if cmd == "status":
+        why = str(ex) if missing else "Docker daemon not reachable ({})".format(ex)
+        print("Server status unknown: " + why, file=stderr)
+    elif missing:
+        print_error(str(ex), DOCKER_MISSING_HINT)
+    else:
+        print_error("Docker daemon not reachable: {}".format(ex), DOCKER_HINT)
+    return EXIT_CONFIG
+
+
 def main(name, args):
     """
     Run the command line and turn any failure that escapes into an error line and exit code.
@@ -143,6 +171,8 @@ def main(name, args):
             traceback.print_exc()
         print_error("AlphaGSM config not usable: " + format_error(ex), ex.hint)
         return EXIT_CONFIG
+    except runtime.DockerUnavailableError as ex:
+        return print_docker_unavailable(ex)
     except Exception as ex:  # pylint: disable=broad-exception-caught
         print_handled_ex(ex)
         return EXIT_OTHER
@@ -427,7 +457,13 @@ def _run_one_unlocked(name, server, cmd, args):
                 #  developers: be sure to check if command_functions dictionary
                 #  has been filled, otherwise the error called here will make
                 #  no sense
+            except runtime.DockerUnavailableError as ex:
+                return print_docker_unavailable(ex, cmd)
             except ServerError as ex:
+                # Server code turns runtime errors into ServerError on the way up.
+                docker_error = docker_unavailable_cause(ex)
+                if docker_error is not None:
+                    return print_docker_unavailable(docker_error, cmd)
                 print_handled_ex(ex)
                 return 1
             except Exception as ex:
@@ -485,7 +521,7 @@ def load_server(tag, quiet=False):
             raise CliError("Can't find server '{}'".format(tag),
                            "Hint: Run \"alphagsm '*' list\" to see your servers.") from ex
         raise CliError("Can't load server '{}': {}".format(tag, format_error(ex))) from ex
-    except runtime.RuntimeConfigError:
+    except (runtime.RuntimeConfigError, runtime.DockerUnavailableError):
         raise
     except (runtime.RuntimeError, ValueError, TypeError) as ex:
         raise CliError(corrupt + ": " + format_error(ex), fix_hint,
