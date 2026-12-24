@@ -240,16 +240,13 @@ def configure_base(
     server.data.setdefault("world", world_name + ".wld")
     server.data.setdefault("serverpassword", "")
 
-    if port is None:
-        port = server.data.get("port", 7777)
-    if ask:
-        require_setup_input("port")
-        inp = input(
-            "Please specify the port to use for this server: [%s] " % (port,)
-        ).strip()
-        if inp:
-            port = int(inp)
-    server.data["port"] = int(port)
+    gamemodule_common.configure_port(
+        server,
+        ask,
+        port,
+        default_port=7777,
+        prompt="Please specify the port to use for this server:",
+    )
 
     if dir is None:
         dir = server.data.get("dir") or os.path.expanduser(os.path.join("~", server.name))

@@ -124,11 +124,31 @@ def configure_port(server, ask, port, *, default_port, prompt):
         port = server.data.get("port", default_port)
     if ask:
         require_setup_input("port")
-        inp = input("%s [%s] " % (prompt, port)).strip()
-        if inp:
-            port = int(inp)
-    server.data["port"] = int(port)
-    return server.data["port"]
+        while True:
+            inp = input("%s [%s] " % (prompt, port)).strip()
+            value = inp or port
+            if _parse_port(value, default_port) is not None:
+                port = value
+                break
+            print("%s isn't a valid port number" % (value,))
+    number = _parse_port(port, default_port)
+    if number is None:
+        raise ServerError("Can't set the port: '%s' isn't a valid port number" % (port,))
+    server.data["port"] = number
+    return number
+
+
+def _parse_port(value, default_port):
+    """Return *value* as a usable port number, or None if it isn't one."""
+
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return None
+    # Some modules default to 0, leaving the choice to the game itself.
+    if 1 <= number <= 65535 or number == default_port == 0:
+        return number
+    return None
 
 
 def sync_derived_port(
