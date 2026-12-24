@@ -69,8 +69,11 @@ def test_expand_server_star_handles_user_and_tag_wildcards(monkeypatch, capsys):
     assert main_module.expand_server_star("*", "*", "status") == [("alice", "one"), (None, "two")]
     assert main_module.expand_server_star(None, "*", "status") == [(None, "mine")]
     assert main_module.expand_server_star(None, "one", "status") == [(None, "one")]
+    err = StringIO()
+    monkeypatch.setattr(main_module, "stderr", err)
     assert main_module.expand_server_star("*", "one", "status") == ()
-    assert "Can't specify a server but '*' user" in capsys.readouterr().out
+    assert "Can't specify a server but '*' user" in err.getvalue()
+    assert capsys.readouterr().out == ""
 
 
 def test_get_run_cmd_and_run_as_cmd_build_expected_subprocess_command(monkeypatch):
@@ -222,7 +225,7 @@ def test_main_handles_help_banned_names_and_multi_server_paths(monkeypatch):
 
     assert main_module.main("alphagsm", ["-h"]) == 0
     assert main_module.main("alphagsm", ["help", "status"]) == 2
-    assert main_module.main("alphagsm", ["alpha"]) == 1
+    assert main_module.main("alphagsm", ["alpha"]) == 2
     assert main_module.main("alphagsm", ["2", "a", "b", "status"]) == 12
     assert main_module.main("alphagsm", ["2", "a", "b", "list"]) == 13
     assert main_module.main("alphagsm", ["alpha", "status"]) == 11

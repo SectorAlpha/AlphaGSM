@@ -9,6 +9,7 @@ from . import steam_auth
 import subprocess as sp
 import screen
 import os
+import re
 import sys
 import traceback
 from . import program
@@ -22,14 +23,60 @@ __all__ = ["main"]
 DEBUG = bool(int(os.environ.get("ALPHAGSM_DEBUG", 0)))
 
 
-def print_handled_ex(ex):
+def format_error(ex):
+    """Return an exception as plain text, joining multiple arguments as "what: why"."""
+    # OSError keeps (errno, message) in args, and its own string is already readable.
+    if len(ex.args) > 1 and not isinstance(ex, OSError):
+        text = ": ".join(
+            format_error(arg) if isinstance(arg, BaseException) else str(arg)
+            for arg in ex.args
+        )
+    else:
+        text = str(ex)
+    return text or type(ex).__name__
+
+
+def print_error(message, hint=None):
+    """Print an "Error:" message and optional next step in at most three lines."""
+    # Some ServerError messages already carry their own "Error" prefix.
+    message, stripped = re.subn(r"^Error(?::\s+|\s+(?=can't))", "", message)
+    if stripped:
+        message = message[:1].upper() + message[1:]
+    lines = [line for line in message.splitlines() if line.strip()]
+    limit = 2 if hint else 3
+    if len(lines) > limit:
+        lines[limit - 1:] = [" ".join(lines[limit - 1:])]
+    if hint:
+        lines.append(hint)
+    print("Error: " + "\n".join(lines), file=stderr)
+
+
+def print_handled_ex(ex, what=None):
     """
-    Print the exception or traceback to terminal depending on whether we're in debug mode
+    Print one "Error:" line for the exception, preceded by the traceback in debug mode
     """
     if DEBUG:
         traceback.print_exc()
-    else:
-        print(ex, file=stderr)
+    why = format_error(ex)
+    print_error(why if what is None else what + ": " + why)
+
+
+def print_parse_error(ex, tag, cmd):
+    """Report a command whose arguments or options could not be parsed."""
+    if DEBUG:
+        traceback.print_exc()
+    print_error(
+        "Can't parse arguments for '{}': {}".format(cmd, format_error(ex)),
+        usage_hint(tag, cmd),
+    )
+
+
+def usage_hint(tag=None, cmd=None):
+    """Return the line telling the user where to find usage information."""
+    if tag is None:
+        return "Run 'alphagsm --help' for usage."
+    command = "" if cmd is None else " " + cmd
+    return "Run 'alphagsm {} help{}' for usage.".format(tag, command)
 
 
 def main(name, args):
@@ -87,9 +134,7 @@ def main(name, args):
         args = ["*/*", "help"]
     #  if no arguments are called
     if len(args) < 1:
-        print("You must specify at least a server to work on", file=stderr)
-        print(file=stderr)
-        help(name, None, full_help=True)
+        print_error("You must specify at least a server to work on", usage_hint())
         return 2
 
     #  the first argument is either the server name, or the number of servers to run on.
@@ -103,28 +148,22 @@ def main(name, args):
         args = args[count:]
         #  Check if we don't have 0 or a negative amount of servers.
         if count < 1:
-            print("You must specify at least one server to work on", file=stderr)
-            print(file=stderr)
-            help(name, None)
+            print_error("You must specify at least one server to work on", usage_hint())
             return 2
     #  prevent servers having similar names to commnds
     for s in raw_servers:
         if s.lower() in RESERVED_SERVER_NAMES:
-            print(
-                s,
-                "is a banned server name as it's too similar to a command",
-                file=stderr,
+            print_error(
+                "'{}' is a banned server name as it's too similar to a command".format(s),
+                usage_hint(),
             )
-            print(file=stderr)
-            help(name, None, full_help=True)
             return 2
 
     #  If no commands to run on the server(s)
     if len(args) < 1:
-        print("You must specify at least a command to run", file=stderr)
-        print(file=stderr)
-        help(name, None, full_help=True)
-        return 1
+        tag = raw_servers[0] if len(raw_servers) == 1 else None
+        print_error("You must specify at least a command to run", usage_hint(tag))
+        return 2
 
     #  Since we popped the servers from the args variable earlier,
     #    we now get the command, and the arguments associated with the command
@@ -157,11 +196,13 @@ def main(name, args):
 
     #  Now we modify the server list even more.
     #  Expand any wildcards in the list into the concrete list of servers.
+    all_tags = all(tag == "*" for _, tag in servers)
     servers = [s for user, tag in servers for s in expand_server_star(user, tag, cmd)]
     if len(servers) < 1:
-        print("No servers found for", cmd, file=stderr)
-        print(file=stderr)
-        help(name, None)
+        # Listing or checking every server when there are none is not a failure.
+        if all_tags and cmd in ("list", "status"):
+            return 0
+        print_error("No servers found for '{}'".format(cmd))
         return 1
 
     #  In AlphaGSM, you can either run one command on multiple servers
@@ -188,7 +229,7 @@ def run_one(name, server, cmd, args):
     if user is not None:
         return _run_one_unlocked(name, server, cmd, args)
     if not valid_local_name(tag):
-        print("Invalid local server name", file=stderr)
+        print_error("Invalid local server name")
         return 2
     # Interactive attachment must not prevent a different CLI from stopping it.
     if cmd == "connect":
@@ -226,24 +267,19 @@ def _run_one_unlocked(name, server, cmd, args):
             #  or "tf2" for a team fortress 2 server.
             #  If no name, return the error.
             if len(args) < 1:
-                print("Type of server to create is a required argument", file=stderr)
-                print(file=stderr)
-                help(name, None, cmd)
+                print_error("Type of server to create is a required argument", usage_hint(tag, cmd))
                 return 2
             #  Try making a new AlphaGSM game server object.
             #  This makes the game server directory and appends the information
             #  to the data directory
             definition = os.path.join(servermodule.DATAPATH, tag + ".json")
             if os.path.lexists(definition):
-                print("Can't create server: this instance is already registered. Open it to continue setup.", file=stderr)
+                print_error("Can't create server: this instance is already registered. Open it to continue setup.")
                 return 1
             try:
                 server = Server(tag, args[0])
             except ServerError as ex:
-                print("Can't create server", file=stderr)
-                print_handled_ex(ex)
-                print(file=stderr)
-                help(name, None, cmd)
+                print_handled_ex(ex, "Can't create server")
                 return 1
             print("Server created", flush=True)
             #  call subsequent commands
@@ -253,9 +289,7 @@ def _run_one_unlocked(name, server, cmd, args):
                 # our new command
                 cmd = cmd.lower()
                 if cmd != "setup":
-                    print("Only setup can be called after create", file=stderr)
-                    print(file=stderr)
-                    help(name, None, cmd)
+                    print_error("Only setup can be called after create", usage_hint(tag, "create"))
                     return 2
             else:
                 #  We are just setting up the server, run no more commands
@@ -273,13 +307,13 @@ def _run_one_unlocked(name, server, cmd, args):
                 else:
                     server = Server(tag)
             except ServerError as ex:
-                print("Can't find server", file=stderr)
-                print_handled_ex(ex)
-                print(file=stderr)
-                help(name, None)
+                print_handled_ex(ex, "Can't find server '{}'".format(tag))
                 return 1
         #  The server exists, check if we wish for help, or wish to list the server
-        if cmd is None or cmd == "help":
+        if cmd is None:
+            #  create without a follow-up command has nothing more to do
+            return 0
+        if cmd == "help":
             help(name, server, *args, file=stdout, full_help=True)
         elif cmd == "list":
             #  TODO: I am assuming list makes more sense if you are listing a users servers?
@@ -291,16 +325,11 @@ def _run_one_unlocked(name, server, cmd, args):
                 cmdargs = server.get_command_args(cmd)
             except cmdparse.OptionError as ex:
                 #  otherwise it does not exist
-                print("Error parsing arguments and options", file=stderr)
-                print_handled_ex(ex)
-                print(file=stderr)
-                help(name, server, cmd)
+                print_parse_error(ex, tag, cmd)
                 return 2
             #  unrecognised command
             if cmdargs is None:
-                print("Unknown command", file=stderr)
-                print(file=stderr)
-                help(name, server, cmd)
+                print_error("Unknown command '{}'".format(cmd), usage_hint(tag))
                 return 2
             #  from the game servers possible commands and arguments
             #  parse the command input by the  user of alphagsm to create something
@@ -312,10 +341,7 @@ def _run_one_unlocked(name, server, cmd, args):
                 #  (e.g java minecraft.jar)
                 args, opts = cmdparse.parse(args, cmdargs)
             except cmdparse.OptionError as ex:
-                print("Error parsing arguments and options", file=stderr)
-                print_handled_ex(ex)
-                print(file=stderr)
-                help(name, server, cmd)
+                print_parse_error(ex, tag, cmd)
                 return 2
             #  needed by activate and deactivate
             program.PATH = os.path.join(
@@ -337,12 +363,10 @@ def _run_one_unlocked(name, server, cmd, args):
                 #  has been filled, otherwise the error called here will make
                 #  no sense
             except ServerError as ex:
-                print("Error running Command", file=stderr)
                 print_handled_ex(ex)
                 return 1
             except Exception as ex:
-                print("Error running command", file=stderr)
-                print_handled_ex(ex)
+                print_handled_ex(ex, "Command '{}' failed".format(cmd))
                 return 3
     return 0
 
@@ -398,7 +422,8 @@ def get_all_all_servers(command):
             with open(".alphagsmserverlist", "w") as f:
                 for server in servers:
                     f.write("{}\n".format(server))
-        print("Using servers for '*/*':", *servers, file=stderr)
+        if servers:
+            print("Using servers for '*/*':", *servers, file=stderr)
         return servers
     elif command == "start":
         servers = []
@@ -422,9 +447,9 @@ def get_all_user_servers():
             if el.endswith(".json") and not el.endswith(".secrets.json")
         ]
     except FileNotFoundError:
-        print("No servers found for user", file=stderr)
         return []
-    print("Using servers for '*':", *(tag for user, tag in servers), file=stderr)
+    if servers:
+        print("Using servers for '*':", *(tag for user, tag in servers), file=stderr)
     return servers
 
 
@@ -450,7 +475,7 @@ def expand_server_star(user, tag, cmd):
         #  We support this for commands that we can support this on! :
         if tag != "*":
             # if not acting on all servers, then this is ambiguous
-            print("Error: Can't specify a server but '*' user")
+            print_error("Can't specify a server but '*' user")
             return ()
         else:
             #  get all users and servers

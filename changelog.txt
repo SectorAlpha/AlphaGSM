@@ -7,6 +7,7 @@ Historical detail lives in git history. Keep this file focused on release-facing
  high-level milestones.
 
 2026-12-24
+- CLI: failures print one plain `Error: ...` message (usage errors add where to find help) instead of the full help or a tuple; a successful `create` no longer prints help, `'*' list`/`status` with no servers succeeds quietly, and a missing command now exits 2.
 - CLI: output is line-buffered even when piped, so scripts and AlphaGSM Desktop see progress as it happens.
 
 2026-12-22
