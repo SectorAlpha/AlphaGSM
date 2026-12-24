@@ -78,15 +78,78 @@ def test_manifest_fetch_uses_timeout(tmp_path, monkeypatch):
     assert len(calls) == 4
 
 
-def test_unreachable_manifest_without_url_says_why(tmp_path, monkeypatch):
-    def urlopen(url, **kwargs):
-        raise urllib.error.URLError(ConnectionRefusedError(111, "Connection refused"))
+def _refuse_connections(url, **kwargs):
+    raise urllib.error.URLError(ConnectionRefusedError(111, "Connection refused"))
 
-    monkeypatch.setattr(vanilla.urllib.request, "urlopen", urlopen)
+
+def test_configure_without_network_defers_the_download_address(tmp_path, monkeypatch):
+    # create/set/static runtime checks configure servers offline; only a download needs the address.
+    monkeypatch.setattr(vanilla.urllib.request, "urlopen", _refuse_connections)
     monkeypatch.setattr(vanilla.cust, "configure", lambda *a, **kw: ((), {}))
+    server = FakeServer()
+
+    vanilla.configure(server, False, 25565, str(tmp_path))
+
+    assert server.data["url"] is None
+
+
+def test_unreachable_manifest_without_url_says_why_on_install(tmp_path, monkeypatch):
+    monkeypatch.setattr(vanilla.urllib.request, "urlopen", _refuse_connections)
+    server = FakeServer(
+        dir=str(tmp_path / "game"), url=None, version=None,
+        exe_name="minecraft_server.jar", download_name="minecraft_server.jar",
+    )
 
     with pytest.raises(ServerError) as error:
-        vanilla.configure(FakeServer(), False, 25565, str(tmp_path))
+        vanilla.install(server)
 
-    assert "Connection refused" in str(error.value)
+    assert str(error.value) == (
+        "Can't find a Minecraft server download: can't get the version list: "
+        "[Errno 111] Connection refused")
     assert "setup -u" in error.value.hint
+    assert server.data["url"] is None
+    assert "current_url" not in server.data
+
+
+def test_install_resolves_a_missing_address_before_downloading(tmp_path, monkeypatch):
+    manifest = (b'{"latest": {"release": "1.0"}, "versions": '
+                b'[{"id": "1.0", "type": "release", "url": "details"}]}')
+    details = b'{"downloads": {"server": {"url": "https://example.invalid/server.jar"}}}'
+    fetched = []
+
+    def urlopen(url, **kwargs):
+        assert kwargs.get("timeout") == 30
+        return io.BytesIO(manifest if url == vanilla.VERSION_MANIFEST_URL else details)
+
+    def getpath(module, args):
+        fetched.append(args[0])
+        raise downloader.DownloaderError("stop here")
+
+    monkeypatch.setattr(vanilla.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(vanilla.downloader, "getpath", getpath)
+    server = FakeServer(
+        dir=str(tmp_path / "game"), url=None, version=None,
+        exe_name="minecraft_server.jar", download_name="minecraft_server.jar",
+    )
+
+    with pytest.raises(ServerError):
+        vanilla.install(server)
+
+    assert fetched == ["https://example.invalid/server.jar"]
+    assert server.data["url"] == "https://example.invalid/server.jar"
+    assert server.data["version"] == "1.0"
+
+
+def test_install_names_a_version_missing_from_the_manifest(tmp_path, monkeypatch):
+    manifest = b'{"latest": {"release": "1.0"}, "versions": []}'
+    monkeypatch.setattr(vanilla.urllib.request, "urlopen", lambda url, **kw: io.BytesIO(manifest))
+    server = FakeServer(
+        dir=str(tmp_path / "game"), url=None, version="9.9",
+        exe_name="minecraft_server.jar", download_name="minecraft_server.jar",
+    )
+
+    with pytest.raises(ServerError) as error:
+        vanilla.install(server)
+
+    assert str(error.value) == (
+        "Can't find a Minecraft server download: version 9.9 isn't in Mojang's list")

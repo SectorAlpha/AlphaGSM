@@ -187,11 +187,9 @@ def configure(
             ).strip()
             if inp != "":
                 url = inp
-    if url is None:
-        raise ServerError(
-            "Can't find a Minecraft server download: {}".format(failure or "no download URL given"),
-            hint=_url_hint(server),
-        )
+    if url is None and failure is not None:
+        print("No Minecraft server download found yet ({}); setup looks again before "
+              "downloading.".format(failure))
     server.data["url"] = url
 
     server.data["download_name"] = download_name
@@ -201,8 +199,46 @@ def configure(
     return cust.configure(server, ask, port, dir, eula=eula, exe_name=exe_name)
 
 
+def _fetch_json(url):
+    """Fetch and decode one Mojang metadata document."""
+    with urllib.request.urlopen(url, timeout=METADATA_TIMEOUT_SECONDS) as response:
+        return json.loads(response.read().decode("utf-8"))
+
+
+def _resolve_download_url(server):
+    """Find the server jar address for the saved version (or the latest release).
+
+    configure only looks the address up when Mojang's list is reachable; the download
+    needs it, so this looks again and raises a ServerError naming why it can't.
+    """
+    def fail(reason, cause=None):
+        raise ServerError(
+            "Can't find a Minecraft server download: " + reason, hint=_url_hint(server)
+        ) from cause
+
+    try:
+        versions = _fetch_json(VERSION_MANIFEST_URL)
+        latest = versions["latest"]["release"]
+        version_urls = {
+            v["id"]: v["url"] for v in versions["versions"] if v["type"] in ["release", "snapshot"]
+        }
+    except Exception as ex:  # pylint: disable=broad-exception-caught
+        fail("can't get the version list: " + _reason(ex), ex)
+    version = server.data.get("version") or latest
+    if version not in version_urls:
+        fail("version {} isn't in Mojang's list".format(version))
+    try:
+        url = _fetch_json(version_urls[version])["downloads"]["server"]["url"]
+    except Exception as ex:  # pylint: disable=broad-exception-caught
+        fail("can't get version {}: {}".format(version, _reason(ex)), ex)
+    server.data["version"] = version
+    server.data["url"] = url
+
+
 def install(server, *, eula=False):
     """Download or validate the selected vanilla Minecraft server jar."""
+    if server.data.get("url") is None:
+        _resolve_download_url(server)
     if not os.path.isdir(server.data["dir"]):
         os.makedirs(server.data["dir"])
     mcjar = os.path.join(server.data["dir"], server.data["exe_name"])
