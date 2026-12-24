@@ -63,13 +63,17 @@ _ENABLED_AUTH_SERVERS_PATH = os.path.join(
 )
 MODULE_CATALOG = load_default_module_catalog()
 # Commands that work on a server that was created but not set up yet. stop, kill, send
-# and deactivate act on a running server and don't need setup to do it; "mod" only
-# edits the desired mod list, except for the actions in SETUP_REQUIRED_MOD_ACTIONS.
+# and deactivate act on a running server and don't need setup to do it; "mod" and "map"
+# only edit the desired content lists, except for the actions in SETUP_REQUIRED_ACTIONS,
+# which change the installed files.
 SETUP_EXEMPT_COMMANDS = frozenset(
-    ("setup", "set", "dump", "status", "doctor", "help", "assets", "create", "mod",
+    ("setup", "set", "dump", "status", "doctor", "help", "assets", "create", "mod", "map",
      "stop", "kill", "send", "deactivate")
 )
-SETUP_REQUIRED_MOD_ACTIONS = frozenset(("apply", "cleanup"))
+SETUP_REQUIRED_ACTIONS = {
+    "mod": frozenset(("apply", "cleanup")),
+    "map": frozenset(("apply",)),
+}
 _ENABLED_BYO_CATEGORY_DESCRIPTIONS = {
     "assets": "operator-supplied files or installed game content",
     "auth": "authenticated install access, entitlement, or account credentials",
@@ -877,11 +881,11 @@ class Server(object):
     def require_setup(self, command, action=None):
         """Raise a ServerError if *command* needs a server that hasn't been set up yet.
 
-        *action* is the first argument of the command; it decides whether "mod" touches
-        the installed files.
+        *action* is the first argument of the command; it decides whether "mod" or "map"
+        touches the installed files.
         """
         exempt = command in SETUP_EXEMPT_COMMANDS
-        if command == "mod" and action in SETUP_REQUIRED_MOD_ACTIONS:
+        if action in SETUP_REQUIRED_ACTIONS.get(command, ()):
             exempt = False
         if exempt:
             return

@@ -98,3 +98,44 @@ def test_mod_actions_that_touch_files_need_setup(created_paper, action):
 def test_mod_list_before_setup_still_works(created_paper, capsys):
     created_paper.run_command("mod", "list")
     assert "desired" in capsys.readouterr().out
+
+
+@pytest.fixture
+def created_tf2(created_only):
+    server_module.Server("tf", "teamfortress2")
+    return server_module.Server("tf")
+
+
+def test_map_add_and_list_before_setup_edit_the_desired_maps(created_tf2, capsys):
+    # The binary acceptance check adds a curated map to a created-only TF2 server.
+    created_tf2.run_command("map", "add", "curated", "cp_granary_pro_rc8")
+    created_tf2.run_command("map", "list")
+    desired = created_tf2.data["maps"]["desired"]["curated"]
+    assert [entry["requested_id"] for entry in desired] == ["cp_granary_pro_rc8"]
+    assert "cp_granary_pro_rc8" in capsys.readouterr().out
+
+
+def test_map_apply_needs_setup(created_tf2):
+    with pytest.raises(ServerError) as caught:
+        created_tf2.run_command("map", "apply")
+    assert str(caught.value) == "Server 'tf' isn't set up yet"
+    assert caught.value.hint == "Run alphagsm tf setup"
+
+
+@pytest.mark.parametrize("command, action", [("map", "add"), ("map", "list"), ("map", None),
+                                             ("mod", "add"), ("mod", "remove"), ("mod", None)])
+def test_desired_state_actions_skip_the_guard(created_tf2, command, action):
+    created_tf2.require_setup(command, action)
+
+
+@pytest.mark.parametrize("command, action", [("map", "apply"), ("mod", "apply"), ("mod", "cleanup")])
+def test_file_changing_actions_hit_the_guard(created_tf2, command, action):
+    with pytest.raises(ServerError):
+        created_tf2.require_setup(command, action)
+
+
+def test_logs_before_setup_says_not_set_up(created_only):
+    # A server that was never set up has never run, so it has no console log to show.
+    with pytest.raises(ServerError) as caught:
+        created_only.run_command("logs", lines=100)
+    assert str(caught.value) == "Server 'mc' isn't set up yet"
