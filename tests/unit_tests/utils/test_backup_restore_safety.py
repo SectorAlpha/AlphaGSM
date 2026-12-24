@@ -517,3 +517,96 @@ def test_only_the_newest_three_pre_restore_copies_are_kept(tmp_path):
     assert len(safety) == 3
     assert safety[:2] == old[2:]
     assert NEW_NAME in _names(root)
+
+
+def _tree(path):
+    return {
+        entry.relative_to(path).as_posix(): entry.read_bytes()
+        for entry in sorted(path.rglob("*")) if entry.is_file()
+    }
+
+
+def _linked_world(tmp_path):
+    if os.name == "nt":
+        pytest.skip("POSIX symlinks")
+    root = tmp_path / "server"
+    (root / "world" / "sub").mkdir(parents=True)
+    (root / "world" / "sub" / "a").write_text("a")
+    config = {"profiles": {"default": {"targets": ["world/sub"], "exclusions": ["*.tmp"]}}}
+    backups_module.backup(str(root), config, "default")
+    outside = tmp_path / "outside"
+    (outside / "sub").mkdir(parents=True)
+    (outside / "sub" / "x.tmp").write_text("outside tmp")
+    (outside / "sub" / "y").write_text("outside y")
+    (root / "world").rename(root / "world.real")
+    os.symlink(outside, root / "world")
+    return root, outside
+
+
+def test_restore_refuses_a_target_reached_through_an_outside_link(tmp_path):
+    root, outside = _linked_world(tmp_path)
+    name = _names(root)[0]
+    outside_before, live_before = _tree(outside), _tree(root)
+    prepared = []
+
+    with pytest.raises(backups_module.BackupError) as error:
+        backups_module.restore(str(root), name, prepare=lambda: prepared.append(True))
+
+    assert str(error.value) == (
+        "Can't restore " + name + ": world/sub goes through a link that points outside "
+        "the server folder")
+    assert "world" in error.value.hint
+    assert _tree(outside) == outside_before
+    assert _tree(root) == live_before
+    assert not prepared
+    assert _names(root) == [name]  # no pre-restore copy either
+    assert not [entry for entry in os.listdir(root) if entry.startswith(".alphagsm")]
+
+
+def test_restore_refuses_a_target_reached_through_an_inside_link(tmp_path):
+    root, _ = _linked_world(tmp_path)
+    (root / "world").unlink()
+    os.symlink("world.real", root / "world")
+    name = _names(root)[0]
+    live_before = _tree(root)
+
+    with pytest.raises(backups_module.BackupError, match="world/sub goes through the link world"):
+        backups_module.restore(str(root), name)
+
+    assert _tree(root) == live_before
+
+
+def test_a_target_that_is_itself_a_link_is_replaced_and_its_target_kept(tmp_path):
+    if os.name == "nt":
+        pytest.skip("POSIX symlinks")
+    root = _server(tmp_path)
+    backups_module.backup(str(root), CONFIG, "snapshot")
+    name = _names(root)[0]
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "keep").write_text("outside")
+    for path in (root / "world").iterdir():
+        path.unlink()
+    (root / "world").rmdir()
+    os.symlink(outside, root / "world")
+
+    backups_module.restore(str(root), name, TARGETS)
+
+    assert not (root / "world").is_symlink()
+    assert (root / "world" / "a").read_bytes() == b"region a"
+    assert _tree(outside) == {"keep": b"outside"}
+
+
+def test_pruning_never_removes_the_new_pre_restore_copy(tmp_path):
+    root = _server(tmp_path)
+    future = ["pre-restore 2099.01.0{} 00-00-00.000000.zip".format(day) for day in range(1, 4)]
+    for name in future:
+        _write_archive(root / "backup" / name, {"world/a": b"x"})
+    _write_archive(root / "backup" / NEW_NAME, {"world/a": b"restored"})
+
+    backups_module.restore(str(root), NEW_NAME, TARGETS)
+
+    safety = [entry for entry in _names(root) if entry.startswith("pre-restore ")]
+    assert len(safety) == 3
+    assert safety[1:] == future[1:]
+    assert not safety[0].startswith("pre-restore 2099")

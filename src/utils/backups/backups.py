@@ -407,9 +407,10 @@ def restore(dir, filename, targets=None, prepare=None, exclusions=None):  # pyli
         plan = _plan(dir, targets, members, record["absent"] if record else [])
         if not plan:
             raise BackupError("Backup {} holds nothing to restore".format(filename))
+        _refuse_linked_parents(dir, filename, plan)
         if prepare is not None:
             prepare()
-        _save_current(dir, filename, plan)
+        safety_copy = _save_current(dir, filename, plan)
         try:
             staging = tempfile.mkdtemp(prefix=_STAGING_PREFIX + "restore-", dir=dir)
         except OSError as exc:
@@ -429,7 +430,30 @@ def restore(dir, filename, targets=None, prepare=None, exclusions=None):  # pyli
         finally:
             if not keep:
                 shutil.rmtree(staging, ignore_errors=True)
-    _prune_safety_copies(dir)
+    _prune_safety_copies(dir, safety_copy)
+
+
+def _refuse_linked_parents(root, filename, plan):
+    """Refuse plan paths whose live parent folders include a link.
+
+    A link as the path itself is fine: it is replaced, its target left alone.
+    """
+    real_root = os.path.realpath(root)
+    for parts in plan:
+        for length in range(1, len(parts)):
+            parent = os.path.join(root, *parts[:length])
+            if not os.path.islink(parent):
+                continue
+            link = "/".join(parts[:length])
+            real = os.path.realpath(parent)
+            inside = os.path.commonpath([real_root, real]) == real_root
+            why = "goes through the link " + link if inside else (
+                "goes through a link that points outside the server folder")
+            raise BackupError(
+                "Can't restore {}: {} {}".format(filename, "/".join(parts), why),
+                hint="Replace the link {} with a real folder, or remove it, "
+                     "and run the restore again.".format(os.path.join(root, link)),
+            )
 
 
 def _warn_leftovers(root):
@@ -446,10 +470,11 @@ def _warn_leftovers(root):
                       os.path.join(root, name)))
 
 
-def _prune_safety_copies(root):
-    """Keep only the newest KEEP_SAFETY_COPIES pre-restore backups."""
-    copies = [entry[2] for entry in list_backups(root) if entry[0] == SAFETY_TAG]
-    for name in copies[:-KEEP_SAFETY_COPIES]:
+def _prune_safety_copies(root, newest):
+    """Keep *newest* and the newest other pre-restore backups, KEEP_SAFETY_COPIES in all."""
+    copies = [entry[2] for entry in list_backups(root)
+              if entry[0] == SAFETY_TAG and entry[2] != newest]
+    for name in copies[:len(copies) - (KEEP_SAFETY_COPIES - 1)]:
         print("Removing old pre-restore backup: " + name)
         try:
             os.remove(os.path.join(root, BACKUPDIR, name))
@@ -594,6 +619,7 @@ def _save_current(root, filename, plan):
         raise BackupError("Can't restore {}: couldn't make the pre-restore backup: {}".format(
             filename, reason)) from exc
     print("Made a pre-restore backup of the current files: " + name)
+    return name
 
 
 def _under(parts, plan):
