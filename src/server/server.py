@@ -61,7 +61,7 @@ _ENABLED_AUTH_SERVERS_PATH = os.path.join(
 )
 MODULE_CATALOG = load_default_module_catalog()
 # Commands that work on a server that was created but not set up yet. stop, kill, send
-# and deactivate only act on a running server and never read the setup keys; "mod" only
+# and deactivate act on a running server and don't need setup to do it; "mod" only
 # edits the desired mod list, except for the actions in SETUP_REQUIRED_MOD_ACTIONS.
 SETUP_EXEMPT_COMMANDS = frozenset(
     ("setup", "set", "dump", "status", "doctor", "help", "assets", "create", "mod",

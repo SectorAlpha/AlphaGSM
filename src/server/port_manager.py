@@ -445,9 +445,23 @@ def iter_managed_servers(server):
         yield SimpleNamespace(name=other_name, data=store, module=module)
 
 
-def _warn_skipped_server(name, exc):
-    """Tell the user on stderr that a server definition was left out of the port checks."""
+# (name, reason) pairs already reported; a shift search re-walks the siblings many times.
+_WARNED_SKIPS = set()
 
+
+def reset_skip_warnings():
+    """Forget which skipped servers were already reported."""
+
+    _WARNED_SKIPS.clear()
+
+
+def _warn_skipped_server(name, exc):
+    """Tell the user once on stderr that a server definition was left out of the port checks."""
+
+    key = (name, str(exc))
+    if key in _WARNED_SKIPS:
+        return
+    _WARNED_SKIPS.add(key)
     print("Warning: Skipping server '{}': {}".format(name, exc), file=sys.stderr)
 
 
