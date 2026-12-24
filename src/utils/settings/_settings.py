@@ -10,6 +10,19 @@ from utils.platform_info import IS_WINDOWS
 _DEFAULT = object()  # unique object to compare identity with
 
 
+class ConfigError(Exception):
+    """The AlphaGSM config file is missing, unreadable or can't be parsed."""
+
+    def __init__(self, path, reason, hint=None):
+        super().__init__(path, reason)
+        self.path = path
+        self.reason = reason
+        self.hint = hint
+
+    def __str__(self):
+        return "AlphaGSM config not usable: {}: {}".format(self.path, self.reason)
+
+
 class EmptyMapping(Mapping):
     """A mapping object that always behaves as empty and read-only."""
 
@@ -194,16 +207,23 @@ def _loadsettings(filename, parent=None, *, missing_ok=False):
         if missing_ok and parent is None:
             return _emptysection
         if parent is None:
-            print("Config file not found")
-            raise ex
-        else:
-            return parent
-    except configparser.Error as ex:
-        print(ex)
+            raise ConfigError(
+                filename, "Config file not found",
+                "Hint: Set ALPHAGSM_CONFIG_LOCATION to an existing AlphaGSM config file.",
+            ) from ex
+        return parent
+    except (OSError, UnicodeError) as ex:
         if parent is None:
-            raise ex
-        else:
-            return parent
+            reason = getattr(ex, "strerror", None) or str(ex)
+            raise ConfigError(filename, reason) from ex
+        print(ex, file=sys.stderr)
+        return parent
+    except configparser.Error as ex:
+        if parent is None:
+            reason = " ".join(str(ex).split())
+            raise ConfigError(filename, reason) from ex
+        print(ex, file=sys.stderr)
+        return parent
     for sectionname in config.sections():
         sectiondict = sectiondicts
         section = sections

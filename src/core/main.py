@@ -1,8 +1,10 @@
 """Top-level command-line entry points and dispatch helpers for AlphaGSM."""
 
+from contextlib import ExitStack
 from utils.cmdparse import cmdparse
 from utils.output_streams import configure_output_streams
-from server import Server, ServerError, server as servermodule
+from utils.settings import ConfigError
+from server import Server, ServerError, data as datamodule, runtime, server as servermodule
 from . import multiplexer as mp
 from . import self_update
 from . import steam_auth
@@ -21,6 +23,36 @@ from textwrap import dedent
 __all__ = ["main"]
 
 DEBUG = bool(int(os.environ.get("ALPHAGSM_DEBUG", 0)))
+
+EXIT_SERVER_ERROR = 1
+EXIT_USAGE = 2
+EXIT_OTHER = 3
+EXIT_CONFIG = 4
+EXIT_CORRUPT_DEFINITION = 5
+EXIT_INTERRUPTED = 130
+
+DATAPATH_HINT = "Hint: Check [server] datapath in the AlphaGSM config."
+
+
+class CliError(Exception):
+    """A failure reported as one error line, an optional hint and an exit status."""
+
+    def __init__(self, message, hint=None, status=EXIT_SERVER_ERROR):
+        super().__init__(message)
+        self.hint = hint
+        self.status = status
+
+
+def datapath_error(error):
+    """Return the CliError for a server data folder that can't be used."""
+    path = servermodule.DATAPATH
+    if os.path.exists(path) and not os.path.isdir(path):
+        why = "not a folder"
+    else:
+        why = getattr(error, "strerror", None) or format_error(error)
+    return CliError(
+        "Server data folder not usable: {}: {}".format(path, why), DATAPATH_HINT, EXIT_CONFIG
+    )
 
 
 def format_error(ex):
@@ -81,6 +113,40 @@ def usage_hint(tag=None, cmd=None):
 
 def main(name, args):
     """
+    Run the command line and turn any failure that escapes into an error line and exit code.
+
+    See _main for the meaning of the arguments.
+    """
+    configure_output_streams()
+    try:
+        return _main(name, args)
+    except KeyboardInterrupt:
+        if DEBUG:
+            traceback.print_exc()
+        print("Interrupted.", file=stderr)
+        return EXIT_INTERRUPTED
+    except CliError as ex:
+        if DEBUG:
+            traceback.print_exc()
+        print_error(str(ex), ex.hint)
+        return ex.status
+    except ConfigError as ex:
+        if DEBUG:
+            traceback.print_exc()
+        print_error(str(ex), ex.hint)
+        return EXIT_CONFIG
+    except runtime.RuntimeConfigError as ex:
+        if DEBUG:
+            traceback.print_exc()
+        print_error("AlphaGSM config not usable: " + format_error(ex), ex.hint)
+        return EXIT_CONFIG
+    except Exception as ex:  # pylint: disable=broad-exception-caught
+        print_handled_ex(ex)
+        return EXIT_OTHER
+
+
+def _main(name, args):
+    """
     Main function called from the alphagsm executable
 
     name is the exectable name, whereas args are the arguments associated with the server
@@ -107,8 +173,6 @@ def main(name, args):
 
     The main role of this function is to sanitize the command input from the user.
     """
-
-    configure_output_streams()
 
     if not args or args[0] in ("--welcome", "--skip-welcome"):
         from .welcome import dispatch as welcome_dispatch
@@ -182,10 +246,14 @@ def main(name, args):
     #
     cmd, *args = args
     cmd = cmd.lower()
-    servers = [
-        tuple(el if el != "all" else "*" for el in split_server_name(spec))
-        for spec in raw_servers
-    ]
+    try:
+        servers = [
+            tuple(el if el != "all" else "*" for el in split_server_name(spec))
+            for spec in raw_servers
+        ]
+    except ServerError as ex:
+        print_error(format_error(ex), usage_hint())
+        return 2
 
     #  servers = [(user,server)].
     #  If command is "help" and servers contains just the wild card server
@@ -234,12 +302,15 @@ def run_one(name, server, cmd, args):
     # Interactive attachment must not prevent a different CLI from stopping it.
     if cmd == "connect":
         return _run_one_unlocked(name, server, cmd, args)
-    try:
-        with state_lock(os.path.join(servermodule.DATAPATH, tag + ".json")):
-            return _run_one_unlocked(name, server, cmd, args)
-    except (TimeoutError, OSError) as error:
-        print_handled_ex(error)
-        return 1
+    with ExitStack() as stack:
+        try:
+            stack.enter_context(state_lock(os.path.join(servermodule.DATAPATH, tag + ".json")))
+        except TimeoutError as error:
+            print_handled_ex(error)
+            return 1
+        except OSError as error:
+            raise datapath_error(error) from error
+        return _run_one_unlocked(name, server, cmd, args)
 
 
 def _run_one_unlocked(name, server, cmd, args):
@@ -298,17 +369,8 @@ def _run_one_unlocked(name, server, cmd, args):
         else:
             #  Here we are running a command on a server that already exists.
             #  First check to see if the server exists
-            try:
-                if cmd == "doctor" and any(arg in ("--json", "-j") for arg in args):
-                    from contextlib import redirect_stdout
-                    from io import StringIO
-                    with redirect_stdout(StringIO()):
-                        server = Server(tag)
-                else:
-                    server = Server(tag)
-            except ServerError as ex:
-                print_handled_ex(ex, "Can't find server '{}'".format(tag))
-                return 1
+            quiet = cmd == "doctor" and any(arg in ("--json", "-j") for arg in args)
+            server = load_server(tag, quiet=quiet)
         #  The server exists, check if we wish for help, or wish to list the server
         if cmd is None:
             #  create without a follow-up command has nothing more to do
@@ -371,6 +433,54 @@ def _run_one_unlocked(name, server, cmd, args):
     return 0
 
 
+def _wrapped_error(ex):
+    """Return the exception a ServerError was raised about, if it carries one."""
+    for arg in ex.args:
+        if isinstance(arg, BaseException):
+            return arg
+    return ex.__cause__
+
+
+def load_server(tag, quiet=False):
+    """
+    Load an existing server, raising a CliError that says why it can't be loaded.
+
+    A missing definition is an unknown server, an unreadable one is an environment problem
+    and one that can't be parsed or holds values of the wrong type is corrupt.
+    """
+    definition = tag + ".json"
+    path = os.path.join(servermodule.DATAPATH, definition)
+    corrupt = "Server definition {} is corrupt".format(definition)
+    fix_hint = "Hint: Fix or remove {}.".format(path)
+    try:
+        if quiet:
+            from contextlib import redirect_stdout
+            from io import StringIO
+            with redirect_stdout(StringIO()):
+                return Server(tag)
+        return Server(tag)
+    except ServerError as ex:
+        cause = _wrapped_error(ex)
+        if isinstance(cause, datamodule.CorruptDefinitionError):
+            raise CliError(corrupt + ": " + cause.reason, fix_hint,
+                           EXIT_CORRUPT_DEFINITION) from ex
+        if isinstance(cause, OSError):
+            raise CliError(
+                "Can't read server definition {}: {}".format(
+                    definition, cause.strerror or format_error(cause)),
+                "Hint: Check the permissions of {}.".format(path), EXIT_CONFIG,
+            ) from ex
+        if not os.path.lexists(path):
+            raise CliError("Can't find server '{}'".format(tag),
+                           "Hint: Run \"alphagsm '*' list\" to see your servers.") from ex
+        raise CliError("Can't load server '{}': {}".format(tag, format_error(ex))) from ex
+    except runtime.RuntimeConfigError:
+        raise
+    except (runtime.RuntimeError, ValueError, TypeError) as ex:
+        raise CliError(corrupt + ": " + format_error(ex), fix_hint,
+                       EXIT_CORRUPT_DEFINITION) from ex
+
+
 def split_server_name(name):
     """
     This is used to select a server owned by a user
@@ -427,9 +537,15 @@ def get_all_all_servers(command):
         return servers
     elif command == "start":
         servers = []
-        with open(".alphagsmserverlist", "r") as f:
-            for line in f:
-                servers.append(line.strip())
+        try:
+            with open(".alphagsmserverlist", "r") as f:
+                for line in f:
+                    servers.append(line.strip())
+        except FileNotFoundError:
+            raise CliError(
+                "No saved server list for '*/* start'",
+                "Hint: Run 'alphagsm */* stop' first; it saves the running servers to start.",
+            ) from None
         print("Using servers for '*/*':", *servers, file=stderr)
         return servers
     return []
@@ -448,6 +564,8 @@ def get_all_user_servers():
         ]
     except FileNotFoundError:
         return []
+    except OSError as error:
+        raise datapath_error(error) from error
     if servers:
         print("Using servers for '*':", *(tag for user, tag in servers), file=stderr)
     return servers

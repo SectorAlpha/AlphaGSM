@@ -61,6 +61,14 @@ class RuntimeError(Exception):
     """Raised when runtime selection or control fails."""
 
 
+class RuntimeConfigError(RuntimeError):
+    """Raised when the configured runtime settings are invalid."""
+
+    def __init__(self, message, hint=None):
+        super().__init__(message)
+        self.hint = hint
+
+
 RUNTIME_DATA_KEYS = (
     "runtime",
     "runtime_family",
@@ -290,6 +298,15 @@ def infer_port_definitions(server, family=None):
     return _infer_port_definitions(server, family)
 
 
+def _port_number(key, value):
+    """Return a stored port value as an int, naming the setting when it isn't one."""
+
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        raise ValueError("{} must be a whole number, not {!r}".format(key, value)) from None
+
+
 def build_port_specs(server, port_definitions):
     """Normalize port mappings; dict defaults apply only to absent data keys."""
 
@@ -300,7 +317,7 @@ def build_port_specs(server, port_definitions):
             value = server.data.get(key, definition.get("default"))
             if value is None:
                 continue
-            base_port = int(value)
+            base_port = _port_number(key, value)
             offset = int(definition.get("offset", 0))
             host_port = base_port + offset
             container_port = int(definition.get("container", host_port))
@@ -328,13 +345,8 @@ def build_port_specs(server, port_definitions):
             key, protocol = definition, "udp"
         if key not in server.data or server.data[key] is None:
             continue
-        ports.append(
-            {
-                "host": int(server.data[key]),
-                "container": int(server.data[key]),
-                "protocol": protocol,
-            }
-        )
+        port = _port_number(key, server.data[key])
+        ports.append({"host": port, "container": port, "protocol": protocol})
     return ports
 
 
@@ -1858,7 +1870,10 @@ def _get_configured_runtime_name():
     if configured == "":
         return "process"
     if configured not in VALID_RUNTIME_BACKENDS:
-        raise RuntimeError("Unknown runtime backend: '" + configured + "'")
+        raise RuntimeConfigError(
+            "Unknown runtime backend: '" + configured + "'",
+            "Hint: Set [runtime] backend to one of: " + ", ".join(VALID_RUNTIME_BACKENDS) + ".",
+        )
     return configured
 
 
