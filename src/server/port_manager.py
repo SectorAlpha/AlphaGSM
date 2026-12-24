@@ -10,7 +10,6 @@ import os
 import socket
 import sys
 from types import SimpleNamespace
-import warnings
 
 from utils.settings import settings
 
@@ -447,13 +446,9 @@ def iter_managed_servers(server):
 
 
 def _warn_skipped_server(name, exc):
-    """Warn that a server definition was left out of the port checks."""
+    """Tell the user on stderr that a server definition was left out of the port checks."""
 
-    warnings.warn(
-        "Skipping server '{}' in port checks: its definition can't be used: {}".format(name, exc),
-        RuntimeWarning,
-        stacklevel=3,
-    )
+    print("Warning: Skipping server '{}': {}".format(name, exc), file=sys.stderr)
 
 
 def _managed_claim_sets(server):

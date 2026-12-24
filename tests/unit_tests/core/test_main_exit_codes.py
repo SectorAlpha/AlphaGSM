@@ -162,7 +162,7 @@ def test_command_before_setup_says_not_set_up(sandbox):
     assert result.returncode == 1
     assert result.stderr.splitlines() == [
         "Error: Server 'x' isn't set up yet",
-        "Hint: Run: alphagsm x setup",
+        "Hint: Run alphagsm x setup",
     ]
     assert_clean(result)
 

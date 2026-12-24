@@ -60,11 +60,14 @@ _ENABLED_AUTH_SERVERS_PATH = os.path.join(
     "enabled_auth_servers.conf",
 )
 MODULE_CATALOG = load_default_module_catalog()
-# Commands that work on a server that was created but not set up yet. "mod" only edits
-# the desired mod list until it is applied.
+# Commands that work on a server that was created but not set up yet. stop, kill, send
+# and deactivate only act on a running server and never read the setup keys; "mod" only
+# edits the desired mod list, except for the actions in SETUP_REQUIRED_MOD_ACTIONS.
 SETUP_EXEMPT_COMMANDS = frozenset(
-    ("setup", "set", "dump", "status", "doctor", "help", "assets", "create", "mod")
+    ("setup", "set", "dump", "status", "doctor", "help", "assets", "create", "mod",
+     "stop", "kill", "send", "deactivate")
 )
+SETUP_REQUIRED_MOD_ACTIONS = frozenset(("apply", "cleanup"))
 _ENABLED_BYO_CATEGORY_DESCRIPTIONS = {
     "assets": "operator-supplied files or installed game content",
     "auth": "authenticated install access, entitlement, or account credentials",
@@ -859,14 +862,21 @@ class Server(object):
             params = {}
         return ("dir",) + tuple(key for key in ("port", "exe_name") if key in params)
 
-    def require_setup(self, command):
-        """Raise a ServerError if *command* needs a server that hasn't been set up yet."""
-        if command in SETUP_EXEMPT_COMMANDS:
+    def require_setup(self, command, action=None):
+        """Raise a ServerError if *command* needs a server that hasn't been set up yet.
+
+        *action* is the first argument of the command; it decides whether "mod" touches
+        the installed files.
+        """
+        exempt = command in SETUP_EXEMPT_COMMANDS
+        if command == "mod" and action in SETUP_REQUIRED_MOD_ACTIONS:
+            exempt = False
+        if exempt:
             return
         if any(self.data.get(key) is None for key in self._required_setup_keys()):
             raise ServerError(
                 "Server '{}' isn't set up yet".format(self.name),
-                hint="Run: alphagsm {} setup".format(self.name),
+                hint="Run alphagsm {} setup".format(self.name),
             )
 
     def run_command(self, command, *args, **kwargs):
@@ -880,7 +890,7 @@ class Server(object):
         required by either this or the backend module
         """
         if command in self.default_commands or command in self.module.commands or command == "workshop":
-            self.require_setup(command)
+            self.require_setup(command, args[0] if args else kwargs.get("action"))
         if command == "workshop":
             workshop_downloads.run_workshop_command(self, *args, **kwargs)
         elif command in self.default_commands:

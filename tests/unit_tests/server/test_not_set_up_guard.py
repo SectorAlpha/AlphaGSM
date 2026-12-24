@@ -14,6 +14,9 @@ class NoRuntime:
     def is_running(self, server):
         return False
 
+    def kill(self, server):
+        raise AssertionError("kill reached the runtime")
+
     def start(self, server, *args, **kwargs):
         raise AssertionError("start reached the runtime")
 
@@ -33,11 +36,12 @@ def test_start_before_setup_says_not_set_up(created_only, command):
     with pytest.raises(ServerError) as caught:
         created_only.run_command(command)
     assert str(caught.value) == "Server 'mc' isn't set up yet"
-    assert caught.value.hint == "Run: alphagsm mc setup"
+    assert caught.value.hint == "Run alphagsm mc setup"
     assert "exe_name" not in str(caught.value)
 
 
-@pytest.mark.parametrize("command", ["setup", "set", "dump", "status", "doctor", "help", "assets", "create"])
+@pytest.mark.parametrize("command", ["setup", "set", "dump", "status", "doctor", "help", "assets",
+                                     "create", "stop", "kill", "send", "deactivate", "mod"])
 def test_exempt_commands_skip_the_guard(created_only, command):
     created_only.require_setup(command)
 
@@ -65,3 +69,32 @@ def test_module_without_configure_has_nothing_to_require(monkeypatch):
 def test_server_error_hint_defaults_to_none():
     assert ServerError("boom").hint is None
     assert ServerError("boom", "detail").args == ("boom", "detail")
+
+
+@pytest.mark.parametrize("command, message", [
+    ("stop", "Can't stop a server that isn't running"),
+    ("kill", "Can't kill a server that isn't running"),
+])
+def test_stop_and_kill_before_setup_report_not_running(created_only, command, message):
+    with pytest.raises(ServerError) as caught:
+        created_only.run_command(command)
+    assert message in str(caught.value)
+    assert caught.value.hint is None
+
+
+@pytest.fixture
+def created_paper(created_only):
+    server_module.Server("pp", "minecraft.paper")
+    return server_module.Server("pp")
+
+
+@pytest.mark.parametrize("action", ["apply", "cleanup"])
+def test_mod_actions_that_touch_files_need_setup(created_paper, action):
+    with pytest.raises(ServerError) as caught:
+        created_paper.run_command("mod", action)
+    assert str(caught.value) == "Server 'pp' isn't set up yet"
+
+
+def test_mod_list_before_setup_still_works(created_paper, capsys):
+    created_paper.run_command("mod", "list")
+    assert "desired" in capsys.readouterr().out
