@@ -9,6 +9,7 @@ import signal
 import sys
 import threading
 
+from utils.state_io import make_state_dirs
 from .errors import ControlError
 
 
@@ -17,7 +18,7 @@ def _default_state():
 
 
 def _private_directory(path):
-    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    make_state_dirs(path)
     if path.is_symlink() or path.stat().st_uid != os.getuid() or path.stat().st_mode & 0o077:
         raise ControlError("unavailable")
 
