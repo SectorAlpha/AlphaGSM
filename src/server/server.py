@@ -1185,7 +1185,9 @@ class Server(object):
 
         With no argument, lists available backups with index numbers.
         Pass an index (int string) or the exact filename to restore that backup.
-        The server is stopped automatically if it is running.
+        The archive is checked first; then the server is stopped if it is running,
+        the current files are saved as a ``pre-restore`` backup and the backup's
+        targets are replaced.
         """
         from utils.backups import backups as backup_utils
 
@@ -1214,11 +1216,41 @@ class Server(object):
             filename = available[idx][2]
         except ValueError:
             filename = backup
-        if runtime_module.check_server_running(self):
-            print("Stopping server before restore...")
-            self.stop()
-        backup_utils.restore(game_dir, filename)
+        entry = next((item for item in available if item[2] == filename), None)
+        if entry is None:
+            raise ServerError(
+                "No backup named " + filename,
+                hint="Run 'alphagsm {} restore' to list the backups.".format(self.name),
+            )
+        config = self.data.get("backup") or {}
+        # Used only for archives without their own record; otherwise the
+        # archive's recorded targets and exclusions win.
+        targets = exclusions = None
+        if entry[0] in config.get("profiles", {}):
+            profile = backup_utils.getprofiledata(config, entry[0])
+            targets, exclusions = profile.get("targets"), profile.get("exclusions")
+        stopped = []
+
+        def stop_if_running():
+            if runtime_module.check_server_running(self):
+                print("Stopping server before restore...")
+                self.stop()
+                stopped.append(True)
+
+        stopped_note = (
+            "Server was stopped for the restore. Start it again with: alphagsm {} start"
+            .format(self.name)
+        )
+        try:
+            backup_utils.restore(game_dir, filename, targets, prepare=stop_if_running,
+                                 exclusions=exclusions)
+        except BaseException:
+            if stopped:
+                print(stopped_note)
+            raise
         print("Restore complete: " + filename)
+        if stopped:
+            print(stopped_note)
 
     def wipe(self, *, yes=False, mode="soft"):
         """Delete world data, or reinstall the server and keep configuration."""

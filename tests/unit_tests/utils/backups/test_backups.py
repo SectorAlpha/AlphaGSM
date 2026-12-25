@@ -1,4 +1,5 @@
 import datetime
+import json
 from pathlib import Path
 import shutil
 import zipfile
@@ -57,60 +58,64 @@ def test_doschedule_requires_non_empty_schedule():
         backups_module.doschedule({"schedule": []}, datetime.datetime.utcnow(), {})
 
 
-def test_backup_creates_zip_command_and_prunes_old_files(tmp_path, monkeypatch):
+def test_backup_writes_zip_and_prunes_old_files(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(backups_module, "BACKUPDIR", "backup")
     now = datetime.datetime(2024, 1, 10, 12, 0, 0)
-    monkeypatch.setattr(backups_module.datetime, "datetime", type("FakeDatetime", (), {
-        "utcnow": staticmethod(lambda: now),
-        "strptime": staticmethod(datetime.datetime.strptime),
-    }))
+    monkeypatch.setattr(backups_module, "_utcnow", lambda: now)
     backup_dir = tmp_path / "backup"
     backup_dir.mkdir()
     old_name = "child 2024.01.08 12:00:00.000000.zip"
-    keep_name = "child 2024.01.10 11:00:00.000000.zip"
+    keep_name = "child 2024.01.10 11-00-00.000000.zip"
     (backup_dir / old_name).write_text("old")
     (backup_dir / keep_name).write_text("keep")
-    calls = []
-    removed = []
-
-    def archive(cmd, cwd):
-        calls.append((cmd, cwd))
-        Path(cwd, cmd[2]).write_bytes(b"archive")
-        return 0, []
-    monkeypatch.setattr(backups_module, "_run_zip", archive)
-    monkeypatch.setattr(backups_module.os, "remove", lambda path: removed.append(path))
+    (tmp_path / "world").mkdir()
+    (tmp_path / "world" / "region").write_bytes(b"region")
+    (tmp_path / "world" / "scratch.tmp").write_bytes(b"skip me")
+    (tmp_path / "ops.json").write_text("[]")
+    (tmp_path / "other").write_text("not a target")
 
     backups_module.backup(str(tmp_path), sample_config(), profile="child")
 
-    assert calls
-    assert calls[0][0][:2] == ["zip", "-ry"]
-    assert (backup_dir / "child 2024.01.10 12:00:00.000000.zip").read_bytes() == b"archive"
-    assert Path(calls[0][0][2]).parent.name.startswith(".alphagsm-backup-")
-    assert calls[0][1] == str(tmp_path)
-    assert str(backup_dir / old_name) in removed
-    assert str(backup_dir / keep_name) not in removed
+    created = backup_dir / "child 2024.01.10 12-00-00.000000.zip"
+    with zipfile.ZipFile(created) as archive:
+        assert sorted(archive.namelist()) == [
+            ".alphagsm-manifest.json", "ops.json", "world/", "world/region"]
+        assert json.loads(archive.read(".alphagsm-manifest.json")) == {
+            "version": 1, "targets": ["world", "ops.json"], "exclusions": ["*.tmp"],
+            "absent": []}
+        assert archive.read("world/region") == b"region"
+    assert not (backup_dir / old_name).exists()
+    assert (backup_dir / keep_name).exists()
+    assert sorted(path.name for path in backup_dir.iterdir()) == sorted(
+        [created.name, keep_name])
+    out = capsys.readouterr().out
+    assert "  adding: world/region" in out
+    assert "Removing out of date backup: " + old_name in out
 
 
-@pytest.mark.parametrize("failure", ["partial", "missing-archiver", "publish", "interrupt"])
+@pytest.mark.parametrize("failure", ["partial", "unreadable", "publish", "interrupt"])
 def test_backup_failure_does_not_publish_or_prune(tmp_path, monkeypatch, failure):
     monkeypatch.setattr(backups_module, "BACKUPDIR", "backup")
     archive_dir = tmp_path / "backup"
     archive_dir.mkdir()
     old = archive_dir / "child 2024.01.01 00:00:00.000000.zip"
     old.write_bytes(b"previous recovery")
-    def fail(cmd, cwd):
-        if failure == "missing-archiver":
-            raise FileNotFoundError("zip missing")
-        Path(cwd, cmd[2]).write_bytes(b"partial archive")
+    (tmp_path / "world").mkdir()
+    (tmp_path / "world" / "region").write_bytes(b"region")
+    real_add = backups_module._add_entry  # pylint: disable=protected-access
+
+    def fail(archive, path, arcname):
+        real_add(archive, path, arcname)
         if failure == "partial":
-            return 1, ["zip error: Interrupted"]
+            raise OSError(28, "No space left on device")
+        if failure == "unreadable":
+            raise backups_module.BackupError("Can't back up: couldn't read world (denied)")
         if failure == "interrupt":
             raise KeyboardInterrupt
-        return 0, []
-    monkeypatch.setattr(backups_module, "_run_zip", fail)
+    monkeypatch.setattr(backups_module, "_add_entry", fail)
     if failure == "publish":
         def fail_publish(*args):
-            raise OSError("disk full")
+            raise OSError(28, "No space left on device")
         monkeypatch.setattr(backups_module.os, "replace", fail_publish)
     with pytest.raises(KeyboardInterrupt if failure == "interrupt" else backups_module.BackupError):
         backups_module.backup(str(tmp_path), sample_config(), profile="child")
@@ -119,9 +124,21 @@ def test_backup_failure_does_not_publish_or_prune(tmp_path, monkeypatch, failure
     assert [entry[2] for entry in backups_module.list_backups(str(tmp_path))] == [old.name]
 
 
-def test_real_archiver_missing_target_and_restore_round_trip(tmp_path, monkeypatch):
-    if not shutil.which("zip") or not shutil.which("unzip"):
-        pytest.skip("zip and unzip required")
+def test_backup_write_failure_says_why(tmp_path, monkeypatch):
+    monkeypatch.setattr(backups_module, "BACKUPDIR", "backup")
+    (tmp_path / "world").write_bytes(b"world")
+    def fail_publish(*args):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(backups_module.os, "replace", fail_publish)
+
+    with pytest.raises(backups_module.BackupError) as error:
+        backups_module.backup(str(tmp_path), {"profiles": {"s": {"targets": ["world"]}}}, "s")
+
+    assert str(error.value) == (
+        "Can't back up: couldn't write the archive (No space left on device)")
+
+
+def test_archiver_missing_target_and_restore_round_trip(tmp_path, monkeypatch):
     monkeypatch.setattr(backups_module, "BACKUPDIR", "backup")
     config = {"profiles": {"snapshot": {"targets": ["world"]}}}
     with pytest.raises(backups_module.BackupError):
@@ -135,8 +152,23 @@ def test_real_archiver_missing_target_and_restore_round_trip(tmp_path, monkeypat
     with zipfile.ZipFile(tmp_path / "backup" / archives[0][2]) as archive:
         assert archive.read("world") == b"original world"
     world.write_bytes(b"changed")
-    backups_module.restore(str(tmp_path), archives[0][2])
+    backups_module.restore(str(tmp_path), archives[0][2], ["world"])
     assert world.read_bytes() == b"original world"
+
+
+@pytest.mark.skipif(not shutil.which("unzip"), reason="unzip required")
+def test_archives_open_with_info_zip(tmp_path, monkeypatch):
+    import subprocess
+    monkeypatch.setattr(backups_module, "BACKUPDIR", "backup")
+    (tmp_path / "world").mkdir()
+    (tmp_path / "world" / "region").write_bytes(b"region" * 1000)
+    backups_module.backup(str(tmp_path), {"profiles": {"s": {"targets": ["world"]}}}, "s")
+    name = backups_module.list_backups(str(tmp_path))[0][2]
+
+    result = subprocess.run(["unzip", "-tq", str(tmp_path / "backup" / name)],
+                            capture_output=True, text=True, check=False)
+
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 def test_checkdatavalue_validates_profile_and_schedule_entries():
@@ -218,41 +250,29 @@ def test_restore_extracts_zip_to_dir(tmp_path, monkeypatch):
     backup_dir = tmp_path / "backup"
     backup_dir.mkdir()
     zip_name = "default 2024.01.01 00:00:00.000000.zip"
-    (backup_dir / zip_name).write_text("fake-zip")
-
-    calls = []
-    monkeypatch.setattr(
-        backups_module.sp,
-        "run",
-        lambda cmd, check: (calls.append(cmd), type("R", (), {"returncode": 0})())[1],
-    )
+    with zipfile.ZipFile(backup_dir / zip_name, "w") as archive:
+        archive.writestr("world/region", b"restored")
 
     backups_module.restore(str(tmp_path), zip_name)
 
-    assert calls[0][:3] == ["unzip", "-o", str(backup_dir / zip_name)]
-    assert calls[0][4] == str(tmp_path)
+    assert (tmp_path / "world" / "region").read_bytes() == b"restored"
 
 
 def test_restore_raises_if_file_missing(tmp_path, monkeypatch):
     monkeypatch.setattr(backups_module, "BACKUPDIR", "backup")
     (tmp_path / "backup").mkdir()
 
-    with pytest.raises(backups_module.BackupError, match="not found"):
+    with pytest.raises(backups_module.BackupError, match="^No backup named ghost.zip$"):
         backups_module.restore(str(tmp_path), "ghost.zip")
 
 
-def test_restore_raises_if_unzip_fails(tmp_path, monkeypatch):
+def test_restore_raises_if_archive_is_not_a_zip(tmp_path, monkeypatch):
     monkeypatch.setattr(backups_module, "BACKUPDIR", "backup")
     backup_dir = tmp_path / "backup"
     backup_dir.mkdir()
-    zip_name = "snap.zip"
+    zip_name = "snap 2024.01.01 00-00-00.000000.zip"
     (backup_dir / zip_name).write_text("bad-zip")
 
-    monkeypatch.setattr(
-        backups_module.sp,
-        "run",
-        lambda cmd, check: type("R", (), {"returncode": 1})(),
-    )
-
-    with pytest.raises(backups_module.BackupError, match="Failed to restore"):
+    with pytest.raises(backups_module.BackupError,
+                       match="^Backup snap .* is damaged: it isn't a readable zip archive"):
         backups_module.restore(str(tmp_path), zip_name)

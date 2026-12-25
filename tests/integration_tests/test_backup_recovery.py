@@ -6,7 +6,6 @@ import pytest
 
 from conftest import (
     alphagsm_env,
-    require_command,
     run_alphagsm,
     write_config,
 )
@@ -16,8 +15,6 @@ pytestmark = pytest.mark.integration
 
 
 def test_cli_backup_failure_preserves_archive_and_restore_recovers_bytes(tmp_path):
-    require_command("zip")
-    require_command("unzip")
     home = tmp_path / "home"
     home.mkdir()
     config = tmp_path / "alphagsm.conf"
@@ -55,3 +52,6 @@ def test_cli_backup_failure_preserves_archive_and_restore_recovers_bytes(tmp_pat
     result = run_alphagsm(env, server, "restore", archives[0].name)
     assert result.returncode == 0, (result.stdout, result.stderr)
     assert world.read_bytes() == b"original world fixture"
+    assert "Made a pre-restore backup of the current files: pre-restore " in result.stdout
+    safety = [path for path in (install / "backup").glob("pre-restore *.zip")]
+    assert len(safety) == 1 and ":" not in safety[0].name
