@@ -16,7 +16,9 @@ on:
     - cron: "0 4 * * 1"
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  # The weekly scheduled run gets its own group, so a manual or targeted run on
+  # master cannot cancel it part-way (game-failure-issues.yml reports on it).
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}${{ github.event_name == 'schedule' && '-schedule' || '' }}
   cancel-in-progress: true
 
 permissions:
