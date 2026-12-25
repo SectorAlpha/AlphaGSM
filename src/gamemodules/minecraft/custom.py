@@ -9,6 +9,7 @@ import server.runtime as runtime_module
 import downloader
 import utils.updatefs
 from utils.cmdparse.cmdspec import CmdSpec, OptSpec, ArgSpec
+from utils.interaction import require_setup_input
 from utils.gamemodules.minecraft import messaging as minecraft_messaging
 from utils.gamemodules.minecraft.worlds import java_world_paths
 from utils.gamemodules import common as gamemodule_common
@@ -169,26 +170,14 @@ def configure(
         # set the default to never back up
         server.data["backup"]["schedule"].append((profile, 0, "days"))
 
-    # assign the port to the server
-    if port is None and "port" in server.data:
-        port = server.data["port"]
-    if ask:
-        while True:
-            inp = input(
-                "Please specify the port to use for this server: "
-                + (str(port) if port is not None else "")
-            ).strip()
-            if port is not None and inp == "":
-                break
-            try:
-                port = int(inp)
-            except ValueError as v:
-                print(inp + " isn't a valid port number")
-                continue
-            break
-    if port is None:
-        raise ValueError("No Port")
-    server.data["port"] = port
+    # assign the port to the server; a defaulted port stays movable if another server has it
+    gamemodule_common.configure_port(
+        server,
+        ask,
+        port,
+        default_port=25565,
+        prompt="Please specify the port to use for this server:",
+    )
     server.data.setdefault("levelname", server.name)
     server.data.setdefault("gamemode", "survival")
     server.data.setdefault("difficulty", "easy")
@@ -200,6 +189,7 @@ def configure(
         dir = runtime_module.suggest_install_dir(server, server.data.get("dir"))
         if ask:
             # set a custom location to install the directory?
+            require_setup_input("install directory")
             inp = input(
                 "Where would you like to install the minecraft server: [" + dir + "] "
             ).strip()
@@ -210,6 +200,7 @@ def configure(
     # lets sign the eula
     if eula is None:
         if ask:
+            require_setup_input("EULA acceptance", hint="Re-run setup with --eula to accept it, or run it in a terminal")
             eula = input(
                 "Please confirm you have read the eula (y/yes or n/no): "
             ).strip().lower() in ("y", "yes")
@@ -219,7 +210,6 @@ def configure(
     # if exe_name is not asigned, use the function default one
     if not "exe_name" in server.data:
         server.data["exe_name"] = exe_name
-    server.data.save()
 
     # required since we are returning args and kwargs.
     # essentially the default version of this line would be return (),{}
@@ -483,7 +473,7 @@ def dobackup(server, profile=None):
     try:
         backups.backup(server.data["dir"], server.data["backup"], profile)
     except backups.BackupError as ex:
-        raise ServerError("Error backing up server: {}".format(ex))
+        raise ServerError(str(ex), hint=ex.hint) from ex
     finally:
         if runtime_module.check_server_running(server):
             runtime_module.send_to_server(server, "\nsave-on\nsave-all\n")

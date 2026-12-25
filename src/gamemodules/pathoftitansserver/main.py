@@ -8,6 +8,7 @@ import uuid
 import downloader
 from server import ServerError
 from utils.archive_install import detect_compression, install_archive
+from utils.interaction import require_setup_input
 from utils.backups import backups as backup_utils
 from utils.cmdparse.cmdspec import OptSpec
 
@@ -107,6 +108,7 @@ def configure(
     if auth_token is not None:
         server.data["auth_token"] = auth_token
     elif "auth_token" not in server.data and ask and url is None:
+        require_setup_input("auth token")
         inp = input("Alderon auth token for the Path of Titans server host account: ").strip()
         if inp:
             server.data["auth_token"] = inp
@@ -115,6 +117,7 @@ def configure(
     if url is not None:
         server.data["url"] = url
     elif "url" not in server.data and ask:
+        require_setup_input("download URL")
         inp = input("Direct archive URL for the Path of Titans server override [leave blank for AlderonGamesCmd latest]: ").strip()
         if inp:
             server.data["url"] = inp

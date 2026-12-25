@@ -41,7 +41,9 @@ import subprocess as sp
 import os
 import datetime
 import calendar
+import glob
 import tempfile
+from server.errors import ServerError
 from utils.settings import settings
 
 BACKUPDIR = settings.user.getsection("backup").get("directory", "backup")
@@ -52,7 +54,7 @@ TIMESTAMPFORMAT = settings.user.getsection("backup").get(
 __all__ = ["BackupError", "backup", "checkdatavalue", "list_backups", "restore"]
 
 
-class BackupError(Exception):
+class BackupError(ServerError):
     """Raised when backup configuration or execution cannot be completed."""
 
     pass
@@ -179,10 +181,73 @@ def _create_archive(directory, data, temporary, targetname):
     if "exclusions" in data and len(data["exclusions"]) > 0:
         cmd += data["exclusions"]
     try:
-        sp.check_call(cmd, cwd=directory)
-        os.replace(temporary, os.path.join(directory, targetname))
-    except (sp.CalledProcessError, OSError) as exc:
-        raise BackupError("Error backing up the server") from exc
+        returncode, output = _run_zip(cmd, directory)
+        if returncode == 0:
+            os.replace(temporary, os.path.join(directory, targetname))
+            return
+    except FileNotFoundError as exc:
+        if exc.filename != "zip":
+            raise BackupError("Can't back up: {}".format(exc)) from exc
+        raise BackupError(
+            "Can't back up: the zip program isn't installed",
+            hint="Install zip and run the backup again.",
+        ) from exc
+    except OSError as exc:
+        raise BackupError("Can't back up: {}".format(exc)) from exc
+    raise BackupError("Can't back up: " + _zip_reason(directory, data, returncode, output))
+
+
+def _run_zip(cmd, directory):
+    """Run zip, showing its output as it arrives, and return its exit code and lines."""
+    lines = []
+    with sp.Popen(cmd, cwd=directory, stdout=sp.PIPE, stderr=sp.STDOUT,
+                  text=True, errors="replace") as proc:
+        try:
+            for line in proc.stdout:
+                lines.append(line.strip())
+                print(line, end="", flush=True)
+        except BaseException:
+            proc.kill()
+            raise
+    return proc.returncode, lines
+
+
+def _zip_reason(directory, data, returncode, output):
+    """Say why zip failed."""
+    if returncode == 12:  # zip's "nothing to do"
+        missing = [
+            target for target in data["targets"]
+            if not glob.glob(os.path.join(glob.escape(directory), target))
+        ]
+        if missing:
+            return "nothing to back up, these don't exist in {}: {}".format(
+                directory, ", ".join(missing))
+        return "nothing to back up, every target is excluded"
+    errors = [line for line in output if "error:" in line]
+    if errors:
+        return "; ".join(errors)
+    # Unreadable files are only reported as warnings, followed by statistics.
+    warnings = [
+        line.split("zip warning:", 1)[1].strip()
+        for line in output if "zip warning:" in line
+    ]
+    return (_unreadable_reason(warnings) or "; ".join(warnings)
+            or "zip exited with code {}".format(returncode))
+
+
+def _unreadable_reason(warnings):
+    """Name the first file zip couldn't open, or return "" if there was none."""
+    prefix = "could not open for reading: "
+    unreadable = [index for index, text in enumerate(warnings) if text.startswith(prefix)]
+    if not unreadable:
+        return ""
+    first = unreadable[0]
+    reason = "zip couldn't read " + warnings[first][len(prefix):]
+    if first:  # zip prints the system's reason on the line before
+        reason += " ({})".format(warnings[first - 1])
+    if len(unreadable) > 1:
+        reason += " and {} more".format(len(unreadable) - 1)
+    return reason
 
 
 def checkdatavalue(data, key, *value):

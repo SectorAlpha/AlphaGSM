@@ -17,6 +17,7 @@ from server.modsupport.providers import resolve_direct_url_entry, resolve_moddb_
 from server.modsupport.registry import CuratedRegistryLoader
 import utils.updatefs
 from utils import github_releases
+from utils.interaction import require_setup_input
 from utils.cmdparse.cmdspec import CmdSpec, OptSpec, ArgSpec
 from utils.gamemodules import common as gamemodule_common
 from utils.gamemodules.minecraft.jardownload import install_downloaded_jar
@@ -159,6 +160,7 @@ def configure(
     if dir is None:
         dir = runtime_module.suggest_install_dir(server, server.data.get("dir"))
         if ask:
+            require_setup_input("install directory")
             inp = input(
                 "Where would you like to install the minecraft server: [" + dir + "] "
             ).strip()

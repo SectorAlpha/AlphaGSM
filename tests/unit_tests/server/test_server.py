@@ -460,7 +460,7 @@ def test_get_commands_args_and_descriptions_merge_module_data():
 
 
 def test_run_command_dispatches_builtin_and_custom_methods(monkeypatch):
-    srv = make_server()
+    srv = make_server(data=DummyData({"dir": "/srv/game"}))
     calls = []
     monkeypatch.setattr(srv, "setup", lambda *args, **kwargs: calls.append(("setup", args, kwargs)))
     monkeypatch.setattr(srv, "connect", lambda *args, **kwargs: calls.append(("connect", args, kwargs)))
@@ -1216,7 +1216,7 @@ def test_setup_treats_interactively_changed_port_as_explicit(monkeypatch):
     assert srv.data["port_claim_policy"]["port"] == "explicit"
 
 
-def test_setup_persists_explicit_policy_before_raising_on_explicit_conflict(monkeypatch):
+def test_setup_saves_nothing_when_an_explicit_port_conflicts(monkeypatch):
     srv = make_server(data=DummyData({"port": 27015, "queryport": 27016}), module=DummyModule())
     srv.get_command_args = lambda command: server_module.CmdSpec(
         optionalarguments=(server_module.ArgSpec("port", "Primary server port", int),)
@@ -1237,8 +1237,7 @@ def test_setup_persists_explicit_policy_before_raising_on_explicit_conflict(monk
     with pytest.raises(server_module.ServerError):
         srv.setup(27015, ask=False)
 
-    assert srv.data["port_claim_policy"]["port"] == "explicit"
-    assert srv.data.saved >= 1
+    assert srv.data.saved == 0
 
 
 def test_setup_preserves_existing_explicit_port_policy_when_args_omitted(monkeypatch):
@@ -1675,7 +1674,7 @@ def test_restore_raises_for_out_of_range_index(monkeypatch):
 
 @pytest.mark.parametrize("command", ["wipe", "reset-world"])
 def test_world_reset_commands_share_dispatch(monkeypatch, command):
-    srv = make_server()
+    srv = make_server(data=DummyData({"dir": "/srv/game"}))
     calls = []
     monkeypatch.setattr(srv, "wipe", lambda **kwargs: calls.append(kwargs))
     srv.run_command(command, yes=True)
@@ -2274,7 +2273,7 @@ def test_run_command_dispatches_info(monkeypatch, capsys):
     import utils
     import sys, types
 
-    srv = make_server(data=DummyData({"port": 25565, "module": "minecraft.vanilla"}))
+    srv = make_server(data=DummyData({"dir": "/srv/mc", "port": 25565, "module": "minecraft.vanilla"}))
 
     fake_q = types.ModuleType("utils.query")
     fake_q.QueryError = OSError

@@ -24,6 +24,7 @@ from server.modsupport.ownership import build_owned_manifest
 from server.modsupport.providers import resolve_direct_url_entry
 from server.modsupport.reconcile import reconcile_mod_state
 from utils.archive_install import detect_compression, install_archive
+from utils.interaction import require_setup_input
 from utils.backups import backups as backup_utils
 from utils.cmdparse.cmdspec import ArgSpec, CmdSpec
 
@@ -579,6 +580,7 @@ def configure(
         server.data["url"] = UT99_INSTALLER_URL
         server.data["download_mode"] = "installer"
     if ask and url is None:
+        require_setup_input("download URL")
         inp = input(
             "Direct archive URL for the Unreal Tournament 99 server override [%s] "
             % (server.data["url"],)

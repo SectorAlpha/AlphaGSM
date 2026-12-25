@@ -12,6 +12,7 @@ from server.modsupport.providers import resolve_direct_url_entry
 from server.modsupport.registry import CuratedRegistryLoader
 from server.settable_keys import SettingSpec, build_native_config_values
 from utils.backups import backups as backup_utils
+from utils.interaction import require_setup_input
 
 import server.runtime as runtime_module
 from utils.gamemodules import common as gamemodule_common
@@ -288,6 +289,7 @@ def configure(server, ask, port=None, dir=None, *, exe_name="LocalAdmin"):
     if dir is None:
         dir = runtime_module.suggest_install_dir(server, server.data.get("dir"))
         if ask:
+            require_setup_input("install directory")
             inp = input(
                 "Where would you like to install the SCP: Secret Laboratory server: [%s] "
                 % (dir,)

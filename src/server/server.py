@@ -8,9 +8,11 @@ For details of how to write a game server module see the gamemodules module in t
 
 # pylint: disable=too-many-lines
 
+import inspect
 import json
 import os
 import subprocess as sp
+import contextlib
 import copy
 from . import data
 from .module_catalog import load_default_module_catalog
@@ -22,7 +24,7 @@ from . import assets as assets_module
 from .modsupport import workshop_downloads
 from .settable_keys import KeyResolutionError, resolve_requested_key
 from .settable_keys import get_effective_aliases
-from .errors import ServerError
+from .errors import CrontabError, ServerError
 from .module_contract import validate_module_contract
 from importlib import import_module
 import screen
@@ -31,6 +33,7 @@ import crontab
 from types import SimpleNamespace
 from utils.cmdparse.cmdspec import CmdSpec, ArgSpec, OptSpec
 from utils.settings import settings
+from utils.state_io import make_state_dirs
 from collections.abc import Mapping as MappingABC
 
 __all__ = ["Server", "ServerError"]
@@ -59,6 +62,19 @@ _ENABLED_AUTH_SERVERS_PATH = os.path.join(
     "enabled_auth_servers.conf",
 )
 MODULE_CATALOG = load_default_module_catalog()
+# Commands that work on a server that was created but not set up yet. stop, kill, send
+# and deactivate act on a running server and don't need setup to do it; "mod" and "map"
+# only edit the desired content lists and "workshop list" only shows what was staged,
+# except for the actions in SETUP_REQUIRED_ACTIONS, which change the installed files.
+SETUP_EXEMPT_COMMANDS = frozenset(
+    ("setup", "set", "dump", "status", "doctor", "help", "assets", "create", "mod", "map",
+     "workshop", "stop", "kill", "send", "deactivate")
+)
+SETUP_REQUIRED_ACTIONS = {
+    "mod": frozenset(("apply", "cleanup")),
+    "map": frozenset(("apply",)),
+    "workshop": frozenset(("download",)),
+}
 _ENABLED_BYO_CATEGORY_DESCRIPTIONS = {
     "assets": "operator-supplied files or installed game content",
     "auth": "authenticated install access, entitlement, or account credentials",
@@ -358,6 +374,16 @@ def _get_module_hook(module, hook_name):
         if callable(hook):
             return hook
     return None
+
+
+def _folders_overlap(first, second, pathmod=os.path):
+    """Return whether two resolved folders are the same or one holds the other."""
+    first, second = pathmod.normcase(first), pathmod.normcase(second)
+    try:
+        common = pathmod.commonpath((first, second))
+    except ValueError:  # e.g. different Windows drives
+        return False
+    return common in (first, second)
 
 
 def _findmodule(name):
@@ -671,7 +697,7 @@ class Server(object):
             byo_reason = _load_enabled_byo_servers().get(truename)
             if not os.path.isdir(DATAPATH):
                 try:
-                    os.makedirs(DATAPATH)
+                    make_state_dirs(DATAPATH)
                 except OSError:
                     raise ServerError(
                         "Data Path doesn't exist and can't create it", DATAPATH
@@ -696,7 +722,10 @@ class Server(object):
             raise ServerError("Invalid data store: No module specified")
         if module is None:
             truename, self.module = _findmodule(self.data["module"])
-        self._configure_secret_split()
+        try:
+            self._configure_secret_split()
+        except data.DataError as ex:
+            raise ServerError("Error reading data", ex)
         metadata_changed = runtime_module.sync_runtime_metadata(self, save=False)
         if truename != self.data["module"]:
             print(
@@ -835,6 +864,38 @@ class Server(object):
         for value in values:
             print(value)
 
+    def _required_setup_keys(self):
+        """Return the data keys a finished setup stores for this server's module.
+
+        Every module's configure stores the install folder; the port and executable are
+        required when its configure takes them.
+        """
+        configure = getattr(self.module, "configure", None)
+        if not callable(configure):
+            return ()
+        try:
+            params = inspect.signature(configure).parameters
+        except (TypeError, ValueError):
+            params = {}
+        return ("dir",) + tuple(key for key in ("port", "exe_name") if key in params)
+
+    def require_setup(self, command, action=None):
+        """Raise a ServerError if *command* needs a server that hasn't been set up yet.
+
+        *action* is the first argument of the command; it decides whether "mod" or "map"
+        touches the installed files.
+        """
+        exempt = command in SETUP_EXEMPT_COMMANDS
+        if action in SETUP_REQUIRED_ACTIONS.get(command, ()):
+            exempt = False
+        if exempt:
+            return
+        if any(self.data.get(key) is None for key in self._required_setup_keys()):
+            raise ServerError(
+                "Server '{}' isn't set up yet".format(self.name),
+                hint="Run alphagsm {} setup".format(self.name),
+            )
+
     def run_command(self, command, *args, **kwargs):
         """Run the specified command with the specified arguments on this server
 
@@ -845,6 +906,8 @@ class Server(object):
         required functions. It can also raise other Exceptions if the arguments don't match those
         required by either this or the backend module
         """
+        if command in self.default_commands or command in self.module.commands or command == "workshop":
+            self.require_setup(command, args[0] if args else kwargs.get("action"))
         if command == "workshop":
             workshop_downloads.run_workshop_command(self, *args, **kwargs)
         elif command in self.default_commands:
@@ -882,10 +945,13 @@ class Server(object):
                 self.restore(*args, **kwargs)
             elif command in ("wipe", "reset-world"):
                 self.wipe(*args, **kwargs)
-            elif command == "query":
-                self.query(*args, **kwargs)
-            elif command == "info":
-                self.info(*args, **kwargs)
+            elif command in ("query", "info"):
+                try:
+                    getattr(self, command)(*args, **kwargs)
+                except ServerError:
+                    # A Docker server can't answer while Docker itself is away.
+                    runtime_module.assert_runtime_reachable(self)
+                    raise
             elif command == "doctor":
                 self.doctor(*args, **kwargs)
             elif command == "assets":
@@ -907,30 +973,70 @@ class Server(object):
             )
 
     def setup(self, *args, ask=True, assets_source=None, auth_profile=None, steam_dir=None, **kwargs):
-        """Setup this server. Once this returns the server should be ready to start."""
+        """Setup this server. Once this returns the server should be ready to start.
+
+        Nothing is saved until the chosen settings pass their checks, and a failed
+        install puts the definition back as it was.
+        """
         if sum(source is not None for source in (assets_source, auth_profile, steam_dir)) > 1:
             raise ServerError("Select only one of --auth-profile, --steam-dir or --assets")
-        explicit_keys = self._explicit_setup_port_keys(args, kwargs)
-        claim_values_before = self._claim_affecting_value_snapshot(self.data)
-        args, kwargs = self.module.configure(self, ask, *args, **kwargs)
-        if ask:
-            explicit_keys.update(
-                self._interactive_setup_explicit_keys(claim_values_before, self.data)
-            )
-        runtime_module.sync_runtime_metadata(self, save=True)
-        self._resolve_setup_port_claims(explicit_keys)
-        runtime_module.sync_runtime_metadata(self, save=True)
+        before = copy.deepcopy(dict(self.data))
+        # configure() hooks save as they go, so hold those writes back.
+        defer_saves = getattr(self.data, "deferred_saves", contextlib.nullcontext)
+        with defer_saves():
+            explicit_keys = self._explicit_setup_port_keys(args, kwargs)
+            claim_values_before = self._claim_affecting_value_snapshot(self.data)
+            args, kwargs = self.module.configure(self, ask, *args, **kwargs)
+            if ask:
+                explicit_keys.update(
+                    self._interactive_setup_explicit_keys(claim_values_before, self.data)
+                )
+            self._assert_install_dir_unshared()
+            runtime_module.sync_runtime_metadata(self, save=True)
+            self._resolve_setup_port_claims(explicit_keys)
+            runtime_module.sync_runtime_metadata(self, save=True)
+            try:
+                runtime_module.assert_platform_requirements(self, phase="setup")
+                runtime_module.assert_host_install_requirements(self, phase="setup")
+            except runtime_module.RuntimeError as ex:
+                raise ServerError(str(ex))
+        # Saved before installing so other servers see the claimed ports and folder.
+        committed = dict(self.data) != before
+        if committed:
+            self.data.save()
         try:
-            runtime_module.assert_platform_requirements(self, phase="setup")
-            runtime_module.assert_host_install_requirements(self, phase="setup")
-        except runtime_module.RuntimeError as ex:
-            raise ServerError(str(ex))
-        assets_module.prepare_for_setup(
-            self, assets_source=assets_source, auth_profile=auth_profile, steam_dir=steam_dir
-        )
-        self.module.install(self, *args, **kwargs)
-        runtime_module.sync_runtime_metadata(self, save=True)
+            assets_module.prepare_for_setup(
+                self, assets_source=assets_source, auth_profile=auth_profile, steam_dir=steam_dir
+            )
+            self.module.install(self, *args, **kwargs)
+            runtime_module.sync_runtime_metadata(self, save=True)
+        except BaseException:
+            if committed or dict(self.data) != before:
+                self.data.clear()
+                self.data.update(before)
+                self.data.save()
+            raise
         diagnostics_module.record_installation_provenance(self, "setup")
+
+    def _assert_install_dir_unshared(self):
+        """Refuse an install folder that is, holds or sits inside another server's."""
+        install_dir = self.data.get("dir")
+        if not install_dir:
+            return
+        chosen = os.path.realpath(install_dir)
+        for other in port_manager.iter_managed_servers(self):
+            other_dir = other.data.get("dir")
+            if not isinstance(other_dir, str) or not other_dir:
+                continue
+            if _folders_overlap(chosen, os.path.realpath(other_dir)):
+                raise ServerError(
+                    "Can't use {}: it's the install folder of server '{}'".format(
+                        install_dir, other.name
+                    ),
+                    hint="Choose a different folder, e.g. alphagsm {} setup -n PORT DIR".format(
+                        self.name
+                    ),
+                )
 
     def assets(self, action, source=None, *, output=None, as_json=False, auth_profile=None):
         """Manage module-declared owned game content without launching a game."""
@@ -954,6 +1060,7 @@ class Server(object):
         else:
             prestart(self, *args, **kwargs)
         runtime.start(self, *args, **kwargs)
+        runtime_module.verify_server_stayed_up(self, runtime)
         try:
             poststart = self.module.poststart
         except AttributeError:
@@ -1033,6 +1140,11 @@ class Server(object):
     def connect(self):
         """Connect to the screen session to manually interact with the server"""
         try:
+            if not runtime_module.get_runtime(self).is_running(self):
+                raise ServerError(
+                    "Error: Can't connect to a server that isn't running",
+                    hint="Start it with: alphagsm {} start".format(self.name),
+                )
             runtime_module.connect_to_server(self)
         except runtime_module.RuntimeError as ex:
             raise ServerError(str(ex))
@@ -2036,8 +2148,6 @@ class Server(object):
 
         recommendation = port_manager.recommend_shift(self)
         if effective_explicit_keys:
-            if changed:
-                self.data.save()
             raise ServerError(
                 self._build_port_conflict_error(
                     "Can't complete setup because explicit port choices conflict: ",
@@ -2220,7 +2330,26 @@ class Server(object):
         self.data.save()
 
     def activate(self, start=True):
-        """Activate the server by enabling it in crontab and optionally starting it if not already running"""
+        """Start the server if wanted and needed, then enable it in crontab.
+
+        The crontab is checked before starting, and only written once the start
+        has succeeded, so a server that fails to start is not registered to
+        start at boot.
+        """
+        try:
+            crontab.CronTab(user=True)
+        except OSError as ex:
+            raise CrontabError(self.name, ex) from ex
+        if start and not runtime_module.check_server_running(self):
+            self.start()
+        try:
+            self._add_boot_entry()
+        except OSError as ex:
+            running = start or runtime_module.check_server_running(self)
+            raise CrontabError(self.name, ex, running) from ex
+
+    def _add_boot_entry(self):
+        """Add this server to the start-on-boot line of the user's crontab."""
         from core import program
 
         programpath = program.PATH
@@ -2254,17 +2383,18 @@ class Server(object):
         else:
             ct.new(command=programpath + " " + self.name + " start").every_reboot()
             ct.write()
-        if start and not runtime_module.check_server_running(self):
-            self.start()
 
     def deactivate(self, stop=True):
-        """Activate the server by disabling it in crontab and optionally stopping it if it is running"""
+        """Check the crontab, stop the server if wanted, then remove it from start-on-boot."""
         from core import program
 
         programpath = program.PATH
+        try:
+            ct = crontab.CronTab(user=True)
+        except OSError as ex:
+            raise CrontabError(self.name, ex, action="deactivate") from ex
         if stop and runtime_module.check_server_running(self):
             self.stop()
-        ct = crontab.CronTab(user=True)
         jobs = (
             (job, _parsecmd(job.command.split()))
             for job in ct
@@ -2278,7 +2408,7 @@ class Server(object):
             if cmd[0] == programpath and self.name in cmd[1] and cmd[2:] == ["start"]
         ]
         if len(jobs) == 0:
-            print("Server isn't active. Can't deactivate")
+            print(self.name + " was not activated")
         else:
             for job, servers in jobs:
                 if len(servers) == 1:
@@ -2293,7 +2423,10 @@ class Server(object):
                         + " ".join(servers)
                         + " start"
                     )
-            ct.write()
+            try:
+                ct.write()
+            except OSError as ex:
+                raise CrontabError(self.name, ex, action="deactivate") from ex
 
 
 def _parsekeyelement(el):

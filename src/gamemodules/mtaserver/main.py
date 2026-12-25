@@ -25,6 +25,7 @@ from server.modsupport.providers import resolve_direct_url_entry, resolve_mta_co
 from server.modsupport.reconcile import reconcile_mod_state
 from server.modsupport.registry import CuratedRegistryLoader
 from utils.archive_install import detect_compression, install_archive
+from utils.interaction import require_setup_input
 from utils.archive_install import sync_tree
 from utils.backups import backups as backup_utils
 from utils.cmdparse.cmdspec import ArgSpec, CmdSpec
@@ -677,6 +678,7 @@ def configure(
     if port is None:
         port = server.data.get("port", 22003)
     if ask:
+        require_setup_input("port")
         inp = input("Please specify the game port to use for this server: [%s] " % (port,)).strip()
         if inp:
             port = int(inp)
@@ -686,6 +688,7 @@ def configure(
     if dir is None:
         dir = server.data.get("dir") or os.path.expanduser(os.path.join("~", server.name))
         if ask:
+            require_setup_input("install directory")
             inp = input("Where would you like to install the Multi Theft Auto server: [%s] " % (dir,)).strip()
             if inp:
                 dir = inp
@@ -697,6 +700,7 @@ def configure(
         server.data["version"] = resolved_version
         server.data["url"] = resolved_url
     if ask and url is None:
+        require_setup_input("download URL")
         inp = input(
             "Direct archive URL for the Multi Theft Auto server: [%s] "
             % (server.data["url"],)

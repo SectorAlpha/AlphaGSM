@@ -1469,3 +1469,50 @@ def test_wrapper_keeps_setup_auth_profile_noninteractive_on_a_terminal(tmp_path)
         in result.stdout
     )
     assert "FORWARDED:-it" not in result.stdout
+
+
+@pytest.fixture(name="group_umask")
+def _group_umask():
+    previous = os.umask(0o002)
+    yield
+    os.umask(previous)
+
+
+def test_wrapper_creates_manager_state_without_group_write(tmp_path, group_umask):
+    result, state_dir, _ = _run_wrapper(
+        tmp_path, "compose", "config",
+        extra_env={"ALPHAGSM_HOME": str(tmp_path / "new" / "state")},
+    )
+    state_dir = tmp_path / "new" / "state"
+
+    assert result.returncode == 0, result.stderr or result.stdout
+    assert not state_dir.stat().st_mode & 0o022
+    assert not state_dir.parent.stat().st_mode & 0o022
+
+
+def test_wrapper_leaves_an_existing_manager_state_mode_alone(tmp_path, group_umask):
+    state_dir = tmp_path / "state"
+    state_dir.mkdir()
+    state_dir.chmod(0o775)
+
+    result, _, _ = _run_wrapper(tmp_path, "compose", "config")
+
+    assert result.returncode == 0, result.stderr or result.stdout
+    assert state_dir.stat().st_mode & 0o777 == 0o775
+
+
+def test_manager_entrypoint_creates_state_without_group_write(tmp_path, group_umask):
+    state_dir = tmp_path / "shared"
+    env = dict(os.environ, ALPHAGSM_HOME=str(state_dir), ALPHAGSM_PULL_RUNTIME_IMAGES="0")
+    for name in ("ALPHAGSM_HOST_UID", "ALPHAGSM_HOST_GID", "GHCR_USERNAME", "GHCR_TOKEN"):
+        env.pop(name, None)
+
+    result = subprocess.run(
+        ["bash", str(REPO_ROOT / "docker" / "manager" / "entrypoint.sh"), "true"],
+        env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        timeout=60, check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    for path in (state_dir, state_dir / "home", state_dir / "home" / "conf", state_dir / "servers"):
+        assert not path.stat().st_mode & 0o022, path

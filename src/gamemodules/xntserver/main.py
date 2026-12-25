@@ -6,6 +6,7 @@ import urllib.request
 
 from server import ServerError
 from utils.archive_install import detect_compression, install_archive
+from utils.interaction import require_setup_input
 from utils.backups import backups as backup_utils
 from utils.cmdparse.cmdspec import ArgSpec, CmdSpec, OptSpec
 
@@ -139,6 +140,7 @@ def configure(
     if port is None:
         port = server.data.get("port", 26000)
     if ask:
+        require_setup_input("port")
         inp = input("Please specify the port to use for this server: [%s] " % (port,)).strip()
         if inp:
             port = int(inp)
@@ -147,6 +149,7 @@ def configure(
     if dir is None:
         dir = server.data.get("dir") or os.path.expanduser(os.path.join("~", server.name))
         if ask:
+            require_setup_input("install directory")
             inp = input("Where would you like to install the Xonotic server: [%s] " % (dir,)).strip()
             if inp:
                 dir = inp
@@ -158,6 +161,7 @@ def configure(
         server.data["version"] = resolved_version
         server.data["url"] = resolved_url
     if ask and url is None:
+        require_setup_input("download URL")
         inp = input("Direct archive URL for the Xonotic server: [%s] " % (server.data["url"],)).strip()
         if inp:
             server.data["url"] = inp

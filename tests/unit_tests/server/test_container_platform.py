@@ -8,6 +8,7 @@ import server.runtime as runtime_module
 
 
 INFO_COMMAND = ["docker", "info", "--format", "{{.OSType}}"]
+PROBE_COMMAND = ["docker", "info"]
 
 
 def _spec(family="java", **extra):
@@ -32,7 +33,7 @@ def test_linux_family_rejects_windows_daemon_before_image_work(monkeypatch, fami
     monkeypatch.setattr(runtime, "_run_check_output", docker)
     with pytest.raises(runtime_module.RuntimeError, match="requires Linux containers"):
         runtime.start(SimpleNamespace(name="platform"))
-    assert calls == [INFO_COMMAND]
+    assert calls == [PROBE_COMMAND, INFO_COMMAND]
 
 
 def test_windows_host_accepts_linux_container_daemon(monkeypatch):
@@ -49,12 +50,12 @@ def test_windows_host_accepts_linux_container_daemon(monkeypatch):
         if command == INFO_COMMAND:
             return "linux\n"
         if command[:2] == ["docker", "inspect"]:
-            raise runtime_module.RuntimeError("container does not exist")
+            raise runtime_module.RuntimeError("Error: No such object: platform")
         return "ok\n"
 
     monkeypatch.setattr(runtime, "_run_check_output", docker)
     runtime.start(SimpleNamespace(name="platform"))
-    assert calls[0] == INFO_COMMAND
+    assert calls[:2] == [PROBE_COMMAND, INFO_COMMAND]
     assert calls[-1][:3] == ["docker", "run", "-d"]
 
 
@@ -148,4 +149,4 @@ def test_unavailable_daemon_stops_start_before_image_work(monkeypatch):
     monkeypatch.setattr(runtime, "_run_check_output", docker)
     with pytest.raises(runtime_module.RuntimeError, match="Cannot connect"):
         runtime.start(SimpleNamespace(name="platform"))
-    assert calls == [INFO_COMMAND]
+    assert calls == [PROBE_COMMAND]

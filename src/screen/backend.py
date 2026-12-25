@@ -8,6 +8,8 @@ multiplexer or process launcher is in use.
 import os
 from abc import ABC, abstractmethod
 
+from utils.state_io import make_state_dirs
+
 
 class ProcessError(Exception):
     """Raised when a process management operation cannot be completed."""
@@ -67,7 +69,7 @@ class ProcessBackend(ABC):
 
     def _ensure_log_dir(self):
         """Create the log directory if it does not exist."""
-        os.makedirs(self._log_path, exist_ok=True)
+        make_state_dirs(self._log_path)
 
     def _rotatelogs(self, name):
         """Rotate log files for *name*, keeping only *keeplogs* copies."""

@@ -1,5 +1,4 @@
 import datetime
-import subprocess as sp
 from pathlib import Path
 import shutil
 import zipfile
@@ -74,10 +73,11 @@ def test_backup_creates_zip_command_and_prunes_old_files(tmp_path, monkeypatch):
     calls = []
     removed = []
 
-    def archive(cmd, cwd=None):
+    def archive(cmd, cwd):
         calls.append((cmd, cwd))
         Path(cwd, cmd[2]).write_bytes(b"archive")
-    monkeypatch.setattr(backups_module.sp, "check_call", archive)
+        return 0, []
+    monkeypatch.setattr(backups_module, "_run_zip", archive)
     monkeypatch.setattr(backups_module.os, "remove", lambda path: removed.append(path))
 
     backups_module.backup(str(tmp_path), sample_config(), profile="child")
@@ -98,15 +98,16 @@ def test_backup_failure_does_not_publish_or_prune(tmp_path, monkeypatch, failure
     archive_dir.mkdir()
     old = archive_dir / "child 2024.01.01 00:00:00.000000.zip"
     old.write_bytes(b"previous recovery")
-    def fail(cmd, cwd=None):
+    def fail(cmd, cwd):
         if failure == "missing-archiver":
             raise FileNotFoundError("zip missing")
         Path(cwd, cmd[2]).write_bytes(b"partial archive")
         if failure == "partial":
-            raise sp.CalledProcessError(1, cmd)
+            return 1, ["zip error: Interrupted"]
         if failure == "interrupt":
             raise KeyboardInterrupt
-    monkeypatch.setattr(backups_module.sp, "check_call", fail)
+        return 0, []
+    monkeypatch.setattr(backups_module, "_run_zip", fail)
     if failure == "publish":
         def fail_publish(*args):
             raise OSError("disk full")

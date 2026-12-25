@@ -1083,8 +1083,8 @@ def test_container_runtime_start_builds_docker_run_command(monkeypatch):
 
     runtime.start(server)
 
-    assert observed[0] == ["docker", "info", "--format", "{{.OSType}}"]
-    assert observed[1][:3] == ["docker", "image", "inspect"]
+    assert observed[:2] == [["docker", "info"], ["docker", "info", "--format", "{{.OSType}}"]]
+    assert observed[2][:3] == ["docker", "image", "inspect"]
     cmd = observed[-1]
     assert cmd[:4] == ["docker", "run", "-d", "-i"]
     assert "--name" in cmd and "alphagsm-alpha" in cmd
@@ -1131,13 +1131,13 @@ def test_container_runtime_builds_default_family_image_when_missing(monkeypatch)
 
     runtime.start(server)
 
-    assert observed[0] == ["docker", "info", "--format", "{{.OSType}}"]
-    assert observed[1][:3] == ["docker", "image", "inspect"]
-    assert observed[2][:2] == ["docker", "build"]
-    assert observed[2][observed[2].index("-t") + 1] == (
+    assert observed[:2] == [["docker", "info"], ["docker", "info", "--format", "{{.OSType}}"]]
+    assert observed[2][:3] == ["docker", "image", "inspect"]
+    assert observed[3][:2] == ["docker", "build"]
+    assert observed[3][observed[3].index("-t") + 1] == (
         STEAMCMD_RUNTIME_IMAGE
     )
-    assert observed[2][-1] == runtime_module.REPO_ROOT
+    assert observed[3][-1] == runtime_module.REPO_ROOT
     assert observed[-1][:3] == ["docker", "run", "-d"]
 
 
@@ -1173,8 +1173,8 @@ def test_container_runtime_does_not_build_missing_custom_image(monkeypatch):
 
     runtime.start(server)
 
-    assert observed[0] == ["docker", "info", "--format", "{{.OSType}}"]
-    assert observed[1][:3] == ["docker", "image", "inspect"]
+    assert observed[:2] == [["docker", "info"], ["docker", "info", "--format", "{{.OSType}}"]]
+    assert observed[2][:3] == ["docker", "image", "inspect"]
     assert not any(cmd[:2] == ["docker", "build"] for cmd in observed)
     assert observed[-1][:3] == ["docker", "run", "-d"]
 
@@ -2223,7 +2223,7 @@ def test_container_runtime_evaluates_consistent_identity_requirements_once(
         if command == ["docker", "info", "--format", "{{.OSType}}"]:
             return "linux\n" if text else b"linux\n"
         if command[:3] == ["docker", "inspect", "-f"]:
-            raise runtime_module.RuntimeError("missing")
+            raise runtime_module.RuntimeError("Error: No such object")
         return "ok\n" if text else b"ok\n"
 
     monkeypatch.setattr(runtime_module.sp, "check_output", _fake_check_output)
@@ -2404,7 +2404,7 @@ def test_container_runtime_checks_existing_state_before_creating_home(monkeypatc
         return True
 
     def _daemon_info(command, text=False):
-        assert command == ["docker", "info", "--format", "{{.OSType}}"]
+        assert command[:2] == ["docker", "info"]
         return "linux"
 
     monkeypatch.setattr(runtime, "_run_check_output", _daemon_info)
@@ -2983,6 +2983,8 @@ def test_container_runtime_start_rejects_running_same_name_container(monkeypatch
             return "existing-image\n" if text else b"existing-image\n"
         if cmd[:3] == ["docker", "inspect", "-f"]:
             return "true\n" if text else b"true\n"
+        if cmd == ["docker", "info"]:
+            return "ok\n"
         raise AssertionError("docker run should not be attempted when the container is already running")
 
     monkeypatch.setattr(runtime_module.sp, "check_output", _fake_check_output)

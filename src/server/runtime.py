@@ -18,6 +18,7 @@ import contextlib
 import ctypes
 import ipaddress
 import json
+import math
 import os
 import posixpath
 import re
@@ -27,6 +28,7 @@ import socket
 import stat
 import subprocess as sp
 import sys
+import time
 
 from server import ServerError
 from server import platform_support
@@ -58,7 +60,62 @@ def default_runtime_image(family):
 
 
 class RuntimeError(Exception):
-    """Raised when runtime selection or control fails."""
+    """Raised when runtime selection or control fails.
+
+    ``hint`` is an optional next step the CLI prints after the error line.
+    """
+
+    def __init__(self, *args, hint=None):
+        super().__init__(*args)
+        self.hint = hint
+
+
+class RuntimeConfigError(RuntimeError):
+    """Raised when the configured runtime settings are invalid."""
+
+    def __init__(self, message, hint=None):
+        super().__init__(message)
+        self.hint = hint
+
+
+class DockerUnavailableError(RuntimeError):
+    """Raised when Docker can't be asked about containers at all."""
+
+    def __init__(self, reason, missing=False):
+        super().__init__(reason)
+        self.missing = missing
+
+
+_DOCKER_MISSING = "Docker is not installed or not on PATH"
+_DOCKER_DAEMON_MARKERS = (
+    "cannot connect to the docker daemon",
+    "permission denied while trying to connect to the docker",
+    "error during connect",
+    "failed to connect to the docker api",
+)
+
+
+def _daemon_failure_line(output):
+    """Return the line of Docker output saying the daemon can't be reached, or ``None``."""
+    for line in output.splitlines():
+        if any(marker in line.lower() for marker in _DOCKER_DAEMON_MARKERS):
+            line = line.strip()
+            return line[len("ERROR:"):].strip() if line.startswith("ERROR:") else line
+    return None
+
+
+def _docker_exec_error(error):
+    """Return the DockerUnavailableError for a ``docker`` command that couldn't be run."""
+    if isinstance(error, FileNotFoundError):
+        return DockerUnavailableError(_DOCKER_MISSING, missing=True)
+    return DockerUnavailableError("Error executing docker: " + str(error))
+
+
+def assert_runtime_reachable(server):
+    """Raise DockerUnavailableError if *server* runs in Docker and Docker can't be asked."""
+    runtime = get_runtime(server)
+    if isinstance(runtime, ContainerRuntime):
+        runtime.assert_daemon_reachable()
 
 
 RUNTIME_DATA_KEYS = (
@@ -290,6 +347,15 @@ def infer_port_definitions(server, family=None):
     return _infer_port_definitions(server, family)
 
 
+def _port_number(key, value):
+    """Return a stored port value as an int, naming the setting when it isn't one."""
+
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        raise ValueError("{} must be a whole number, not {!r}".format(key, value)) from None
+
+
 def build_port_specs(server, port_definitions):
     """Normalize port mappings; dict defaults apply only to absent data keys."""
 
@@ -300,7 +366,7 @@ def build_port_specs(server, port_definitions):
             value = server.data.get(key, definition.get("default"))
             if value is None:
                 continue
-            base_port = int(value)
+            base_port = _port_number(key, value)
             offset = int(definition.get("offset", 0))
             host_port = base_port + offset
             container_port = int(definition.get("container", host_port))
@@ -328,13 +394,8 @@ def build_port_specs(server, port_definitions):
             key, protocol = definition, "udp"
         if key not in server.data or server.data[key] is None:
             continue
-        ports.append(
-            {
-                "host": int(server.data[key]),
-                "container": int(server.data[key]),
-                "protocol": protocol,
-            }
-        )
+        port = _port_number(key, server.data[key])
+        ports.append({"host": port, "container": port, "protocol": protocol})
     return ports
 
 
@@ -1858,7 +1919,10 @@ def _get_configured_runtime_name():
     if configured == "":
         return "process"
     if configured not in VALID_RUNTIME_BACKENDS:
-        raise RuntimeError("Unknown runtime backend: '" + configured + "'")
+        raise RuntimeConfigError(
+            "Unknown runtime backend: '" + configured + "'",
+            "Hint: Set [runtime] backend to one of: " + ", ".join(VALID_RUNTIME_BACKENDS) + ".",
+        )
     return configured
 
 
@@ -2542,7 +2606,9 @@ def get_runtime_doctor_report(server):
                     server, spec, identity
                 )
             except RuntimeError as ex:
-                report["container_home_error"] = str(ex)
+                report["container_home_error"] = (
+                    str(ex) if ex.hint is None else "{}. {}".format(ex, ex.hint)
+                )
                 return report
             else:
                 report["container_home_source_exists"] = home_plan[
@@ -2586,12 +2652,15 @@ def get_runtime_doctor_report(server):
         return report
 
     image = spec.get("image")
-    if image:
-        report["image_present"] = runtime.image_exists(image)
-
     container_name = spec.get("container_name")
+    try:
+        if image:
+            report["image_present"] = runtime.image_exists(image)
+        container_state = runtime.container_running_state(container_name) if container_name else None
+    except DockerUnavailableError as ex:
+        report["docker_daemon_error"] = str(ex)
+        return report
     if container_name:
-        container_state = runtime.container_running_state(container_name)
         if container_state is True:
             report["container_state"] = "running"
             report["running"] = True
@@ -2772,6 +2841,77 @@ def print_runtime_doctor_report(server, *, report=None):
     elif "mount_path_identity" in report:
         print("Mount path identity: " + report["mount_path_identity"])
     return report
+
+
+DEFAULT_START_CHECK_SECONDS = 3.0
+# Colour, cursor and title sequences that terminal multiplexers leave in logs.
+_TERMINAL_CODES = re.compile(
+    r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[@-_])|[\x00-\x08\x0b-\x1f\x7f]"
+)
+
+
+def _start_check_seconds():
+    """Return ``[core] start_check_seconds``; 0 turns the start check off."""
+
+    value = settings.user.getsection("core").get(
+        "start_check_seconds", DEFAULT_START_CHECK_SECONDS
+    )
+    try:
+        seconds = float(value)
+    except ValueError:
+        seconds = -1.0
+    if not math.isfinite(seconds) or seconds < 0:
+        print(
+            "Warning: start_check_seconds must be a number of seconds, not '{}'; using {:g}".format(
+                value, DEFAULT_START_CHECK_SECONDS
+            ),
+            file=sys.stderr,
+        )
+        return DEFAULT_START_CHECK_SECONDS
+    return seconds
+
+
+def _last_log_lines(server, runtime, count=5):
+    """Return up to *count* non-blank lines from the end of the server's log.
+
+    None means there is no log to read at all.
+    """
+
+    try:
+        logs = runtime.read_logs(server, lines=50)
+    except DockerUnavailableError:
+        raise
+    except (RuntimeError, OSError):
+        return None
+    lines = (_TERMINAL_CODES.sub("", line).rstrip() for line in logs.split("\n"))
+    return [line for line in lines if line][-count:]
+
+
+def verify_server_stayed_up(server, runtime):
+    """Raise ServerError if *server* exits within the start check window."""
+
+    window = _start_check_seconds()
+    if not window:
+        return
+    deadline = time.monotonic() + window
+    while runtime.is_running(server):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return
+        time.sleep(min(0.2, remaining))
+    message = "Server '{}' stopped straight after starting".format(server.name)
+    lines = _last_log_lines(server, runtime)
+    if lines:
+        print("Last log lines:")
+        for line in lines:
+            print("  " + line)
+        sys.stdout.flush()
+        message += ": " + lines[-1].strip()
+    else:
+        message += " and no log was captured"
+    # "logs" would only fail when there is no log to read.
+    hint = None if lines is None else "See the full log: alphagsm {} logs".format(server.name)
+    raise ServerError(message, hint=hint)
 
 
 class BaseRuntime:
@@ -2992,7 +3132,8 @@ def _validate_secure_runtime_directory(path, path_stat, effective_uid):
     if mode & (stat.S_IWGRP | stat.S_IWOTH):
         raise RuntimeError(
             "Container HOME runtime state must not be group- or world-writable: "
-            + path
+            + path,
+            hint="Run: chmod go-w " + shlex.quote(path),
         )
     owner_permissions = stat.S_IRUSR | stat.S_IWUSR | stat.S_IXUSR
     if mode & owner_permissions != owner_permissions:
@@ -3494,29 +3635,55 @@ class ContainerRuntime(BaseRuntime):
             )
         except sp.CalledProcessError as ex:
             output = ex.output if isinstance(ex.output, str) else ex.output.decode(errors="replace")
+            reason = _daemon_failure_line(output)
+            if reason:
+                raise DockerUnavailableError(reason) from ex
             raise RuntimeError(output.strip() or "Docker command failed") from ex
         except OSError as ex:
-            raise RuntimeError("Error executing docker: " + str(ex)) from ex
+            raise _docker_exec_error(ex) from ex
+
+    def assert_daemon_reachable(self):
+        """Raise DockerUnavailableError unless the Docker daemon answers."""
+        try:
+            output = self._run_check_output(["docker", "info"], text=True)
+        except DockerUnavailableError:
+            raise
+        except RuntimeError as ex:
+            raise DockerUnavailableError(str(ex).strip().splitlines()[-1]) from ex
+        # Older clients exit 0 and only report the failure in their output.
+        reason = _daemon_failure_line(output)
+        if reason:
+            raise DockerUnavailableError(reason)
 
     def _image_exists(self, image):
         """Return whether *image* is already available locally."""
 
         try:
             self._run_check_output(["docker", "image", "inspect", image], text=True)
+        except DockerUnavailableError:
+            raise
         except RuntimeError:
             return False
         return True
 
     def _container_running_state(self, name):
-        """Return ``True``/``False`` if *name* exists, else ``None``."""
+        """Return ``True``/``False`` if *name* exists, else ``None``.
+
+        Raises DockerUnavailableError when Docker can't say either way.
+        """
 
         try:
             output = self._run_check_output(
                 ["docker", "inspect", "-f", "{{.State.Running}}", name],
                 text=True,
             )
-        except RuntimeError:
-            return None
+        except DockerUnavailableError:
+            raise
+        except RuntimeError as ex:
+            message = str(ex)
+            if any(text in message.lower() for text in ("no such object", "no such container")):
+                return None
+            raise DockerUnavailableError(message.strip().splitlines()[-1]) from ex
         return output.strip().lower() == "true"
 
     def _runtime_family_dockerfile(self, family):
@@ -3564,6 +3731,8 @@ class ContainerRuntime(BaseRuntime):
             raise RuntimeError("Unsupported declared container OS: " + required)
         if not required and canonicalize_runtime_family(spec.get("runtime_family")) in linux_families:
             required = "linux"
+        # With the daemon away, --format fails with a template error that hides why.
+        self.assert_daemon_reachable()
         daemon = self._run_check_output(["docker", "info", "--format", "{{.OSType}}"], text=True).strip().lower()
         if daemon not in {"linux", "windows"}:
             raise RuntimeError("Docker daemon did not report a supported OSType: " + (daemon or "empty response"))
@@ -3779,16 +3948,22 @@ class ContainerRuntime(BaseRuntime):
         try:
             sp.check_call(["docker", "attach", spec["container_name"]], shell=False)
         except sp.CalledProcessError as ex:
+            self.assert_daemon_reachable()
             raise RuntimeError("docker attach failed with return value: " + str(ex.returncode)) from ex
         except OSError as ex:
-            raise RuntimeError("Error executing docker: " + str(ex)) from ex
+            raise _docker_exec_error(ex) from ex
 
     def show_logs(self, server, lines=50):
         spec = get_container_spec(server)
-        result = sp.run(
-            ["docker", "logs", "--tail", str(lines), spec["container_name"]],
-            check=False,
-        )
+        # docker logs writes its own errors straight to the terminal, so ask first.
+        self.assert_daemon_reachable()
+        try:
+            result = sp.run(
+                ["docker", "logs", "--tail", str(lines), spec["container_name"]],
+                check=False,
+            )
+        except OSError as ex:
+            raise _docker_exec_error(ex) from ex
         if result.returncode != 0:
             raise RuntimeError("Failed to read docker logs for: " + spec["container_name"])
 
@@ -3802,9 +3977,12 @@ class ContainerRuntime(BaseRuntime):
                  spec["container_name"]],
                 check=False, capture_output=True, text=True, errors="replace", timeout=30,
             )
+        except FileNotFoundError as ex:
+            raise _docker_exec_error(ex) from ex
         except (OSError, sp.TimeoutExpired) as ex:
             raise RuntimeError("Failed to read docker logs for: " + spec["container_name"]) from ex
         if result.returncode != 0:
+            self.assert_daemon_reachable()
             raise RuntimeError("Failed to read docker logs for: " + spec["container_name"])
         return result.stdout + result.stderr
 

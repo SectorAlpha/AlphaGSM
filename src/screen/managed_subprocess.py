@@ -111,8 +111,12 @@ class ManagedSubprocessBackend(SubprocessBackend):
             while time.monotonic() < deadline:
                 if (session / "endpoint.json").exists() and self.is_running(name):
                     return
-                if helper.poll() is not None or (session / "error.json").exists():
-                    error_path = session / "error.json"
+                error_path = session / "error.json"
+                if helper.poll() is not None or error_path.exists():
+                    # A server that has already exited still started; the
+                    # caller's liveness check reports it with its log.
+                    if (session / "stopped.json").exists() and not error_path.exists():
+                        return
                     message = json.loads(error_path.read_text())["error"] if error_path.exists() else "Cannot start supervisor"
                     raise ProcessError(message)
                 time.sleep(0.05)

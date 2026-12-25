@@ -22,6 +22,7 @@ from server.modsupport.providers import resolve_direct_url_entry
 from server.modsupport.reconcile import reconcile_mod_state
 from server.settable_keys import build_launch_arg_values
 from utils.archive_install import install_binary
+from utils.interaction import require_setup_input
 from utils.backups import backups as backup_utils
 from utils.cmdparse.cmdspec import ArgSpec, CmdSpec
 from utils.github_releases import resolve_release_asset
@@ -561,6 +562,7 @@ def configure(
         server.data["version"] = resolved_version
         server.data["url"] = resolved_url
     if ask and url is None:
+        require_setup_input("download URL")
         inp = input("Direct archive URL for the QuakeWorld server: [%s] " % (server.data["url"],)).strip()
         if inp:
             server.data["url"] = inp

@@ -207,7 +207,8 @@ preflight_existing_manager_state() {
 }
 
 ensure_config() {
-    mkdir -p "$STATE_DIR"
+    # Never group/world-writable: AlphaGSM refuses such folders later.
+    (umask go-w; mkdir -p "$STATE_DIR")
     if [[ -f "$CONFIG_PATH" ]]; then
         return
     fi

@@ -6,7 +6,7 @@ import json
 import os
 import re
 from urllib.parse import urlsplit
-from utils.state_io import atomic_write_text, state_lock
+from utils.state_io import atomic_write_text, make_state_dirs, state_lock
 from .contracts import ACTIONS, identifier, integer, validate_metadata, exact
 
 DEFAULT_ORIGIN = "https://alphagsm-api.sector-alpha.net"
@@ -70,7 +70,7 @@ class Config:
             raise ConfigError("Remote agent credential storage currently requires POSIX user-only permissions")
         if self.root.is_symlink():
             raise ConfigError("Agent directory must not be a symlink")
-        self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        make_state_dirs(self.root)
         if self.root.stat().st_uid != os.getuid():
             raise ConfigError("Agent directory must belong to the current operator")
         os.chmod(self.root, 0o700)
