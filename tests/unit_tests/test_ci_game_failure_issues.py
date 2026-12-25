@@ -1,0 +1,391 @@
+"""Weekly game check: turn CI game results into GitHub issue actions."""
+from __future__ import annotations
+
+from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import ci_game_failure_issues as gi  # noqa: E402
+
+STEAM = ("AlphaGSM: Error running command\nCommand '['steamcmd.sh', '+app_update', '1']' "
+         "returned non-zero exit status 254.")
+QUERY = "AssertionError: Error running Command\nServer does not appear to be responding"
+STEAM_GAMES = ["ark", "rust", "valheim", "palworld", "tf2", "gmodserver", "unturned",
+               "satisfactory", "soulmask", "enshrouded", "sevendaystodie"]
+
+
+def case(game, name="lifecycle", message=None, skipped=False):
+    body = ""
+    if message is not None:
+        body = f'<failure message="{message}">traceback mentions steamcmd here</failure>'
+    elif skipped:
+        body = '<skipped message="skip"/>'
+    return (f'<testcase classname="tests.integration_tests.test_{game}" '
+            f'name="test_{game}_{name}">{body}</testcase>')
+
+
+def write_integration(artifacts: Path, artifact: str, cases: list[str]) -> None:
+    folder = artifacts / artifact
+    folder.mkdir(parents=True)
+    (folder / "results.xml").write_text(
+        f'<testsuites><testsuite name="pytest">{"".join(cases)}</testsuite></testsuites>', encoding="utf-8")
+
+
+def write_smoke(artifacts: Path, artifact: str, lines: list[str]) -> None:
+    folder = artifacts / artifact
+    folder.mkdir(parents=True)
+    (folder / "smoke-results.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def failing(game, message=QUERY):
+    return gi.GameResult(failures=[gi.Failure(f"tests/integration_tests/test_{game}.py::t", "docker", message)])
+
+
+def passing(game):
+    return gi.GameResult(passed=2, seen=set(gi.test_paths(ROOT, game)))
+
+
+def test_collect_groups_smoke_and_integration_by_game_and_backend(tmp_path):
+    write_integration(tmp_path, "integration-results-standard-batch-1-of-2-docker",
+                      [case("warbandserver", message=QUERY), case("mumbleserver"), case("ark", skipped=True)])
+    write_integration(tmp_path, "integration-results-standard-batch-1-of-2-process",
+                      [case("warbandserver", message=QUERY)])
+    write_smoke(tmp_path, "smoke-results-standard-batch-1-of-1",
+                ["FAILED: tests/smoke_tests/run_warbandserver.sh", "PASSED: tests/smoke_tests/run_mumbleserver.sh",
+                 "SKIPPED: tests/smoke_tests/run_ark.sh"])
+
+    results = gi.collect_results(tmp_path).results
+
+    flat = QUERY.replace("\n", " ")  # XML normalises newlines in attribute values
+    assert [(f.backend, f.message) for f in results["warbandserver"].failures] == [
+        ("smoke", ""), ("docker", flat), ("process", flat)]
+    assert (results["mumbleserver"].passed, results["mumbleserver"].failures) == (2, [])
+    assert (results["ark"].skipped, results["ark"].passed) == (2, 0)
+
+
+def test_collect_counts_a_case_that_passed_its_recheck_as_passed(tmp_path):
+    source = "integration-results-standard-batch-1-of-2-docker"
+    write_integration(tmp_path, source, [case("tf2", message=QUERY)])
+    folder = tmp_path / f"integration-recheck-results-{source}-0"
+    folder.mkdir()
+    (folder / "recheck-results.xml").write_text(f"<testsuites><testsuite>{case('tf2')}</testsuite></testsuites>")
+
+    results = gi.collect_results(tmp_path).results
+
+    assert (results["tf2"].failures, results["tf2"].passed) == ([], 1)
+
+
+def test_categorize_reads_the_message_not_the_traceback(tmp_path):
+    write_integration(tmp_path, "integration-results-heavy-batch-1-of-1", [case("terraria_vanilla", message=QUERY)])
+
+    result = gi.collect_results(tmp_path).results["terraria_vanilla"]
+
+    assert gi.game_category(result) == "query"
+    assert gi.categorize([STEAM])[0] == "steamcmd"
+    assert gi.categorize(["AssertionError: Error running command\nHTTP Error 404: Not Found"])[0] == "download"
+    assert gi.categorize(["Failed: Server x exited before readiness"])[0] == "start"
+    assert gi.categorize(["boom"])[0] == "other"
+
+
+def test_new_failure_is_filed_repeat_is_commented_and_recovery_is_closed():
+    results = {"warbandserver": failing("warbandserver"), "terraria_vanilla": failing("terraria_vanilla"),
+               "mumbleserver": passing("mumbleserver")}
+    open_issues = {"terraria_vanilla": 7, "mumbleserver": 8}
+
+    actions = gi.plan_actions(results, open_issues, "RUN", ROOT, max_new=15)
+
+    plan = [(a.kind, a.key, a.number) for a in actions]
+    assert ("create", "warbandserver", None) in plan
+    assert ("comment", "terraria_vanilla", 7) in plan
+    assert ("close", "mumbleserver", 8) in plan
+    assert ("create", "summary", None) in plan
+    created = next(a for a in actions if a.key == "warbandserver")
+    assert created.title == "Weekly game check: warbandserver fails (query)"
+    assert gi.MARKER.format(key="warbandserver") in created.body
+    assert "src/gamemodules/warbandserver" in created.body
+    assert '--ref <your-branch> -f game_test_paths="tests/integration_tests/test_warbandserver.py' in created.body
+
+
+def test_a_game_that_only_skipped_keeps_its_issue_open():
+    results = {"ark": gi.GameResult(skipped=3), "mumbleserver": passing("mumbleserver")}
+
+    actions = gi.plan_actions(results, {"ark": 3}, "RUN", ROOT, max_new=15)
+
+    assert actions == []
+
+
+def test_new_issues_are_capped_but_open_ones_still_get_comments():
+    games = ["warbandserver", "terraria_vanilla", "codwawserver", "trackmaniaserver"]
+    results = {game: failing(game) for game in games}
+
+    actions = gi.plan_actions(results, {"trackmaniaserver": 4}, "RUN", ROOT, max_new=2)
+
+    assert [a.key for a in actions if a.kind == "create" and a.key != "summary"] == ["codwawserver", "terraria_vanilla"]
+    assert [(a.kind, a.number) for a in actions if a.key == "trackmaniaserver"] == [("comment", 4)]
+
+
+def test_a_widespread_cause_files_only_the_summary_for_those_games():
+    results = {game: failing(game, STEAM) for game in STEAM_GAMES}
+    results["warbandserver"] = failing("warbandserver", "Failed: Server x exited before readiness")
+
+    actions = gi.plan_actions(results, {"ark": 2}, "RUN", ROOT, max_new=15)
+
+    assert [(a.kind, a.key) for a in actions] == [("create", "warbandserver"), ("create", "summary")]
+    body = gi.summary_body({g: r for g, r in results.items()}, 12, "RUN", {}, ROOT)
+    assert "**11 games failed for the same cause (steamcmd).**" in body
+    assert "| ark | steamcmd | 1 | widespread cause, see above |" in body
+
+
+def test_fewer_than_the_threshold_still_get_their_own_issues():
+    results = {game: failing(game, STEAM) for game in STEAM_GAMES[:3]}
+
+    actions = gi.plan_actions(results, {}, "RUN", ROOT, max_new=15)
+
+    assert sorted(a.key for a in actions if a.kind == "create") == ["ark", "rust", "summary", "valheim"]
+
+
+def test_a_failing_test_that_is_not_a_game_module_is_only_in_the_summary():
+    results = {"port_manager_source_collision": failing("port_manager_source_collision")}
+
+    actions = gi.plan_actions(results, {}, "RUN", ROOT, max_new=15)
+
+    assert [(a.kind, a.key) for a in actions] == [("create", "summary")]
+    assert "not a game module" in gi.summary_body(results, 1, "RUN", {}, ROOT)
+
+
+def test_summary_is_updated_while_failing_and_closed_once_all_pass():
+    update = gi.plan_actions({"warbandserver": failing("warbandserver")}, {"summary": 1, "warbandserver": 2},
+                             "RUN", ROOT, max_new=15)
+    close = gi.plan_actions({"warbandserver": passing("warbandserver")}, {"summary": 1, "warbandserver": 2}, "RUN", ROOT, max_new=15)
+
+    assert ("update", "summary", 1) in [(a.kind, a.key, a.number) for a in update]
+    assert sorted((a.kind, a.key, a.number) for a in close) == [("close", "summary", 1), ("close", "warbandserver", 2)]
+
+
+def test_an_incomplete_run_files_and_comments_but_never_closes():
+    results = {"warbandserver": passing("warbandserver"), "terraria_vanilla": failing("terraria_vanilla"),
+               "codwawserver": failing("codwawserver")}
+
+    actions = gi.plan_actions(results, {"summary": 1, "warbandserver": 2, "terraria_vanilla": 3}, "RUN", ROOT,
+                              max_new=15, complete=False)
+
+    assert [(a.kind, a.key) for a in actions] == [("create", "codwawserver"), ("comment", "terraria_vanilla")]
+
+
+def test_an_issue_stays_open_until_every_test_file_for_the_game_reported():
+    smoke_only = gi.GameResult(passed=1, seen={"tests/smoke_tests/run_warbandserver.sh"})
+
+    actions = gi.plan_actions({"warbandserver": smoke_only}, {"warbandserver": 2}, "RUN", ROOT, max_new=15)
+
+    assert actions == []
+
+
+def test_excerpt_redacts_tokens_and_cannot_break_out_of_its_code_block():
+    text = "\x1b[31mERROR\x1b[0m ghp_" + "a" * 30 + "\n```\n@someone\n" + "x" * 3000
+
+    cleaned = gi.clean_excerpt(text)
+
+    assert "ghp_" not in cleaned and "[redacted]" in cleaned
+    assert "```" not in cleaned and "\x1b" not in cleaned
+    assert cleaned.endswith("[...]") and len(cleaned) <= gi.EXCERPT_LIMIT + 6
+
+
+class FakeGitHub:
+    def __init__(self, open_issues=None):
+        self.calls = []
+        self.issues = dict(open_issues or {})
+        self.next_number = 100
+        self.commented = set()
+        self.fail_paths = set()
+
+    def open_issues(self):
+        return dict(self.issues)
+
+    def has_comment_with(self, number, text):
+        return number in self.commented
+
+    def request(self, method, path, payload=None):
+        self.calls.append((method, path, payload))
+        if path in self.fail_paths:
+            raise gi.urllib.error.URLError("boom")
+        if method == "POST" and path == "/issues":
+            self.next_number += 1
+            return {"number": self.next_number}
+        return {}
+
+
+def test_apply_files_games_first_so_the_summary_links_their_issues():
+    results = {"warbandserver": failing("warbandserver"), "mumbleserver": passing("mumbleserver")}
+    github = FakeGitHub({"mumbleserver": 5})
+    actions = gi.plan_actions(results, github.open_issues(), "RUN", ROOT, max_new=15)
+
+    gi.apply_actions(github, actions, results, "RUN", ROOT)
+
+    methods = [(m, p) for m, p, _ in github.calls]
+    assert methods == [("POST", "/issues"), ("POST", "/issues/5/comments"), ("PATCH", "/issues/5"),
+                       ("POST", "/issues")]
+    summary = github.calls[-1][2]
+    assert summary["labels"] == [gi.LABEL]
+    assert "| warbandserver | query | 1 | #101 |" in summary["body"]
+    assert github.calls[2][2] == {"state": "closed", "state_reason": "completed"}
+
+
+def test_dry_run_without_results_files_nothing(tmp_path, capsys):
+    assert gi.main([str(tmp_path), "--run-url", "RUN", "--dry-run"]) == 0
+    assert "filing nothing" in capsys.readouterr().out
+
+
+def test_a_targeted_run_found_through_its_routing_manifest_skips_the_summary(tmp_path, capsys):
+    write_integration(tmp_path, "integration-results-standard-batch-1-of-1", [case("warbandserver", message=QUERY)])
+    routing = tmp_path / "ci-routing.json"
+    routing.write_text('{"schema_version": 1, "outputs": {"game_test_mode": "targeted"}}')
+
+    assert gi.main([str(tmp_path), "--run-url", "RUN", "--routing", str(routing), "--dry-run"]) == 0
+
+    out = capsys.readouterr().out
+    assert "would create: warbandserver" in out and "would create: summary" not in out
+    assert "the run tested only some games (targeted)" in out
+
+
+def test_a_truncated_report_is_skipped_not_fatal(tmp_path, capsys):
+    folder = tmp_path / "integration-results-standard-batch-1-of-2"
+    folder.mkdir()
+    (folder / "results.xml").write_text("<testsuites><testsuite>")
+    write_integration(tmp_path, "integration-results-standard-batch-2-of-2", [case("warbandserver", message=QUERY)])
+
+    collection = gi.collect_results(tmp_path)
+
+    assert list(collection.results) == ["warbandserver"]
+    assert collection.problems and "unreadable report" in collection.problems[0]
+    assert "skipping unreadable report" in capsys.readouterr().out
+
+
+def routing_for(tmp_path, smoke_labels=(), integration_labels=()):
+    def matrix(labels):
+        return gi.json.dumps({"include": [{"label": label} for label in labels]})
+    routing = tmp_path / "ci-routing.json"
+    # The real shape written by scripts/ci_game_test_routing.py.
+    routing.write_text(gi.json.dumps({"schema_version": 1, "outputs": {
+        "game_test_mode": "all",
+        "smoke_standard_matrix": matrix(smoke_labels), "smoke_heavy_matrix": matrix([]),
+        "integration_standard_matrix": matrix(integration_labels), "integration_heavy_matrix": matrix([]),
+    }}))
+    return routing
+
+
+def test_a_run_is_complete_only_with_a_full_manifest_and_every_artifact(tmp_path):
+    artifacts = tmp_path / "artifacts"
+    write_integration(artifacts, "integration-results-standard-a", [case("warbandserver")])
+    write_smoke(artifacts, "smoke-results-standard-s", ["PASSED: tests/smoke_tests/run_warbandserver.sh"])
+    collection = gi.collect_results(artifacts)
+
+    assert gi.run_is_complete(artifacts, routing_for(tmp_path, ["s"], ["a"]), collection) == (True, "")
+    complete, reason = gi.run_is_complete(artifacts, routing_for(tmp_path, ["s"], ["a", "b"]), collection)
+    assert not complete and "integration-results-standard-b" in reason
+    assert not gi.run_is_complete(artifacts, tmp_path / "absent.json", collection)[0]
+    assert not gi.run_is_complete(artifacts, routing_for(tmp_path, ["s"], ["a"]),
+                                  gi.Collection(collection.results, ["unreadable report x"]))[0]
+
+
+def test_comments_are_posted_once_per_run_and_one_failure_does_not_stop_the_rest():
+    results = {"warbandserver": failing("warbandserver"), "terraria_vanilla": failing("terraria_vanilla"),
+               "codwawserver": failing("codwawserver")}
+    github = FakeGitHub({"warbandserver": 5, "terraria_vanilla": 6})
+    github.commented = {5}
+    github.fail_paths = {"/issues/6/comments"}
+    actions = gi.plan_actions(results, github.open_issues(), "RUN", ROOT, max_new=15)
+
+    errors = gi.apply_actions(github, actions, results, "RUN", ROOT)
+
+    paths = [p for _, p, _ in github.calls]
+    assert errors == 1
+    assert "/issues/5/comments" not in paths
+    assert paths[-1] == "/issues"  # the summary is still written
+    assert "| codwawserver | query | 1 | #101 |" in github.calls[-1][2]["body"]
+
+
+def test_rate_limited_writes_are_retried_after_the_given_wait(monkeypatch):
+    waits = []
+    replies = iter([gi.urllib.error.HTTPError("u", 403, "limited", {"Retry-After": "7"}, None), b'{"number": 9}'])
+
+    class Response:
+        def __init__(self, body):
+            self.body = body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self):
+            return self.body
+
+    def fake_urlopen(request, timeout):
+        reply = next(replies)
+        if isinstance(reply, Exception):
+            raise reply
+        return Response(reply)
+
+    monkeypatch.setattr(gi.urllib.request, "urlopen", fake_urlopen)
+    github = gi.GitHub("o/r", "token", sleep=waits.append)
+
+    assert github.request("POST", "/issues", {"title": "t"}) == {"number": 9}
+    assert waits == [gi.WRITE_PAUSE_SECONDS, 7]
+
+
+def test_tf2_test_names_map_to_the_teamfortress2_module():
+    assert gi.module_paths(ROOT, "tf2") == ["src/gamemodules/teamfortress2"]
+
+
+def test_test_names_cannot_inject_markdown_or_mentions():
+    name = "tests/integration_tests/test_x.py::t[a`b\n@team <b>]"
+
+    assert gi.safe_name(name) == "tests/integration_tests/test_x.py::t[a_b__team__b_]"
+
+
+def test_smoke_only_failures_count_toward_a_widespread_cause():
+    results = {game: gi.GameResult(failures=[gi.Failure(f"tests/smoke_tests/run_{game}.sh", "smoke", "")])
+               for game in STEAM_GAMES}
+
+    assert gi.widespread_category(results) == "smoke"
+    assert [a.key for a in gi.plan_actions(results, {}, "RUN", ROOT, max_new=15)] == ["summary"]
+
+
+def test_the_real_weekly_routing_manifest_reads_as_a_full_run(tmp_path):
+    from ci_game_test_routing import build_outputs_for_event
+
+    outputs = build_outputs_for_event("schedule", "", "", repo_root=ROOT)
+    manifest = tmp_path / "ci-routing.json"
+    # Written exactly as scripts/ci_game_test_routing.py main() writes it.
+    manifest.write_text(gi.json.dumps({"schema_version": 1, "outputs": outputs}) + "\n", encoding="utf-8")
+    artifacts = tmp_path / "artifacts"
+    artifacts.mkdir()
+    write_integration(artifacts, "integration-results-standard-x", [case("warbandserver")])
+
+    complete, reason = gi.run_is_complete(artifacts, manifest, gi.collect_results(artifacts))
+
+    assert outputs["game_test_mode"] == "all"
+    assert not complete and "expected result artifact(s) are missing" in reason
+
+
+def test_a_secondary_rate_limit_without_headers_waits_a_minute(monkeypatch):
+    waits = []
+    replies = iter([gi.urllib.error.HTTPError("u", 403, "You have exceeded a secondary rate limit", {}, None)])
+
+    def fake_urlopen(request, timeout):
+        reply = next(replies, None)
+        if reply is None:
+            raise gi.urllib.error.HTTPError("u", 404, "Not Found", {}, None)
+        raise reply
+
+    monkeypatch.setattr(gi.urllib.request, "urlopen", fake_urlopen)
+    github = gi.GitHub("o/r", "token", sleep=waits.append)
+
+    try:
+        github.request("GET", "/issues")
+    except gi.urllib.error.HTTPError as exc:
+        assert exc.code == 404
+    assert waits == [60]

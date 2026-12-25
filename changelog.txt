@@ -6,6 +6,9 @@ server support, CI, packaging, or workflow defaults.
 Historical detail lives in git history. Keep this file focused on release-facing notes and
  high-level milestones.
 
+2026-12-25
+- CI: when the weekly full-fleet run finishes, a new workflow keeps one `game-check` GitHub issue per failing game server (failed tests, first failure message, likely area and a re-run command), comments once per run while it still fails, closes it once every test file for the game passes in a complete run, and keeps one summary issue; at most 15 new issues per run, and a cause hitting many games at once (such as SteamCMD unable to reach Steam) is listed only in the summary. The weekly scheduled run now has its own concurrency group, so a manual run on master can no longer cancel it.
+
 2026-12-22
 - CI: the frozen delegated-control check installs the hash-locked update verifier before building, since every frozen binary now bundles it.
 - Self-update: refuse to install an authenticated release that is not strictly newer than the running build on Linux and macOS too, so a development or CI build can no longer replace itself with an older release.

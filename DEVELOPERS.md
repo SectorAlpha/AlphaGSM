@@ -1198,6 +1198,44 @@ Missing or malformed recheck collector output remains a blocking error and
 retains the original required-job diagnostics.
 Scheduled and merge-group runs exercise broad coverage beyond PR routing.
 
+#### Weekly game failure issues
+
+The `AlphaGSM PR` workflow also runs every Monday at 04:00 UTC on `master`,
+testing every game. When that scheduled run finishes,
+`.github/workflows/game-failure-issues.yml` runs
+`scripts/ci_game_failure_issues.py` on its results and keeps the issue board
+current, so a failing game can be picked up later by a person or an agent:
+
+- each failing game gets one issue labelled `game-check`, with the failed
+  tests, the first failure message, a likely area (`steamcmd`, `download`,
+  `query`, `start`, `setup`, `smoke` or `other`), where to look, and the
+  `gh workflow run` command that re-runs only that game from a branch;
+- a game that still fails gets one comment per weekly run, and its issue is
+  closed once every one of its test files reported with no failures and at
+  least one pass (a game that only skipped stays open);
+- one summary issue lists every failing game and is closed when all pass;
+- at most 15 new game issues are opened per run;
+- when one cause hits 10 or more games and at least half of the failures,
+  for example SteamCMD unable to reach Steam, it is treated as the CI
+  environment: those games appear only in the summary.
+
+Nothing is closed and the summary is left alone unless the run is shown to be
+complete: only finished, uncancelled scheduled runs are read, the run's routing
+manifest must say every game was selected, every expected result artifact must
+be present, and every report must parse. GitHub writes are paced and rate
+limits retried; one failed request is reported without stopping the rest.
+The scheduled run has its own concurrency group, so a manual run on `master`
+cannot cancel it.
+
+Issues are matched by a hidden `<!-- alphagsm-game-check: <name> -->` marker,
+so renaming an issue is safe; if two open issues carry the same marker, the
+older one is used. The reporter is a separate workflow because
+`unittest.yaml` is also called by `release.yml`, whose token cannot write
+issues. To report on a finished scheduled run again, start the workflow by hand with
+its `run_id`; comments already posted for that run are not repeated.
+Preview without touching GitHub:
+`python3 scripts/ci_game_failure_issues.py <artifacts> --run-url <url> --dry-run`.
+
 ### State and process ownership
 
 Local CLI commands acquire a per-server lock before constructing `Server`, so

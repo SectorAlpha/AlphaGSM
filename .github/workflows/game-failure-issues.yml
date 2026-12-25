@@ -1,0 +1,81 @@
+name: Weekly game failure issues
+
+# The weekly scheduled run of "AlphaGSM PR" installs, starts and queries every
+# game server. When it finishes, keep one GitHub issue per failing game so the
+# failure can be picked up later. This lives in its own workflow because
+# unittest.yaml is also called by release.yml, whose token cannot write issues.
+on:
+  workflow_run:
+    workflows: ["AlphaGSM PR"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: ID of a finished scheduled "AlphaGSM PR" run on this repository to report on again
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: game-failure-issues
+  cancel-in-progress: false
+
+jobs:
+  report:
+    if: >-
+      github.repository == 'SectorAlpha/AlphaGSM' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.event == 'schedule' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        contains(fromJSON('["success","failure"]'), github.event.workflow_run.conclusion)))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    env:
+      SOURCE_RUN_ID: ${{ github.event_name == 'workflow_dispatch' && inputs.run_id || github.event.workflow_run.id }}
+    steps:
+      - name: Checkout AlphaGSM code
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check the source run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          case "$SOURCE_RUN_ID" in ''|*[!0-9]*) echo "run_id must be a number" >&2; exit 1;; esac
+          run=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${SOURCE_RUN_ID}" \
+            --jq '[.name, .head_repository.full_name, .event, .status, .conclusion] | join("|")')
+          # Only a finished, uncancelled scheduled run from this repository is a full weekly result.
+          case "$run" in
+            "AlphaGSM PR|${GITHUB_REPOSITORY}|schedule|completed|success" | \
+            "AlphaGSM PR|${GITHUB_REPOSITORY}|schedule|completed|failure") ;;
+            *) echo "Run ${SOURCE_RUN_ID} is not a finished scheduled AlphaGSM PR run from this repository: $run" >&2
+               exit 1;;
+          esac
+      - name: Download game test results
+        uses: actions/download-artifact@v4
+        with:
+          run-id: ${{ env.SOURCE_RUN_ID }}
+          github-token: ${{ github.token }}
+          pattern: "*-results-*"
+          path: artifacts
+          merge-multiple: false
+      - name: Download routing manifest
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          run-id: ${{ env.SOURCE_RUN_ID }}
+          github-token: ${{ github.token }}
+          name: ci-routing-manifest
+          path: ci-metadata
+      - name: File, update and close game failure issues
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ env.SOURCE_RUN_ID }}
+        run: >-
+          python3 scripts/ci_game_failure_issues.py artifacts
+          --run-url "$RUN_URL" --routing ci-metadata/ci-routing.json

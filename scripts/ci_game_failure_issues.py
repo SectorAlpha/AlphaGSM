@@ -1,0 +1,545 @@
+#!/usr/bin/env python3
+"""File GitHub issues for game servers that failed the weekly CI run.
+
+The weekly scheduled run of the PR workflow installs, starts and queries every
+game server. This script reads that run's smoke and integration artifacts and
+keeps one open issue per failing game, so the failure can be picked up later
+(for example when a game's download or version lookup has changed):
+
+* a game that fails and has no open issue gets a new one (at most
+  ``--max-new`` per run, so a widespread outage cannot flood the board);
+* a game that fails again gets a comment on its open issue (once per run);
+* a game whose every test file reported this run, with no failures and at least
+  one pass, gets its issue closed;
+* one summary issue lists every failing game and is closed when all pass.
+
+Nothing is closed and the summary is left alone unless the run is known to be
+complete: the routing manifest says every game was selected, every expected
+result artifact is present, and every report could be read.
+
+When one cause hits many games at once (``WIDESPREAD_MIN_GAMES`` or more, and at
+least half of the failing games), it is almost always the CI environment, such
+as SteamCMD being unable to reach Steam, rather than each game. Games failing
+only for that cause are listed in the summary issue instead of getting issues of
+their own. Only test files named after a game module get per-game issues.
+
+Issues are found again by a hidden marker in their body, not by title.
+"""
+from __future__ import annotations
+
+import argparse
+from dataclasses import dataclass, field
+import json
+import os
+from pathlib import Path
+import re
+import sys
+import time
+import urllib.error
+import urllib.request
+import xml.etree.ElementTree as ET
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from collect_integration_rechecks import (  # noqa: E402
+    pytest_nodeid_from_testcase, read_manifest, runtime_backend_from_artifact)
+
+LABEL = "game-check"
+LABEL_COLOR = "d93f0b"
+MARKER = "<!-- alphagsm-game-check: {key} -->"
+MARKER_RE = re.compile(r"<!-- alphagsm-game-check: ([A-Za-z0-9_.-]+) -->")
+SUMMARY_KEY = "summary"
+EXCERPT_LIMIT = 1500
+WIDESPREAD_MIN_GAMES = 10
+WRITE_PAUSE_SECONDS = 1.0
+RETRY_LIMIT = 3
+SMOKE_RE = re.compile(r"^tests/smoke_tests/run_([A-Za-z0-9_]+)\.sh$")
+INTEGRATION_RE = re.compile(r"^tests/integration_tests/test_([A-Za-z0-9_]+)\.py$")
+RECHECK_RE = re.compile(r"^integration-recheck-results-(.+)-\d+$")
+ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+TOKEN_RE = re.compile(r"\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b")
+UNSAFE_NAME_RE = re.compile(r"[^A-Za-z0-9_./:\[\]=,+-]")
+# Test names whose game module lives under a different name.
+MODULE_ALIASES = {"tf2": "teamfortress2", "tf2_mods": "teamfortress2"}
+
+# Ordered: the first category whose pattern matches a failure message wins.
+CATEGORIES = (
+    ("steamcmd", re.compile(r"steamcmd|state is 0x|Missing configuration|No subscription|Try another CM", re.I),
+     "SteamCMD could not install or update the server. Check the app id, platform, branch and whether "
+     "the app still allows anonymous download."),
+    ("download", re.compile(r"download|HTTP Error|urlopen|Connection refused|\b40[34]\b|checksum|sha256", re.I),
+     "A download failed. Check whether the release URL, version lookup or file name has changed upstream."),
+    ("query", re.compile(r"query|a2s|port is open|wait_for_(tcp|udp)|respond|protocol", re.I),
+     "The server installed but did not answer a query. Check its ports, query protocol and start arguments."),
+    ("start", re.compile(r"\bstart\b|exited|isn't running|not running|crash", re.I),
+     "The server installed but did not stay running. Check its last log lines and start command."),
+    ("setup", re.compile(r"setup", re.I),
+     "Setup failed. Check the module's configure and install steps."),
+)
+SMOKE_ONLY_HINT = "Only the smoke test failed; its output is in the run's smoke job log."
+OTHER_HINT = "Read the failure output and the module's code to find the cause."
+
+
+@dataclass
+class Failure:
+    test: str
+    backend: str
+    message: str
+
+
+@dataclass
+class GameResult:
+    failures: list[Failure] = field(default_factory=list)
+    passed: int = 0
+    skipped: int = 0
+    seen: set[str] = field(default_factory=set)  # test files that reported this run
+
+
+@dataclass
+class Collection:
+    results: dict[str, GameResult]
+    problems: list[str]  # unreadable reports; any problem means the run is incomplete
+
+
+def _game(results: dict[str, GameResult], key: str) -> GameResult:
+    return results.setdefault(key, GameResult())
+
+
+def clean_excerpt(text: str, limit: int = EXCERPT_LIMIT) -> str:
+    """Return log text that is safe to paste into a Markdown code block."""
+    text = ANSI_RE.sub("", text).replace("\r", "\n")
+    text = TOKEN_RE.sub("[redacted]", text)
+    text = text.replace("```", "'''")
+    lines = [line.rstrip() for line in text.splitlines() if line.strip()]
+    text = "\n".join(lines)
+    if len(text) > limit:
+        text = text[:limit].rstrip() + "\n[...]"
+    return text
+
+
+def safe_name(text: str) -> str:
+    """Return a test name that cannot break out of inline code or mention anyone."""
+    return UNSAFE_NAME_RE.sub("_", text)[:200]
+
+
+def categorize(messages: list[str]) -> tuple[str, str]:
+    """Classify by the failure messages only, never the traceback's source lines."""
+    joined = "\n".join(messages)
+    if not joined.strip():
+        return "smoke", SMOKE_ONLY_HINT
+    for name, pattern, hint in CATEGORIES:
+        if pattern.search(joined):
+            return name, hint
+    return "other", OTHER_HINT
+
+
+def game_category(result: GameResult) -> str:
+    return categorize([failure.message for failure in result.failures])[0]
+
+
+def widespread_category(failing: dict[str, GameResult]) -> str | None:
+    """Return the cause that hit too many games at once to be each game's fault."""
+    counts: dict[str, int] = {}
+    for result in failing.values():
+        category = game_category(result)
+        counts[category] = counts.get(category, 0) + 1
+    for category, count in counts.items():
+        if category != "other" and count >= WIDESPREAD_MIN_GAMES and count * 2 >= len(failing):
+            return category
+    return None
+
+
+def _cases(path: Path, problems: list[str]) -> list[ET.Element]:
+    """Return a report's testcases; a broken report is recorded as a problem."""
+    try:
+        return list(ET.parse(path).getroot().iter("testcase"))
+    except (OSError, ET.ParseError) as exc:
+        problems.append(f"unreadable report {path}: {exc}")
+        print(f"Warning: skipping unreadable report {path}: {exc}")
+        return []
+
+
+def collect_results(artifacts: Path) -> Collection:
+    """Group smoke and integration outcomes by game, ignoring recovered flakes."""
+    results: dict[str, GameResult] = {}
+    problems: list[str] = []
+    recovered: set[tuple[str, str]] = set()
+    for report in sorted(artifacts.glob("integration-recheck-results-*/recheck-results.xml")):
+        match = RECHECK_RE.match(report.parent.name)
+        if not match:
+            continue
+        for case in _cases(report, problems):
+            if not any(case.find(tag) is not None for tag in ("failure", "error", "skipped")):
+                recovered.add((match.group(1), pytest_nodeid_from_testcase(case)))
+
+    for path in sorted(artifacts.glob("smoke-results-*/smoke-results.txt")):
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            status, _, script = line.partition(": ")
+            script = script.strip()
+            match = SMOKE_RE.match(script)
+            if not match:
+                continue
+            game = _game(results, match.group(1))
+            game.seen.add(script)
+            if status == "FAILED":
+                game.failures.append(Failure(script, "smoke", ""))
+            elif status == "PASSED":
+                game.passed += 1
+            else:
+                game.skipped += 1
+
+    for path in sorted(artifacts.glob("integration-results-*/results.xml")):
+        artifact = path.parent.name
+        backend = runtime_backend_from_artifact(artifact)
+        for case in _cases(path, problems):
+            nodeid = pytest_nodeid_from_testcase(case)
+            test_file = nodeid.split("::")[0]
+            match = INTEGRATION_RE.match(test_file)
+            if not match:
+                continue
+            game = _game(results, match.group(1))
+            game.seen.add(test_file)
+            problem = case.find("failure")
+            if problem is None:
+                problem = case.find("error")
+            if problem is not None and (artifact, nodeid) not in recovered:
+                game.failures.append(Failure(nodeid, backend, problem.get("message") or ""))
+            elif problem is not None or case.find("skipped") is None:
+                game.passed += 1
+            else:
+                game.skipped += 1
+    return Collection(results, problems)
+
+
+def missing_artifacts(artifacts: Path, routing: dict) -> list[str]:
+    """Return expected result artifacts that the run did not produce."""
+    missing = []
+    for kind, filename in (("smoke", "smoke-results.txt"), ("integration", "results.xml")):
+        for runner_class in ("standard", "heavy"):
+            matrix = routing.get(f"{kind}_{runner_class}_matrix") or '{"include": []}'
+            for row in json.loads(matrix).get("include", []):
+                name = f"{kind}-results-{runner_class}-{row['label']}"
+                if not (artifacts / name / filename).is_file():
+                    missing.append(name)
+    return missing
+
+
+def module_paths(root: Path, game: str) -> list[str]:
+    base = MODULE_ALIASES.get(game, game)
+    found = []
+    for name in (base, base.replace("_", "/", 1)):
+        for path in (root / "src/gamemodules" / name, root / "src/gamemodules" / f"{name}.py"):
+            if path.exists():
+                found.append(path.relative_to(root).as_posix())
+    return sorted(set(found))
+
+
+def test_paths(root: Path, game: str) -> list[str]:
+    paths = [f"tests/integration_tests/test_{game}.py", f"tests/smoke_tests/run_{game}.sh"]
+    return [path for path in paths if (root / path).exists()]
+
+
+def game_issue_body(game: str, result: GameResult, run_url: str, root: Path) -> str:
+    category, hint = categorize([failure.message for failure in result.failures])
+    tests = test_paths(root, game)
+    lines = [
+        MARKER.format(key=game),
+        f"The weekly CI run found that **{game}** failed. ([run]({run_url}))",
+        "",
+        f"**Likely area:** {category}. {hint}",
+        "",
+        "**Failed tests:**",
+    ]
+    lines += [f"- `{safe_name(failure.test)}` ({failure.backend})" for failure in result.failures]
+    excerpts = [failure for failure in result.failures if failure.message.strip()]
+    if excerpts:
+        lines += ["", "**First failure message:**", "", "```text", clean_excerpt(excerpts[0].message), "```"]
+    paths = module_paths(root, game)
+    lines += ["", "**Where to look:**"]
+    lines += [f"- `{path}`" for path in paths] or ["- (no module path found for this test name)"]
+    lines += [f"- `{path}`" for path in tests]
+    if tests:
+        lines += [
+            "",
+            "**Re-run only this game in CI** (from a branch, so the weekly run on `master` is not interrupted):",
+            "",
+            "```sh",
+            "gh workflow run unittest.yaml --repo SectorAlpha/AlphaGSM --ref <your-branch> "
+            f'-f game_test_paths="{" ".join(tests)}"',
+            "```",
+        ]
+    lines += [
+        "",
+        "Before changing the module, read `AGENTS.md` (Server Enablement Goal and Integration Test Timeout "
+        "Policy) and update `docs/TEST_STATUS.md` with the result.",
+        "",
+        "This issue was filed by the weekly game check. It gets a comment each week the game still fails "
+        "and is closed automatically once all of its tests pass again.",
+    ]
+    return "\n".join(lines)
+
+
+def summary_body(failing: dict[str, GameResult], tested: int, run_url: str, issues: dict[str, int],
+                 root: Path) -> str:
+    widespread = widespread_category(failing)
+    lines = [
+        MARKER.format(key=SUMMARY_KEY),
+        f"The weekly CI run found **{len(failing)} of {tested}** tested game servers failing. ([run]({run_url}))",
+    ]
+    if widespread:
+        hint = SMOKE_ONLY_HINT if widespread == "smoke" else next(
+            text for name, _, text in CATEGORIES if name == widespread)
+        count = sum(1 for result in failing.values() if game_category(result) == widespread)
+        lines += [
+            "",
+            f"**{count} games failed for the same cause ({widespread}).** That many at once usually means the CI "
+            f"environment rather than each game, so those games get no issues of their own. {hint} "
+            "Look at one of them first; if it is the environment, fix that rather than each game.",
+        ]
+    lines += ["", "| Game | Likely area | Failed tests | Issue |", "| --- | --- | --- | --- |"]
+    for game in sorted(failing):
+        category = game_category(failing[game])
+        if game in issues:
+            issue = f"#{issues[game]}"
+        elif category == widespread:
+            issue = "widespread cause, see above"
+        elif not module_paths(root, game):
+            issue = "not a game module"
+        else:
+            issue = "not filed yet (weekly cap)"
+        lines.append(f"| {game} | {category} | {len(failing[game].failures)} | {issue} |")
+    lines += ["", "This summary is updated by every weekly game check and closed when every game passes."]
+    return "\n".join(lines)
+
+
+@dataclass
+class Action:
+    kind: str  # create, comment, close, update
+    key: str
+    title: str = ""
+    body: str = ""
+    number: int | None = None
+
+
+def _fixed(root: Path, game: str, result: GameResult | None) -> bool:
+    """True when every test file for the game reported, none failed and one passed."""
+    if result is None or result.failures or not result.passed:
+        return False
+    return all(path in result.seen for path in test_paths(root, game))
+
+
+def plan_actions(
+    results: dict[str, GameResult],
+    open_issues: dict[str, int],
+    run_url: str,
+    root: Path,
+    max_new: int,
+    complete: bool = True,
+) -> list[Action]:
+    """Decide which issues to open, comment on and close. Pure: no network.
+
+    ``complete=False`` is for runs that did not test every game, or whose
+    results are partly missing: games still get filed and commented on, but
+    nothing is closed and the fleet-wide summary issue is left alone.
+    """
+    failing = {game: result for game, result in results.items() if result.failures}
+    tested = sum(1 for result in results.values() if result.failures or result.passed)
+    widespread = widespread_category(failing)
+    actions: list[Action] = []
+    created = 0
+    for game in sorted(failing):
+        category = game_category(failing[game])
+        if category == widespread or not module_paths(root, game):
+            continue  # listed in the summary issue instead
+        body = game_issue_body(game, failing[game], run_url, root)
+        if game in open_issues:
+            actions.append(Action("comment", game, body=body, number=open_issues[game]))
+        elif created < max_new:
+            created += 1
+            actions.append(Action("create", game, title=f"Weekly game check: {game} fails ({category})", body=body))
+    if not complete:
+        return actions
+    for game, number in sorted(open_issues.items()):
+        if game != SUMMARY_KEY and _fixed(root, game, results.get(game)):
+            actions.append(Action("close", game, number=number,
+                                  body=f"All tests for **{game}** passed in the weekly run ({run_url}). Closing."))
+    if failing:
+        title = f"Weekly game check: {len(failing)} of {tested} game servers failing"
+        if SUMMARY_KEY in open_issues:
+            actions.append(Action("update", SUMMARY_KEY, title=title, number=open_issues[SUMMARY_KEY]))
+        else:
+            actions.append(Action("create", SUMMARY_KEY, title=title))
+    elif SUMMARY_KEY in open_issues:
+        actions.append(Action("close", SUMMARY_KEY, number=open_issues[SUMMARY_KEY],
+                              body=f"Every tested game server passed in {run_url}. Closing."))
+    return actions
+
+
+class GitHub:
+    def __init__(self, repo: str, token: str, api: str = "https://api.github.com", sleep=time.sleep):
+        self.repo, self.token, self.api, self.sleep = repo, token, api.rstrip("/"), sleep
+
+    def request(self, method: str, path: str, payload: dict | None = None):
+        """Send one request, pausing between writes and retrying rate limits."""
+        data = None if payload is None else json.dumps(payload).encode()
+        if method != "GET":
+            self.sleep(WRITE_PAUSE_SECONDS)  # stay under GitHub's content-creation limits
+        for attempt in range(RETRY_LIMIT + 1):
+            request = urllib.request.Request(
+                f"{self.api}/repos/{self.repo}{path}", data=data, method=method,
+                headers={"Authorization": f"Bearer {self.token}", "Accept": "application/vnd.github+json",
+                         "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "alphagsm-game-check"})
+            try:
+                with urllib.request.urlopen(request, timeout=30) as response:
+                    body = response.read()
+                return json.loads(body) if body else None
+            except urllib.error.HTTPError as exc:
+                retry_after = exc.headers.get("Retry-After") if exc.headers else None
+                limited = exc.code == 429 or (exc.code == 403 and (
+                    retry_after or exc.headers.get("X-RateLimit-Remaining") == "0"
+                    or "rate limit" in (exc.reason or "").lower()))
+                if not limited or attempt == RETRY_LIMIT:
+                    raise
+                # GitHub asks for at least a minute when it gives no usable wait.
+                wait = int(retry_after) if retry_after and retry_after.isdigit() else 60
+                self.sleep(min(max(wait, 1), 300))
+        return None
+
+    def ensure_label(self) -> None:
+        try:
+            self.request("POST", "/labels", {"name": LABEL, "color": LABEL_COLOR,
+                                             "description": "Found by the weekly game server check"})
+        except urllib.error.HTTPError as exc:
+            if exc.code != 422:  # 422: the label already exists
+                raise
+
+    def open_issues(self) -> dict[str, int]:
+        """Map each marker to its oldest open issue."""
+        found: dict[str, int] = {}
+        page = 1
+        while True:
+            issues = self.request("GET", f"/issues?labels={LABEL}&state=open&per_page=100&page={page}")
+            for issue in issues:
+                match = MARKER_RE.search(issue.get("body") or "")
+                if match and "pull_request" not in issue:
+                    key = match.group(1)
+                    found[key] = min(found.get(key, issue["number"]), issue["number"])
+            if len(issues) < 100:
+                return found
+            page += 1
+
+    def has_comment_with(self, number: int, text: str) -> bool:
+        page = 1
+        while True:
+            comments = self.request("GET", f"/issues/{number}/comments?per_page=100&page={page}")
+            if any(text in (comment.get("body") or "") for comment in comments):
+                return True
+            if len(comments) < 100:
+                return False
+            page += 1
+
+
+def apply_actions(github, actions: list[Action], results: dict[str, GameResult], run_url: str,
+                  root: Path) -> int:
+    """Apply the plan; one failed request does not stop the rest. Returns the error count."""
+    numbers = github.open_issues()
+    summary = None
+    errors = 0
+    for action in actions:
+        if action.key == SUMMARY_KEY and action.kind in ("create", "update"):
+            summary = action
+            continue
+        try:
+            if action.kind == "create":
+                issue = github.request("POST", "/issues",
+                                       {"title": action.title, "body": action.body, "labels": [LABEL]})
+                numbers[action.key] = issue["number"]
+            elif action.kind == "comment":
+                if github.has_comment_with(action.number, run_url):
+                    print(f"skip: {action.key} #{action.number} already has this run")
+                    continue
+                github.request("POST", f"/issues/{action.number}/comments", {"body": action.body})
+            elif action.kind == "close":
+                github.request("POST", f"/issues/{action.number}/comments", {"body": action.body})
+                github.request("PATCH", f"/issues/{action.number}", {"state": "closed", "state_reason": "completed"})
+            print(f"{action.kind}: {action.key}" + (f" #{action.number}" if action.number else ""))
+        except (urllib.error.URLError, OSError, KeyError, TypeError) as exc:
+            errors += 1
+            print(f"Error: {action.kind} {action.key} failed: {exc}")
+    if summary is not None:
+        failing = {game: result for game, result in results.items() if result.failures}
+        tested = sum(1 for result in results.values() if result.failures or result.passed)
+        body = summary_body(failing, tested, run_url, numbers, root)
+        try:
+            if summary.kind == "update":
+                github.request("PATCH", f"/issues/{summary.number}", {"title": summary.title, "body": body})
+            else:
+                github.request("POST", "/issues", {"title": summary.title, "body": body, "labels": [LABEL]})
+            print(f"{summary.kind}: {SUMMARY_KEY}")
+        except (urllib.error.URLError, OSError) as exc:
+            errors += 1
+            print(f"Error: {summary.kind} summary failed: {exc}")
+    return errors
+
+
+def run_is_complete(artifacts: Path, routing_path: Path | None, collection: Collection) -> tuple[bool, str]:
+    """Return whether closes and summary changes are safe for this run, and why not."""
+    if routing_path is None or not routing_path.is_file():
+        return False, "no routing manifest, so the run can't be shown to cover every game"
+    try:
+        routing = read_manifest(routing_path)
+    except (OSError, ValueError) as exc:
+        return False, f"unreadable routing manifest: {exc}"
+    mode = routing.get("game_test_mode")
+    if mode != "all":
+        return False, f"the run tested only some games ({mode})"
+    missing = missing_artifacts(artifacts, routing)
+    if missing:
+        return False, f"{len(missing)} expected result artifact(s) are missing, for example {missing[0]}"
+    if collection.problems:
+        return False, collection.problems[0]
+    return True, ""
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("artifacts", type=Path)
+    parser.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", ""))
+    parser.add_argument("--run-url", required=True)
+    parser.add_argument("--max-new", type=int, default=15)
+    parser.add_argument("--routing", type=Path,
+                        help="the run's ci-routing.json; without it nothing is closed and the summary is left alone")
+    parser.add_argument("--dry-run", action="store_true", help="print the planned actions without calling GitHub")
+    args = parser.parse_args(argv)
+    root = Path(__file__).resolve().parents[1]
+    if args.routing and args.routing.is_file():
+        try:
+            mode = read_manifest(args.routing).get("game_test_mode")
+        except (OSError, ValueError):
+            mode = None
+        if mode == "skip":
+            print("The run tested no games; filing nothing.")
+            return 0
+    collection = collect_results(args.artifacts)
+    if not collection.results:
+        print("No game results found; filing nothing.")
+        return 0
+    complete, reason = run_is_complete(args.artifacts, args.routing, collection)
+    if not complete:
+        print(f"Not closing issues or touching the summary: {reason}.")
+    failing = sorted(game for game, result in collection.results.items() if result.failures)
+    print(f"{len(failing)} failing game(s): {' '.join(failing) or '-'}")
+    if args.dry_run:
+        for action in plan_actions(collection.results, {}, args.run_url, root, args.max_new, complete):
+            print(f"would {action.kind}: {action.key} {action.title}".rstrip())
+        return 0
+    token = os.environ.get("GITHUB_TOKEN", "")
+    if not token or not args.repo:
+        parser.error("GITHUB_TOKEN and --repo (or GITHUB_REPOSITORY) are required unless --dry-run")
+    github = GitHub(args.repo, token)
+    github.ensure_label()
+    actions = plan_actions(collection.results, github.open_issues(), args.run_url, root, args.max_new, complete)
+    return 1 if apply_actions(github, actions, collection.results, args.run_url, root) else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
