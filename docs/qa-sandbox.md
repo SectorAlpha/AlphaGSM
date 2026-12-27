@@ -79,6 +79,10 @@ B, narrower grants cannot widen authority, and revoked log streams close promptl
 
 ## Windows native client flow
 
+Testers without Python should use the PowerShell
+[Windows Sandbox kit](../qa/windows/README.md): a ready `.wsb` file plus scripts
+that check, install and test a build and write results to one folder.
+
 Put **only** the approved signed installer in a dedicated input folder. Do not
 share your Downloads folder, user profile, SSH directory or a folder containing
 credentials. Generate the profile:
