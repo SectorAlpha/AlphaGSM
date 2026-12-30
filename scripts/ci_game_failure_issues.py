@@ -30,6 +30,7 @@ from __future__ import annotations
 import argparse
 from dataclasses import dataclass, field
 import json
+import itertools
 import os
 from pathlib import Path
 import re
@@ -41,7 +42,7 @@ import xml.etree.ElementTree as ET
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from collect_integration_rechecks import (  # noqa: E402
-    pytest_nodeid_from_testcase, read_manifest, runtime_backend_from_artifact)
+    pytest_nodeid_from_testcase, runtime_backend_from_artifact)
 
 LABEL = "game-check"
 LABEL_COLOR = "d93f0b"
@@ -52,6 +53,10 @@ EXCERPT_LIMIT = 1500
 WIDESPREAD_MIN_GAMES = 10
 WRITE_PAUSE_SECONDS = 1.0
 RETRY_LIMIT = 3
+MAX_REPORT_BYTES = 16 * 1024 * 1024
+MAX_REPORT_CASES = 50000
+MAX_REPORT_FILES = 2000
+MAX_BODY_CHARS = 60000
 SMOKE_RE = re.compile(r"^tests/smoke_tests/run_([A-Za-z0-9_]+)\.sh$")
 INTEGRATION_RE = re.compile(r"^tests/integration_tests/test_([A-Za-z0-9_]+)\.py$")
 RECHECK_RE = re.compile(r"^integration-recheck-results-(.+)-\d+$")
@@ -98,6 +103,7 @@ class GameResult:
 class Collection:
     results: dict[str, GameResult]
     problems: list[str]  # unreadable reports; any problem means the run is incomplete
+    reported_files: dict[str, set[str]] = field(default_factory=dict)
 
 
 def _game(results: dict[str, GameResult], key: str) -> GameResult:
@@ -148,13 +154,80 @@ def widespread_category(failing: dict[str, GameResult]) -> str | None:
     return None
 
 
-def _cases(path: Path, problems: list[str]) -> list[ET.Element]:
-    """Return a report's testcases; a broken report is recorded as a problem."""
+def _read_report(path: Path, problems: list[str]) -> bytes | None:
+    """Bound reads before decoding/parsing, without echoing untrusted paths/errors."""
     try:
-        return list(ET.parse(path).getroot().iter("testcase"))
-    except (OSError, ET.ParseError) as exc:
-        problems.append(f"unreadable report {path}: {exc}")
-        print(f"Warning: skipping unreadable report {path}: {exc}")
+        with path.open("rb") as source:
+            data = source.read(MAX_REPORT_BYTES + 1)
+        if len(data) > MAX_REPORT_BYTES:
+            raise ValueError("report byte budget exceeded")
+        return data
+    except (OSError, ValueError):
+        problems.append("unreadable report: rejected input")
+        print("Warning: skipping unreadable report: rejected input")
+        return None
+
+
+def read_manifest(path: Path) -> dict:
+    """Bound metadata just as strictly as the result artifacts it authorizes."""
+    data = _read_report(path, [])
+    if data is None:
+        raise ValueError("invalid routing input")
+    manifest = json.loads(data)
+    if (not isinstance(manifest, dict) or manifest.get("schema_version") != 1
+            or not isinstance(manifest.get("outputs"), dict)):
+        raise ValueError("invalid routing manifest")
+    outputs = manifest["outputs"]
+    rows = selections = 0
+    for kind, field_name in (("smoke", "scripts"), ("integration", "files")):
+        for runner_class in ("standard", "heavy"):
+            matrix = json.loads(outputs.get(f"{kind}_{runner_class}_matrix", '{"include": []}'))
+            if not isinstance(matrix, dict) or not isinstance(matrix.get("include"), list):
+                raise ValueError("invalid routing matrix")
+            rows += len(matrix["include"])
+            if rows > MAX_REPORT_FILES:
+                raise ValueError("routing row budget exceeded")
+            for row in matrix["include"]:
+                if (not isinstance(row, dict) or not isinstance(row.get("label"), str)
+                        or not re.fullmatch(r"[A-Za-z0-9_-]{1,200}", row["label"])):
+                    raise ValueError("invalid routing row")
+                files = row.get(field_name, "")
+                if not isinstance(files, str):
+                    raise ValueError("invalid selection metadata")
+                selections += len(files.split())
+                if selections > MAX_REPORT_CASES:
+                    raise ValueError("routing selection budget exceeded")
+    return outputs
+
+
+def _cases(path: Path, problems: list[str]) -> list[ET.Element]:
+    """Reject a whole report when malformed, inconsistent or over budget."""
+    data = _read_report(path, problems)
+    if data is None:
+        return []
+    try:
+        if b"<!DOCTYPE" in data.upper() or b"<!ENTITY" in data.upper():
+            raise ValueError("DTD is not permitted")
+        root = ET.fromstring(data)
+        cases = list(root.iter("testcase"))
+        if not cases or len(cases) > MAX_REPORT_CASES:
+            raise ValueError("invalid case count")
+        identities = [pytest_nodeid_from_testcase(case) for case in cases]
+        if len(set(identities)) != len(identities):
+            raise ValueError("duplicate testcase identities")
+        for suite in root.iter():
+            if suite.tag not in ("testsuite", "testsuites"):
+                continue
+            children = list(suite.iter("testcase"))
+            counts = {"tests": len(children)}
+            for counter, tag in (("failures", "failure"), ("errors", "error"), ("skipped", "skipped")):
+                counts[counter] = sum(case.find(tag) is not None for case in children)
+            if any(int(suite.attrib[key]) != count for key, count in counts.items() if key in suite.attrib):
+                raise ValueError("declared count differs")
+        return cases
+    except (ET.ParseError, ValueError):
+        problems.append("unreadable report: invalid or incomplete XML")
+        print("Warning: skipping unreadable report: invalid or incomplete XML")
         return []
 
 
@@ -163,7 +236,14 @@ def collect_results(artifacts: Path) -> Collection:
     results: dict[str, GameResult] = {}
     problems: list[str] = []
     recovered: set[tuple[str, str]] = set()
-    for report in sorted(artifacts.glob("integration-recheck-results-*/recheck-results.xml")):
+    reported_files: dict[str, set[str]] = {}
+    patterns = ("integration-recheck-results-*/recheck-results.xml",
+                "smoke-results-*/smoke-results.txt", "integration-results-*/results.xml")
+    reports = list(itertools.islice(itertools.chain.from_iterable(
+        artifacts.glob(pattern) for pattern in patterns), MAX_REPORT_FILES + 1))
+    if len(reports) > MAX_REPORT_FILES:
+        return Collection({}, ["report count budget exceeded"])
+    for report in sorted(path for path in reports if path.name == "recheck-results.xml"):
         match = RECHECK_RE.match(report.parent.name)
         if not match:
             continue
@@ -171,13 +251,25 @@ def collect_results(artifacts: Path) -> Collection:
             if not any(case.find(tag) is not None for tag in ("failure", "error", "skipped")):
                 recovered.add((match.group(1), pytest_nodeid_from_testcase(case)))
 
-    for path in sorted(artifacts.glob("smoke-results-*/smoke-results.txt")):
-        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+    for path in sorted(path for path in reports if path.name == "smoke-results.txt"):
+        data = _read_report(path, problems)
+        if data is None:
+            continue
+        lines = data.decode("utf-8", errors="replace").splitlines()
+        if not lines or len(lines) > MAX_REPORT_CASES:
+            problems.append("invalid smoke report case count")
+            continue
+        seen = reported_files.setdefault(path.parent.name, set())
+        for line in lines:
             status, _, script = line.partition(": ")
             script = script.strip()
             match = SMOKE_RE.match(script)
             if not match:
                 continue
+            if status not in ("FAILED", "PASSED", "SKIPPED") or script in seen:
+                problems.append("invalid or duplicate smoke result")
+                continue
+            seen.add(script)
             game = _game(results, match.group(1))
             game.seen.add(script)
             if status == "FAILED":
@@ -187,12 +279,14 @@ def collect_results(artifacts: Path) -> Collection:
             else:
                 game.skipped += 1
 
-    for path in sorted(artifacts.glob("integration-results-*/results.xml")):
+    for path in sorted(path for path in reports if path.name == "results.xml"):
         artifact = path.parent.name
         backend = runtime_backend_from_artifact(artifact)
+        seen = reported_files.setdefault(artifact, set())
         for case in _cases(path, problems):
             nodeid = pytest_nodeid_from_testcase(case)
             test_file = nodeid.split("::")[0]
+            seen.add(test_file)
             match = INTEGRATION_RE.match(test_file)
             if not match:
                 continue
@@ -207,7 +301,7 @@ def collect_results(artifacts: Path) -> Collection:
                 game.passed += 1
             else:
                 game.skipped += 1
-    return Collection(results, problems)
+    return Collection(results, problems, reported_files)
 
 
 def missing_artifacts(artifacts: Path, routing: dict) -> list[str]:
@@ -236,6 +330,13 @@ def module_paths(root: Path, game: str) -> list[str]:
 def test_paths(root: Path, game: str) -> list[str]:
     paths = [f"tests/integration_tests/test_{game}.py", f"tests/smoke_tests/run_{game}.sh"]
     return [path for path in paths if (root / path).exists()]
+
+
+def bounded_body(body: str) -> str:
+    if len(body) <= MAX_BODY_CHARS:
+        return body
+    suffix = "\n\n[Further entries omitted; see the linked CI run for the full results.]"
+    return body[:MAX_BODY_CHARS - len(suffix)] + suffix
 
 
 def game_issue_body(game: str, result: GameResult, run_url: str, root: Path) -> str:
@@ -275,7 +376,7 @@ def game_issue_body(game: str, result: GameResult, run_url: str, root: Path) -> 
         "This issue was filed by the weekly game check. It gets a comment each week the game still fails "
         "and is closed automatically once all of its tests pass again.",
     ]
-    return "\n".join(lines)
+    return bounded_body("\n".join(lines))
 
 
 def summary_body(failing: dict[str, GameResult], tested: int, run_url: str, issues: dict[str, int],
@@ -308,7 +409,7 @@ def summary_body(failing: dict[str, GameResult], tested: int, run_url: str, issu
             issue = "not filed yet (weekly cap)"
         lines.append(f"| {game} | {category} | {len(failing[game].failures)} | {issue} |")
     lines += ["", "This summary is updated by every weekly game check and closed when every game passes."]
-    return "\n".join(lines)
+    return bounded_body("\n".join(lines))
 
 
 @dataclass
@@ -487,17 +588,45 @@ def run_is_complete(artifacts: Path, routing_path: Path | None, collection: Coll
         return False, "no routing manifest, so the run can't be shown to cover every game"
     try:
         routing = read_manifest(routing_path)
-    except (OSError, ValueError) as exc:
-        return False, f"unreadable routing manifest: {exc}"
+    except (OSError, ValueError, TypeError):
+        return False, "unreadable routing manifest"
     mode = routing.get("game_test_mode")
     if mode != "all":
-        return False, f"the run tested only some games ({mode})"
-    missing = missing_artifacts(artifacts, routing)
+        return False, "the run did not select all game tests"
+    try:
+        missing = missing_artifacts(artifacts, routing)
+    except (ValueError, TypeError, KeyError):
+        return False, "invalid routing matrix"
     if missing:
-        return False, f"{len(missing)} expected result artifact(s) are missing, for example {missing[0]}"
+        example = safe_name(TOKEN_RE.sub("redacted", missing[0])).replace(":", "_")
+        return False, f"{len(missing)} expected result artifact(s) are missing, for example {example}"
     if collection.problems:
         return False, collection.problems[0]
-    return True, ""
+    selected = 0
+    try:
+        for kind, field_name in (("smoke", "scripts"), ("integration", "files")):
+            for runner_class in ("standard", "heavy"):
+                matrix = json.loads(routing[f"{kind}_{runner_class}_matrix"])
+                for row in matrix["include"]:
+                    files = row[field_name].split()
+                    if not files:
+                        return False, "missing matrix selection metadata"
+                    name = f"{kind}-results-{runner_class}-{row['label']}"
+                    if not set(files).issubset(collection.reported_files.get(name, set())):
+                        return False, "selected files did not all report in their runtime lane"
+                    selected += len(files)
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return False, "missing or invalid matrix selection metadata"
+    return (True, "") if selected else (False, "no selected game tests")
+
+
+def latest_scheduled_run(github: GitHub, source_run_id: str) -> bool:
+    """Refuse historical replay before any write, even label initialization."""
+    if not source_run_id.isdigit():
+        return False
+    runs = github.request("GET", "/actions/workflows/unittest.yaml/runs?event=schedule&branch=master&per_page=1")
+    latest = runs.get("workflow_runs", [])
+    return bool(latest and str(latest[0]["id"]) == source_run_id)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -514,7 +643,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.routing and args.routing.is_file():
         try:
             mode = read_manifest(args.routing).get("game_test_mode")
-        except (OSError, ValueError):
+        except (OSError, ValueError, TypeError):
             mode = None
         if mode == "skip":
             print("The run tested no games; filing nothing.")
@@ -536,6 +665,10 @@ def main(argv: list[str] | None = None) -> int:
     if not token or not args.repo:
         parser.error("GITHUB_TOKEN and --repo (or GITHUB_REPOSITORY) are required unless --dry-run")
     github = GitHub(args.repo, token)
+    source_id = os.environ.get("SOURCE_RUN_ID", "")
+    if not latest_scheduled_run(github, source_id):
+        print("Refusing writes: the source is not the latest scheduled game run.")
+        return 1
     github.ensure_label()
     actions = plan_actions(collection.results, github.open_issues(), args.run_url, root, args.max_new, complete)
     return 1 if apply_actions(github, actions, collection.results, args.run_url, root) else 0

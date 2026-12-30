@@ -262,15 +262,18 @@ def test_a_truncated_report_is_skipped_not_fatal(tmp_path, capsys):
     assert "skipping unreadable report" in capsys.readouterr().out
 
 
-def routing_for(tmp_path, smoke_labels=(), integration_labels=()):
-    def matrix(labels):
-        return gi.json.dumps({"include": [{"label": label} for label in labels]})
+def routing_for(tmp_path, smoke_labels=(), integration_labels=(), *, selections=False):
+    def matrix(labels, field_name):
+        path = ("tests/smoke_tests/run_warbandserver.sh" if field_name == "scripts"
+                else "tests/integration_tests/test_warbandserver.py")
+        return gi.json.dumps({"include": [dict(label=label, **({field_name: path} if selections else {}))
+                                          for label in labels]})
     routing = tmp_path / "ci-routing.json"
     # The real shape written by scripts/ci_game_test_routing.py.
     routing.write_text(gi.json.dumps({"schema_version": 1, "outputs": {
         "game_test_mode": "all",
-        "smoke_standard_matrix": matrix(smoke_labels), "smoke_heavy_matrix": matrix([]),
-        "integration_standard_matrix": matrix(integration_labels), "integration_heavy_matrix": matrix([]),
+        "smoke_standard_matrix": matrix(smoke_labels, "scripts"), "smoke_heavy_matrix": matrix([], "scripts"),
+        "integration_standard_matrix": matrix(integration_labels, "files"), "integration_heavy_matrix": matrix([], "files"),
     }}))
     return routing
 
@@ -281,7 +284,7 @@ def test_a_run_is_complete_only_with_a_full_manifest_and_every_artifact(tmp_path
     write_smoke(artifacts, "smoke-results-standard-s", ["PASSED: tests/smoke_tests/run_warbandserver.sh"])
     collection = gi.collect_results(artifacts)
 
-    assert gi.run_is_complete(artifacts, routing_for(tmp_path, ["s"], ["a"]), collection) == (True, "")
+    assert gi.run_is_complete(artifacts, routing_for(tmp_path, ["s"], ["a"], selections=True), collection) == (True, "")
     complete, reason = gi.run_is_complete(artifacts, routing_for(tmp_path, ["s"], ["a", "b"]), collection)
     assert not complete and "integration-results-standard-b" in reason
     assert not gi.run_is_complete(artifacts, tmp_path / "absent.json", collection)[0]
@@ -571,3 +574,54 @@ def test_summary_body_stays_within_the_github_body_budget():
     assert len(body) <= 60000
     assert gi.MARKER.format(key=gi.SUMMARY_KEY) in body
     assert "3000" in body and "RUN" in body
+
+
+def test_complete_reports_from_both_selected_backends_authorize_recovery(tmp_path):
+    artifacts = tmp_path / "artifacts"
+    rows = []
+    for backend in ("process", "docker"):
+        write_integration(artifacts, f"integration-results-standard-{backend}", [case("warbandserver")])
+        rows.append({"label": backend, "runtime_backend": backend,
+                     "files": "tests/integration_tests/test_warbandserver.py"})
+    complete, reason = gi.run_is_complete(artifacts, selected_routing(tmp_path, rows),
+                                          gi.collect_results(artifacts))
+    assert complete and not reason
+
+
+def test_latest_scheduled_run_is_allowed_and_unknown_source_is_refused():
+    class Runs:
+        def request(self, method, path):
+            assert method == "GET" and "event=schedule" in path and "branch=master" in path
+            return {"workflow_runs": [{"id": 200}]}
+    assert gi.latest_scheduled_run(Runs(), "200")
+    assert not gi.latest_scheduled_run(Runs(), "100")
+    assert not gi.latest_scheduled_run(Runs(), "")
+
+
+def test_declared_failure_without_failure_case_cannot_authorize_recovery(tmp_path):
+    artifacts = tmp_path / "artifacts"
+    folder = artifacts / "integration-results-standard-a"
+    folder.mkdir(parents=True)
+    (folder / "results.xml").write_text(
+        '<testsuites><testsuite tests="1" failures="1" errors="0" skipped="0">'
+        + case("warbandserver") + '</testsuite></testsuites>', encoding="utf-8")
+    rows = [{"label": "a", "files": "tests/integration_tests/test_warbandserver.py"}]
+    collection = gi.collect_results(artifacts)
+    assert not collection.results
+    assert_no_destructive_plan(artifacts, selected_routing(tmp_path, rows), collection)
+
+
+def test_duplicate_case_identities_reject_the_entire_report(tmp_path):
+    write_integration(tmp_path, "integration-results-standard-a", [case("warbandserver")] * 2)
+    collection = gi.collect_results(tmp_path)
+    assert collection.problems and not collection.results
+
+
+def test_oversized_routing_manifest_cannot_authorize_recovery(tmp_path, monkeypatch):
+    artifacts = tmp_path / "artifacts"
+    write_integration(artifacts, "integration-results-standard-a", [case("warbandserver")])
+    collection = gi.collect_results(artifacts)
+    routing = selected_routing(tmp_path, [{"label": "a", "files":
+                                          "tests/integration_tests/test_warbandserver.py"}])
+    monkeypatch.setattr(gi, "MAX_REPORT_BYTES", 16)
+    assert_no_destructive_plan(artifacts, routing, collection)

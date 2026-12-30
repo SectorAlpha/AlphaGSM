@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       run_id:
-        description: ID of a finished scheduled "AlphaGSM PR" run on this repository to report on again
+        description: ID of the latest finished scheduled "AlphaGSM PR" run; older runs cannot change issues
         required: true
         type: string
 

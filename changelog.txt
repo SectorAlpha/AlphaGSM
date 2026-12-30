@@ -1,3 +1,4 @@
+- CI: refuse historical weekly-report writes, require selected files to report in each runtime lane before closing issues, bound artifact parsing and issue bodies, and keep rejected-input diagnostics free of untrusted paths.
 AlphaGSM changelog
 ===========
 Current release notes should be updated in every PR that changes user-facing behaviour,
