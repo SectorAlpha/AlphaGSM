@@ -38,7 +38,7 @@ def write_private_json(path, value):
 
 def publish_stopped_state(endpoint_path):
     """Retire the endpoint despite brief Windows status-reader contention."""
-    stopped = {"stopped": True}
+    stopped = {"stopped": True, "supervisor_pid": os.getpid()}
     for attempt in range(20):
         try:
             endpoint_path.unlink(missing_ok=True)
@@ -168,7 +168,7 @@ def _stop_worker(signum, _frame):
 
 
 def serve(request_path):
-    """Keep a crash-released ownership lock for the entire worker lifetime."""
+    """Keep ownership until game cleanup and stopped evidence are complete."""
     previous = None
     if os.name != "nt" and threading.current_thread() is threading.main_thread():
         previous = signal.signal(signal.SIGTERM, _stop_worker)
