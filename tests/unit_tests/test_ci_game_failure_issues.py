@@ -246,7 +246,7 @@ def test_a_targeted_run_found_through_its_routing_manifest_skips_the_summary(tmp
 
     out = capsys.readouterr().out
     assert "would create: warbandserver" in out and "would create: summary" not in out
-    assert "the run tested only some games (targeted)" in out
+    assert "the run did not select all game tests" in out
 
 
 def test_a_truncated_report_is_skipped_not_fatal(tmp_path, capsys):
