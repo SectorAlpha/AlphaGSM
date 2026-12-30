@@ -77,7 +77,11 @@ run_setup_or_skip_steamcmd "$SERVER_NAME" setup -n "$PORT" "$INSTALL_DIR"
 
 run_alphagsm "$SERVER_NAME" start
 SERVER_STARTED=1
-wait_for_ready "$LOG_PATH" "$START_TIMEOUT_SECONDS"
+if ! wait_for_ready "$LOG_PATH" "$START_TIMEOUT_SECONDS"; then
+  "$PYTHON_BIN" "$REPO_ROOT/tests/smoke_tests/frozenflameserver_diagnostics.py" \
+    "$REPO_ROOT" "$SERVER_NAME" "$CONFIG_PATH" "$INSTALL_DIR" >&2 || true
+  exit 1
+fi
 run_alphagsm "$SERVER_NAME" status
 run_stop_or_skip "$SERVER_NAME"
 SERVER_STARTED=0

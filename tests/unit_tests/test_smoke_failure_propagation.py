@@ -43,3 +43,41 @@ def test_make_all_smoke_accepts_deliberate_skip(tmp_path):
     (tmp_path / 'Makefile').write_text(makefile[makefile.index('smoke-test:\n'):].split('\n\n', 1)[0] + '\n')
     result = subprocess.run(['make', 'smoke-test'], cwd=tmp_path, capture_output=True, check=False)
     assert result.returncode == 0
+
+
+@pytest.mark.parametrize("ready_rc,diagnostic_rc", [(0, 0), (1, 0), (1, 17)])
+def test_frozenflame_readiness_failure_captures_evidence_without_becoming_success(
+        tmp_path, ready_rc, diagnostic_rc):
+    script = (REPO_ROOT / "tests/smoke_tests/run_frozenflameserver.sh").read_text()
+    lifecycle = script[script.index('run_alphagsm "$SERVER_NAME" start'):]
+    calls = tmp_path / "calls"
+    prelude = '''set -Eeuo pipefail
+SERVER_NAME=fixture
+START_TIMEOUT_SECONDS=300
+SERVER_STARTED=0
+REPO_ROOT=/repository
+CONFIG_PATH=/fixture.conf
+INSTALL_DIR=/fixture-server
+LOG_PATH=/fixture.log
+PYTHON_BIN=diagnostic_python
+run_alphagsm() { echo "$*" >> "$CALLS"; }
+wait_for_ready() { echo "readiness $*" >> "$CALLS"; return "$READY_RC"; }
+run_stop_or_skip() { echo stop >> "$CALLS"; }
+diagnostic_python() { echo "diagnostics $*" >> "$CALLS"; return "$DIAGNOSTIC_RC"; }
+'''
+    result = subprocess.run(
+        ["bash", "-c", prelude + lifecycle], capture_output=True, check=False,
+        env=dict(os.environ, CALLS=str(calls), READY_RC=str(ready_rc),
+                 DIAGNOSTIC_RC=str(diagnostic_rc)),
+    )
+    observed = calls.read_text().splitlines()
+    assert "readiness /fixture.log 300" in observed
+    assert result.returncode == (0 if ready_rc == 0 else 1)
+    diagnostics = [line for line in observed if line.startswith("diagnostics ")]
+    assert bool(diagnostics) == (ready_rc != 0)
+    if ready_rc != 0:
+        assert "frozenflameserver_diagnostics.py" in diagnostics[0]
+        assert "fixture /fixture.conf /fixture-server" in diagnostics[0]
+        assert "stop" not in observed  # EXIT cleanup owns stopping the failed smoke
+    else:
+        assert "stop" in observed
