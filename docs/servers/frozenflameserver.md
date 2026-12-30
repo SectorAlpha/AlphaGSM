@@ -120,3 +120,12 @@ The [vendor port guide](https://github.com/misterialgames/FrozenFlameServer/blob
 identifies separate game UDP, saved-server-status TCP and Steam-query UDP ports;
 it does not document the TCP status request/response format. User-home log locations
 are tightly scoped Unreal candidates, not evidence that this build writes there.
+
+The isolated SDK-selection trial uses the existing process launch hook to prepend
+the managed SteamCMD `linux64` directory to this Linux game's library search path.
+It keeps the selected executable and working directory, appends the inherited
+library path, and leaves HOME, UserDir, worlds, bundled files and the shared SDK
+untouched. Docker still receives the original command. This remains an experiment:
+only changed library mappings plus valid native query evidence can support a fix.
+The diagnostic client marker is a bounded string-presence observation, not proof
+that an interface can be instantiated.

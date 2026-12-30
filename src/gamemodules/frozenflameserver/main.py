@@ -103,6 +103,19 @@ def get_start_command(server):
     )
 
 
+def get_process_start_command(server):
+    """Experiment with a managed SDK preference for this Linux game process only."""
+    command, cwd = get_start_command(server)
+    if runtime_module.PLATFORM != "linux":
+        return command, cwd
+    sdk_directory = os.path.abspath(os.path.join(steamcmd.STEAMCMD_DIR, "linux64"))
+    if not os.path.isfile(os.path.join(sdk_directory, "steamclient.so")):
+        return command, cwd
+    inherited = os.environ.get("LD_LIBRARY_PATH", "")
+    library_path = sdk_directory + (":" + inherited if inherited else "")
+    return ["env", "LD_LIBRARY_PATH=" + library_path, *command], cwd
+
+
 def get_query_address(server):
     """Return the A2S query address for the Frozen Flame dedicated query port."""
     return (runtime_module.resolve_query_host(server), int(server.data["queryport"]), "a2s")
