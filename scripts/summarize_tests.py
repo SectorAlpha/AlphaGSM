@@ -8,14 +8,14 @@ import os
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
-from collect_integration_rechecks import collect_failed_rechecks, pytest_nodeid_from_testcase
+from collect_integration_rechecks import collect_failed_rechecks, pytest_nodeid_from_testcase, read_manifest
 from run_ci_workshop_tests import WORKSHOP_SMOKE_FILES, WORKSHOP_TEST_FILES
 
 
 REQUIRED_JOBS = (
     'build lint unit-test windows-native-unit coverage binary-build-smoke classify-changes '
     'discover-smoke-tests discover-integration-tests build-integration-image '
-    'build-java-runtime build-simple-tcp-runtime build-steamcmd-linux-runtime '
+    'build-java-runtime build-quake-linux-runtime build-simple-tcp-runtime build-steamcmd-linux-runtime '
     'build-wine-proton-runtime backend-smoke-test backend-integration-test '
     'windows-minecraft-integration macos-minecraft-integration collect-integration-rechecks'
 ).split()
@@ -58,15 +58,14 @@ def read_report(path: Path) -> dict[str, str]:
     return results
 
 
-def summarize(artifacts: Path, needs: dict) -> list[str]:
+def summarize(artifacts: Path, job_results: dict, routing: dict, outputs: dict) -> list[str]:
     """Return blocking errors; retain initial failures in the printed audit trail."""
     errors = []
     expected_files = set()
     initial_failures = set()
-    routing = needs.get('classify-changes', {}).get('outputs', {})
 
     def require_job(job, expected='success'):
-        result = needs.get(job, {}).get('result', 'missing')
+        result = job_results.get(job, 'missing')
         if result != expected:
             errors.append(f'{job}: expected {expected}, got {result}')
 
@@ -144,7 +143,6 @@ def summarize(artifacts: Path, needs: dict) -> list[str]:
     if set(windows) != WINDOWS_NATIVE_CASES or any(status != 'passed' for status in windows.values()):
         errors.append('windows-native-unit: expected exactly the four native Windows cases passed without skips')
 
-    outputs = needs.get('collect-integration-rechecks', {}).get('outputs', {})
     try:
         matrix = json.loads(outputs['matrix'])
         if not isinstance(matrix, dict) or not isinstance(matrix.get('include'), list):
@@ -192,9 +190,15 @@ def summarize(artifacts: Path, needs: dict) -> list[str]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('artifacts_dir', type=Path)
+    parser.add_argument('--routing-manifest', type=Path, required=True)
+    parser.add_argument('--recheck-manifest', type=Path, required=True)
     args = parser.parse_args()
     try:
-        errors = summarize(args.artifacts_dir, json.loads(os.environ['CI_NEEDS_JSON']))
+        job_results = json.loads(os.environ['CI_JOB_RESULTS_JSON'])
+        if not isinstance(job_results, dict) or any(not isinstance(value, str) for value in job_results.values()):
+            raise ValueError('Expected compact job name to result map')
+        errors = summarize(args.artifacts_dir, job_results, read_manifest(args.routing_manifest),
+                           read_manifest(args.recheck_manifest))
     except (KeyError, TypeError, ValueError, OSError, ET.ParseError) as exc:
         errors = [f'Invalid or missing CI evidence: {exc}']
     for error in errors:

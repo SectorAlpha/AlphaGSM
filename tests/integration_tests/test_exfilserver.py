@@ -78,7 +78,7 @@ def test_exfilserver_lifecycle(tmp_path):
         wait_for_runtime_log_marker(
             env,
             server_name,
-            (f"IpNetDriver listening on port {port}",),
+            (f"IpNetDriver listening on port {port}\n", f"started listening on {port}\n"),
             START_TIMEOUT,
         )
         info_data = wait_for_info_protocol(

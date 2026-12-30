@@ -1,5 +1,6 @@
 """Integration test for avserver."""
 
+import hashlib
 import os
 from pathlib import Path
 import shutil
@@ -34,6 +35,11 @@ START_TIMEOUT = 600
 STOP_TIMEOUT = 90
 
 
+def _fixture_server_name(tmp_path):
+    """Keep parameter labels and random-path punctuation out of galaxy names."""
+    return "itav" + hashlib.sha256(str(tmp_path).encode("utf-8")).hexdigest()[:8]
+
+
 @pytest.mark.timeout(3600)
 def test_avserver_lifecycle(tmp_path, runtime_backend=None, workshop_fixture=False):
     require_integration_opt_in()
@@ -52,7 +58,7 @@ def test_avserver_lifecycle(tmp_path, runtime_backend=None, workshop_fixture=Fal
     home_dir.mkdir()
     install_dir = tmp_path / "server"
     config_path = tmp_path / "alphagsm.conf"
-    server_name = ("itav" + tmp_path.name.replace("_", "")[-8:])[:15]
+    server_name = _fixture_server_name(tmp_path)
 
     write_config(
         config_path,

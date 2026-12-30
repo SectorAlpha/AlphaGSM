@@ -1,6 +1,8 @@
 """Exercise the required CI gate with real artifact files and needs outcomes."""
+import errno
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -74,10 +76,31 @@ def select_integration(needs):
     return 'integration-results-standard-alpha-process'
 
 
-def gate(root, needs):
-    env = dict(os.environ, CI_NEEDS_JSON=json.dumps(needs))
-    return subprocess.run([sys.executable, str(REPO_ROOT / 'scripts/summarize_tests.py'), str(root)],
+def manifests(root, needs):
+    routing = root / 'ci-routing.json'
+    rechecks = root / 'ci-rechecks.json'
+    routing.write_text(json.dumps({'schema_version': 1, 'outputs': needs['classify-changes']['outputs']}))
+    rechecks.write_text(json.dumps({'schema_version': 1, 'outputs': needs['collect-integration-rechecks']['outputs']}))
+    return routing, rechecks
+
+
+def file_gate(root, needs, routing, rechecks):
+    workflow = (REPO_ROOT / '.github/workflows/unittest.yaml').read_text()
+    template = workflow.split('CI_JOB_RESULTS_JSON: >-\n', 1)[1].split('        run:', 1)[0]
+    compact = re.sub(r'\$\{\{ needs\.([a-z-]+)\.result \}\}',
+                     lambda match: needs.get(match[1], {}).get('result', 'missing'), template)
+    assert '${{' not in compact
+    assert len(compact.encode()) < 4096
+    env = dict(os.environ, CI_JOB_RESULTS_JSON=compact)
+    env.pop('CI_NEEDS_JSON', None)
+    env.pop('CI_ROUTING_JSON', None)
+    return subprocess.run([sys.executable, str(REPO_ROOT / 'scripts/summarize_tests.py'), str(root),
+                           '--routing-manifest', str(routing), '--recheck-manifest', str(rechecks)],
                           text=True, capture_output=True, env=env, check=False)
+
+
+def gate(root, needs):
+    return file_gate(root, needs, *manifests(root, needs))
 
 
 def test_gate_allows_explicit_docs_routing_with_required_jobs_and_backend_reports(tmp_path):
@@ -304,3 +327,79 @@ def test_summary_preserves_unrelated_auth_byo_smoke_and_integration_skips(tmp_pa
     report(tmp_path, f'integration-results-standard-{module}', 'exit-code.txt', '0')
     result = gate(tmp_path, needs)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize('manifest_name', ['routing', 'rechecks'])
+@pytest.mark.parametrize('damage', ['missing', 'malformed', 'version', 'shape'])
+def test_manifest_transport_fails_closed(tmp_path, manifest_name, damage):
+    needs = context()
+    backend(tmp_path)
+    routing, rechecks = manifests(tmp_path, needs)
+    path = routing if manifest_name == 'routing' else rechecks
+    if damage == 'missing':
+        path.unlink()
+    else:
+        path.write_text({'malformed': '{', 'version': '{"schema_version":2,"outputs":{}}',
+                         'shape': '{"schema_version":1,"outputs":[]}' }[damage])
+    result = file_gate(tmp_path, needs, routing, rechecks)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert 'Invalid or missing CI evidence' in result.stdout
+
+
+def scheduled_context(root):
+    needs = context()
+    backend(root)
+    artifact = select_integration(needs)
+    needs['classify-changes']['outputs']['game_test_mode'] = 'all'
+    # Scheduled matrices aggregate hundreds of parameterized native failures.
+    names = ['test_lifecycle[' + str(index).zfill(3) + '-' + 'runtime-detail-' * 31 + ']'
+             for index in range(264)]
+    cases = ''.join('<testcase classname="tests.integration_tests.test_alpha" name="' +
+                    name + '"><failure/></testcase>' for name in names)
+    report(root, artifact, content='<testsuite>' + cases + '</testsuite>')
+    report(root, artifact, 'exit-code.txt', '1')
+    rows = []
+    for index, name in enumerate(names):
+        rows.append({'nodeid': 'tests/integration_tests/test_alpha.py::' + name,
+                     'source_artifact': artifact, 'runtime_backend': 'process', 'runner_class': 'standard'})
+        report(root, f'integration-recheck-results-{artifact}-{index}', 'recheck-results.xml',
+               '<testsuite><testcase classname="tests.integration_tests.test_alpha" name="' +
+               name + '"/></testsuite>')
+    needs['collect-integration-rechecks']['outputs'] = {
+        'matrix': json.dumps({'include': rows}), 'has_rechecks': 'true'}
+    needs['integration-flake-recheck']['result'] = 'success'
+    return needs, artifact
+
+
+@pytest.mark.skipif(sys.platform != 'linux', reason='Linux per-entry environment limit')
+def test_scheduled_metadata_reproduces_old_e2big_before_file_handoff(tmp_path):
+    needs, _ = scheduled_context(tmp_path)
+    payload = json.dumps(needs)
+    assert len(payload.encode()) > 156_000
+    with pytest.raises(OSError) as failure:
+        subprocess.run([sys.executable, '-c', 'pass'], env=dict(os.environ, CI_NEEDS_JSON=payload), check=False)
+    assert failure.value.errno == errno.E2BIG
+    result = gate(tmp_path, needs)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert '264 recovered by one recheck' in result.stdout
+
+
+@pytest.mark.parametrize('damage', ['missing', 'duplicate', 'unexpected', 'truncated', 'dependency', 'unrecovered'])
+def test_scheduled_file_handoff_preserves_strict_gate(tmp_path, damage):
+    needs, artifact = scheduled_context(tmp_path)
+    path = tmp_path / f'integration-recheck-results-{artifact}-263' / 'recheck-results.xml'
+    if damage == 'missing':
+        path.unlink()
+    elif damage == 'duplicate':
+        case = path.read_text().removeprefix('<testsuite>').removesuffix('</testsuite>')
+        path.write_text('<testsuite>' + case + case + '</testsuite>')
+    elif damage == 'unexpected':
+        report(tmp_path, f'integration-recheck-results-{artifact}-264', 'recheck-results.xml', path.read_text())
+    elif damage == 'truncated':
+        path.write_text('<testsuite>')
+    elif damage == 'dependency':
+        needs['build-quake-linux-runtime']['result'] = 'failure'
+    else:
+        path.write_text(path.read_text().replace('/>', '><failure/></testcase>'))
+    result = gate(tmp_path, needs)
+    assert result.returncode == 1, result.stdout + result.stderr

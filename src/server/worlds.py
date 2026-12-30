@@ -163,6 +163,21 @@ def _clear_install_directory(root):
             shutil.rmtree(child)
 
 
+
+def _recovery_directory(root):
+    """Stage beside the install when permitted, otherwise use the user's temp root."""
+    try:
+        directory = tempfile.mkdtemp(prefix=".alphagsm-hard-wipe-", dir=root.parent)
+    except PermissionError:
+        # A user may own /srv/game while its shared /srv parent is protected.
+        directory = tempfile.mkdtemp(prefix=".alphagsm-hard-wipe-")
+    staged = Path(directory)
+    if staged.resolve().is_relative_to(root):
+        shutil.rmtree(staged)
+        raise ServerError("Hard-wipe recovery must be staged outside the installation directory.")
+    return staged
+
+
 def hard_wipe(server, *, yes=False):
     """Reinstall server files and put declared configuration back afterwards."""
 
@@ -171,7 +186,9 @@ def hard_wipe(server, *, yes=False):
     if not callable(install):
         raise ServerError("Hard wipe is not supported for this server type.")
     root = _install_root(server)
-    staged_root = Path(tempfile.mkdtemp(prefix="alphagsm-hard-wipe-"))
+    staged_root = _recovery_directory(root)
+    destructive_started = False
+    completed = False
     try:
         copied = _stage_preserved_paths(root, _preserve_paths(server), staged_root)
         print("Hard wipe for %s reinstalls server files." % server.name)
@@ -190,13 +207,17 @@ def hard_wipe(server, *, yes=False):
                 print("Hard wipe cancelled.")
                 return
         _require_stopped(server)
-        _clear_install_directory(root)
+        destructive_started = True
         try:
+            _clear_install_directory(root)
             install(server)
-        except Exception:
+        finally:
+            # Ctrl-C and partial clearing must restore configuration too.
             _restore_preserved_paths(staged_root, root, copied)
-            raise
-        _restore_preserved_paths(staged_root, root, copied)
+        completed = True
         print("Hard wipe complete.")
     finally:
-        shutil.rmtree(staged_root, ignore_errors=True)
+        if completed or not destructive_started:
+            shutil.rmtree(staged_root, ignore_errors=True)
+        else:
+            print("Hard wipe incomplete. Preserved configuration recovery directory: " + str(staged_root))

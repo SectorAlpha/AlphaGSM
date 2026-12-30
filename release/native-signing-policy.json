@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "windows": {
+    "mode": "unsigned-bootstrap",
+    "provider": "signpath",
+    "publisher": null
+  },
+  "macos": {"mode": "unsigned-disclosed"},
+  "linux": {"mode": "not-applicable"}
+}

@@ -30,6 +30,9 @@ CASES = (
     ("soulmask", "tcp", 27015, None),
     ("ets2server", "a2s", 28015, None),
     ("stnserver", "a2s", 27016, None),
+    ("veinserver", "a2s", 28015, None),
+    ("exfilserver", "a2s", 28016, None),
+    ("sevendaystodie", "a2s", 27016, None),
 )
 
 
@@ -56,7 +59,7 @@ def lifecycle(request, monkeypatch, tmp_path):
     udp_ports = iter((28015, 28016))
     monkeypatch.setattr(module, "pick_free_udp_port", lambda: next(udp_ports), raising=False)
     monkeypatch.setattr(module, "effective_runtime_backend", lambda backend, **_kw: backend, raising=False)
-    monkeypatch.setattr(module, "default_runtime_backend", lambda: "process")
+    monkeypatch.setattr(module, "default_runtime_backend", lambda: "process", raising=False)
     monkeypatch.setattr(module, "detect_query_host", lambda: "127.0.0.1", raising=False)
     if name == "ets2server":
         exports = tmp_path / "exports"
@@ -67,6 +70,16 @@ def lifecycle(request, monkeypatch, tmp_path):
 
     def run(_env, _name, command, *args, **_kwargs):
         calls.append(command)
+        if name == "sevendaystodie":
+            install = tmp_path / "server"
+            if command == "setup":
+                install.mkdir()
+                (install / "platform.cfg").write_text("platform=Steam\ncrossplatform=EOS\n")
+            if command == "start":
+                settings = (install / "platform.cfg").read_text().splitlines()
+                assert "platform=Steam" in settings and "crossplatform=NONE" in settings
+                assert "serverplatforms=Steam,LAN," in settings
+                (install / "output_log__today.txt").write_text("INF StartGame done\n")
         if name == "conanexiles":
             install = tmp_path / "server"
             mods = install / "ConanSandbox/Mods"
@@ -77,8 +90,9 @@ def lifecycle(request, monkeypatch, tmp_path):
             if command == "start":
                 text = "LogModManager: Starting mod runtime module.\n"
                 if calls.count("start") == 1:
-                    text += ("LogModManager: Mounting mod pak file: "
-                             "3733835102/StorageReachExpanded.pak\n"
+                    text += ("LogModManager: Mod 'Storage Reach Expanded' (StorageReachExpanded) "
+                             "mounted successfully from /srv/server/ConanSandbox/Mods/"
+                             "3733835102/StorageReachExpanded.pak.\n"
                              "[StorageReachExpanded] Active!\n")
                 (logs / "fixture.log").write_text(text)
         if command == "info":
@@ -120,6 +134,8 @@ def lifecycle(request, monkeypatch, tmp_path):
 
     def readiness(_env, _server, actual_protocol, _timeout, expected_port=None):
         assert (actual_protocol, expected_port) == (protocol, query_port)
+        if name == "sevendaystodie":
+            assert calls.index("start") < calls.index("world-loaded")
         calls.append("readiness")
         return {"protocol": protocol, "port": query_port, "players": 0}
 
@@ -143,6 +159,19 @@ def lifecycle(request, monkeypatch, tmp_path):
                  "wait_for_udp_open"):
         monkeypatch.setattr(module, hook, lambda *_a, **_kw: pytest.fail("obsolete probe called"),
                             raising=False)
+    if name == "sevendaystodie":
+        def check_loaded(path, markers, *_args, **_kwargs):
+            assert not any(marker in "INF Net: GameSense" for marker in markers)
+            assert any(marker in path.read_text() for marker in markers)
+            calls.append("world-loaded")
+        monkeypatch.setattr(module, "wait_for_log_marker", check_loaded)
+        monkeypatch.setattr(module, "wait_for_tcp_closed", closed)
+    if name == "exfilserver":
+        def listener(_env, _server, markers, _timeout):
+            text = "LogNet: Name:GameNetDriver Def:GameNetDriver SteamSocketsNetDriver_2147482262 started listening on 28015\n"
+            assert any(marker in text for marker in markers)
+            calls.append("listener")
+        monkeypatch.setattr(module, "wait_for_runtime_log_marker", listener)
     if name == "lifeisfeudalserver":
         monkeypatch.setattr(module, "wait_for_tcp_closed", lambda *_a: calls.append("db-closed"))
     if name == "solserver":
