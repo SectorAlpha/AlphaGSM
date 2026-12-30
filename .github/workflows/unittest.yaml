@@ -477,7 +477,6 @@ jobs:
           owner=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
           repo="ghcr.io/${owner}/alphagsm-integration-test"
           echo "image=${repo}:${hash}" >> "$GITHUB_OUTPUT"
-          echo "latest=${repo}:latest" >> "$GITHUB_OUTPUT"
 
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v3
@@ -501,7 +500,6 @@ jobs:
             WINE_PROTON_IMAGE=${{ needs.build-wine-proton-runtime.outputs.image }}
           tags: |
             ${{ steps.meta.outputs.image }}
-            ${{ steps.meta.outputs.latest }}
 
   build-steamcmd-linux-runtime:
     runs-on: ubuntu-24.04
@@ -523,7 +521,6 @@ jobs:
           owner=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
           repo="ghcr.io/${owner}/alphagsm-steamcmd-linux-runtime"
           echo "image=${repo}:${hash}" >> "$GITHUB_OUTPUT"
-          echo "latest=${repo}:latest" >> "$GITHUB_OUTPUT"
 
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v3
@@ -545,7 +542,6 @@ jobs:
           cache-to: type=gha,mode=min,scope=alphagsm-steamcmd-linux
           tags: |
             ${{ steps.meta.outputs.image }}
-            ${{ steps.meta.outputs.latest }}
 
   build-simple-tcp-runtime:
     runs-on: ubuntu-24.04
@@ -567,7 +563,6 @@ jobs:
           owner=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
           repo="ghcr.io/${owner}/alphagsm-simple-tcp-runtime"
           echo "image=${repo}:${hash}" >> "$GITHUB_OUTPUT"
-          echo "latest=${repo}:latest" >> "$GITHUB_OUTPUT"
 
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v3
@@ -589,7 +584,6 @@ jobs:
           cache-to: type=gha,mode=min,scope=alphagsm-simple-tcp
           tags: |
             ${{ steps.meta.outputs.image }}
-            ${{ steps.meta.outputs.latest }}
 
   build-quake-linux-runtime:
     runs-on: ubuntu-24.04
@@ -611,7 +605,6 @@ jobs:
           owner=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
           repo="ghcr.io/${owner}/alphagsm-quake-linux-runtime"
           echo "image=${repo}:${hash}" >> "$GITHUB_OUTPUT"
-          echo "latest=${repo}:latest" >> "$GITHUB_OUTPUT"
 
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v3
@@ -633,7 +626,6 @@ jobs:
           cache-to: type=gha,mode=min,scope=alphagsm-quake-linux
           tags: |
             ${{ steps.meta.outputs.image }}
-            ${{ steps.meta.outputs.latest }}
 
   build-java-runtime:
     runs-on: ubuntu-24.04
@@ -660,7 +652,6 @@ jobs:
           owner=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
           repo="ghcr.io/${owner}/alphagsm-java-runtime"
           echo "image=${repo}:${hash}" >> "$GITHUB_OUTPUT"
-          echo "latest=${repo}:latest" >> "$GITHUB_OUTPUT"
 
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v3
@@ -682,7 +673,6 @@ jobs:
           cache-to: type=gha,mode=min,scope=alphagsm-java
           tags: |
             ${{ steps.meta.outputs.image }}
-            ${{ steps.meta.outputs.latest }}
 
   build-wine-proton-runtime:
     runs-on: ubuntu-24.04
@@ -712,7 +702,6 @@ jobs:
           owner=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
           repo="ghcr.io/${owner}/alphagsm-wine-proton-runtime"
           echo "image=${repo}:${hash}" >> "$GITHUB_OUTPUT"
-          echo "latest=${repo}:latest" >> "$GITHUB_OUTPUT"
 
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v3
@@ -734,7 +723,6 @@ jobs:
           cache-to: type=gha,mode=min,scope=alphagsm-wine-proton
           tags: |
             ${{ steps.meta.outputs.image }}
-            ${{ steps.meta.outputs.latest }}
           secrets: |
             gh_token=${{ secrets.GITHUB_TOKEN }}
 
