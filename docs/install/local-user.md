@@ -1,6 +1,7 @@
 # Local User Install
 
 Use this path on Linux when one person runs AlphaGSM from their own account.
+These scripts require GNU tar and GNU coreutils.
 
 The script copies the repository, writes a config file if you do not already
 have one, and links `alphagsm` into `~/.local/bin`. It does not install Python
@@ -35,8 +36,9 @@ From the repository root:
 bash ./scripts/install-local-user.sh
 ```
 
-The copy leaves out a local `alphagsm.conf`, `env`, `.venv`, and
-`__pycache__`. It keeps `.git` when the checkout has one. Running the script
+The copy leaves out version-control metadata, Git-ignored local state,
+`.codex`, `.agents`, `.env`, secret JSON files and `docs/superpowers/`, plus
+a local `alphagsm.conf`, `env`, `.venv`, and `__pycache__`. Running the script
 again refreshes the copied code and does not replace an existing
 `~/.local/lib/alphagsm/alphagsm.conf`.
 
@@ -85,11 +87,13 @@ is no shared download user.
 
 ## Update the copy
 
-When the install still contains `.git`:
+Refresh a trusted source checkout, then run this script again from that
+checkout:
 
 ```bash
-git -C "$HOME/.local/lib/alphagsm" pull
+bash ./scripts/install-local-user.sh
 ```
 
-Otherwise run `bash ./scripts/install-local-user.sh` again from a newer
-checkout. Neither path edits your existing config file.
+The installed copy has no Git metadata. The script preserves its config.
+`self-update` is for Git checkouts and standalone release binaries; use this
+installer again for copied source installs.

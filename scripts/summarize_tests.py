@@ -13,7 +13,7 @@ from run_ci_workshop_tests import WORKSHOP_SMOKE_FILES, WORKSHOP_TEST_FILES
 
 
 REQUIRED_JOBS = (
-    'build lint unit-test windows-native-unit coverage binary-build-smoke classify-changes '
+    'build lint unit-test windows-native-unit coverage system-install-test binary-build-smoke classify-changes '
     'discover-smoke-tests discover-integration-tests build-integration-image '
     'build-java-runtime build-quake-linux-runtime build-simple-tcp-runtime build-steamcmd-linux-runtime '
     'build-wine-proton-runtime backend-smoke-test backend-integration-test '

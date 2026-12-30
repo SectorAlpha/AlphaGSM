@@ -9,13 +9,32 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 INSTALL_ROOT="${INSTALL_ROOT:-/usr/local/lib/alphagsm}"
 BIN_DIR="${BIN_DIR:-/usr/local/bin}"
-SBIN_DIR="${SBIN_DIR:-/usr/local/sbin}"
-CONFIG_PATH="${CONFIG_PATH:-/etc/alphagsm.conf}"
+CONFIG_PATH="/etc/alphagsm.conf"
 SUDOERS_PATH="${SUDOERS_PATH:-/etc/sudoers.d/gameservers}"
 ALPHAGSM_USER="${ALPHAGSM_USER:-alphagsm}"
+INSTALL_ROOT="$(realpath -m -- "$INSTALL_ROOT")"
+BIN_DIR="$(realpath -m -- "$BIN_DIR")"
+
+case "$INSTALL_ROOT" in
+  /usr/*) ;;
+  *)
+    echo "The system source install must be under /usr to read /etc/alphagsm.conf." >&2
+    exit 1
+    ;;
+esac
+
+if [[ "$ALPHAGSM_USER" == root ]]; then
+  echo "The shared downloader must use an unprivileged account." >&2
+  exit 1
+fi
 
 if [[ "${EUID:-$(id -u)}" -ne 0 ]]; then
   echo "This installer must be run as root." >&2
+  exit 1
+fi
+
+if ! command -v visudo >/dev/null 2>&1; then
+  echo "visudo is required to validate the downloader sudoers rule." >&2
   exit 1
 fi
 
@@ -42,6 +61,10 @@ fi
 
 ALPHAGSM_HOME="$(getent passwd "$ALPHAGSM_USER" | cut -d: -f6)"
 ALPHAGSM_GROUP="$(id -gn "$ALPHAGSM_USER")"
+if [[ "$(id -u "$ALPHAGSM_USER")" -eq 0 ]]; then
+  echo "The shared downloader must not have UID 0." >&2
+  exit 1
+fi
 if [[ -z "$ALPHAGSM_HOME" || "$ALPHAGSM_HOME" == "/" ]]; then
   echo "Refusing empty or root home for $ALPHAGSM_USER" >&2
   exit 1
@@ -50,11 +73,17 @@ fi
 mkdir -p \
   "$INSTALL_ROOT" \
   "$BIN_DIR" \
-  "$SBIN_DIR" \
   "$ALPHAGSM_HOME/gitlive" \
   "$ALPHAGSM_HOME/downloads/downloads"
 
 tar -C "$REPO_ROOT" \
+  --exclude-vcs \
+  --exclude-vcs-ignores \
+  --exclude=.codex \
+  --exclude=.agents \
+  --exclude=.env \
+  --exclude='*.secrets.json' \
+  --exclude=docs/superpowers \
   --exclude=alphagsm.conf \
   --exclude=env \
   --exclude=.venv \
@@ -93,15 +122,16 @@ PY
 fi
 
 ln -sfn "$INSTALL_ROOT/alphagsm" "$BIN_DIR/alphagsm"
-install -m 0755 "$INSTALL_ROOT/scripts/gitalphagsm" "$SBIN_DIR/gitalphagsm"
 
-cat >"$SUDOERS_PATH" <<EOF
+SUDOERS_TEMP="$(mktemp "${SUDOERS_PATH}.tmp.XXXXXX")"
+trap 'rm -f -- "$SUDOERS_TEMP"' EXIT
+cat >"$SUDOERS_TEMP" <<EOF
 %$ALPHAGSM_GROUP ALL = ($ALPHAGSM_USER) NOPASSWD:$INSTALL_ROOT/alphagsm-downloads
 EOF
-chmod 0440 "$SUDOERS_PATH"
-if command -v visudo >/dev/null 2>&1; then
-  visudo -cf "$SUDOERS_PATH"
-fi
+chmod 0440 "$SUDOERS_TEMP"
+visudo -cf "$SUDOERS_TEMP"
+mv -f -- "$SUDOERS_TEMP" "$SUDOERS_PATH"
+trap - EXIT
 
 # Initialize the index without truncating an existing shared cache.
 touch "$ALPHAGSM_HOME/downloads/downloads.txt"
@@ -131,9 +161,6 @@ Code install root:
 
 Shared command:
   $BIN_DIR/alphagsm
-
-Root git helper:
-  $SBIN_DIR/gitalphagsm
 
 Sudoers file:
   $SUDOERS_PATH

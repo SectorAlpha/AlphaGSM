@@ -6,6 +6,11 @@ server support, CI, packaging, or workflow defaults.
 Historical detail lives in git history. Keep this file focused on release-facing notes and
  high-level milestones.
 
+2026-12-30
+- Install: add Linux local-user and system-wide source installers, preserve existing config and shared downloads, and validate sudoers before publication. Installed copies omit checkout metadata and private local state; refresh them from a trusted checkout.
+- CI: require the containerized Linux install-layout check in the final PR gate.
+- Dependencies: configure weekly grouped pip, Actions and runtime Dockerfile updates.
+
 2026-12-23
 - Security: CI and manually dispatched image builds no longer move the `:latest` tag of runtime images that Docker-backend servers pull. Only the default-branch runtime image workflow does, so an unreviewed branch cannot replace the images users run.
 - Security: backup targets and exclusions must be relative paths inside the server folder, so they can no longer pass options such as `-TT` to zip. Restores refuse archives with escaping entries, entries under archived symlinks, or paths that would write through a symlink already in the server folder.
@@ -61,7 +66,6 @@ Historical detail lives in git history. Keep this file focused on release-facing
 - CI: install zip alongside unzip in the shared integration image so backup/restore coverage runs in both integration batches and isolated rechecks.
 
 2026-12-13
-- Install: fix fresh shared download initialization and root ownership of system installations.
 - BungeeCord setup resolves official GitHub release JARs after upstream retired its Jenkins download endpoint; explicit build selections remain pinned.
 - CI: authenticate Proton-GE metadata lookup in both Sons of the Forest smoke setup lanes.
 - CI: pass routing and recheck metadata between jobs as versioned file manifests, keeping required-job statuses compact so scheduled summaries avoid E2BIG failures.
@@ -140,17 +144,6 @@ Historical detail lives in git history. Keep this file focused on release-facing
   and Java; verify executable CPU headers for every existing native target.
 - Binary validation: record structured checksum and lifecycle evidence, and
   verify non-ASCII console input before and after an ordinary server restart.
-
-2026-11-07
-- Install: Linux local and system-wide scripts copy AlphaGSM into place and
-  link `alphagsm`. The command link resolves to the real program so Python
-  can find `src`. A system install reads `/etc/alphagsm.conf`, shares the
-  download cache as the `alphagsm` account, and leaves each operator's
-  servers in that operator's home. A container test checks that layout.
-- Dependencies: Dependabot checks pip, GitHub Actions, and the runtime
-  Dockerfiles every week. Each ecosystem is grouped into one update.
-  `pyproject.toml` stays out of that scan because it only holds tool
-  settings.
 
 2026-11-05
 - ET: Legacy: setup finds the Linux x86_64 tar.gz on the current etlegacy.com

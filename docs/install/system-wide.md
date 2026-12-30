@@ -8,7 +8,9 @@ logs, and backups stay in that person's home directory, normally
 `~/.alphagsm`. This install does not put everyone's game servers into one
 account.
 
-Windows and macOS are not covered here.
+Windows and macOS are not covered here. The scripts require GNU tar, GNU
+coreutils, Python 3 and sudo (including `visudo`). The shared downloader
+account must have a nonzero UID.
 
 ## What the installer prepares
 
@@ -24,16 +26,16 @@ On a new machine it does all of the following.
   The account gets a home directory and cannot log in.
 - Copies the program to `/usr/local/lib/alphagsm`.
 - Links `/usr/local/bin/alphagsm` at that program.
-- Installs `/usr/local/sbin/gitalphagsm` for root.
 - Creates `/etc/alphagsm.conf` from `alphagsm.conf-template` when that file
   is missing.
 - Turns on the shared download cache in a new config file.
-- Writes `/etc/sudoers.d/gameservers` and checks it with `visudo` when
-  `visudo` is installed.
+- Requires `visudo` and validates a temporary downloader sudoers file before
+  replacing `/etc/sudoers.d/gameservers`.
 - Creates `/home/alphagsm/downloads` and `/home/alphagsm/gitlive`.
 
-The copy leaves out a local `alphagsm.conf`, `env`, `.venv`, and
-`__pycache__`. It keeps `.git` when the checkout has one. Running the script
+The copy leaves out version-control metadata, Git-ignored local state,
+`.codex`, `.agents`, `.env`, secret JSON files and `docs/superpowers/`, plus
+a local `alphagsm.conf`, `env`, `.venv`, and `__pycache__`. Running the script
 again refreshes the program and does not replace an existing
 `/etc/alphagsm.conf`.
 
@@ -59,7 +61,6 @@ game asks for Java or system libraries.
 | `/home/alphagsm/downloads/downloads.txt` | Shared download database |
 | `/home/alphagsm/downloads/downloads` | Shared download files |
 | `/home/alphagsm/gitlive` | Empty directory for an operator checkout |
-| `/usr/local/sbin/gitalphagsm` | Root helper that runs git in the program directory |
 | `/etc/sudoers.d/gameservers` | Passwordless sudo for the shared downloader |
 
 AlphaGSM reads `/etc/alphagsm.conf` because the program file is under `/usr`.
@@ -122,16 +123,17 @@ servers somewhere else.
 
 ## Update the program
 
-When the copy contains `.git`, root can update it:
+Refresh a trusted source checkout as its ordinary owner, review the update,
+then run the installer from that checkout:
 
 ```bash
-sudo gitalphagsm pull
+sudo bash ./scripts/install-system-wide.sh
 ```
 
-`gitalphagsm` runs `git` in `/usr/local/lib/alphagsm` and then stops. It does
-not restart game servers. If that directory has no `.git`, the helper exits
-and tells you. Run `sudo bash ./scripts/install-system-wide.sh` from a newer
-checkout instead.
+Installed copies contain no Git metadata or root Git updater. Existing
+`/etc/alphagsm.conf` and cached downloads are preserved. `self-update` remains
+available for Git checkouts and standalone release binaries; copied source
+installs are refreshed with this script.
 
 ## Check the layout without touching the host
 
@@ -141,7 +143,8 @@ From a machine with Docker:
 bash ./system_install_tests/run_system_install_in_container.sh
 ```
 
-That starts Ubuntu 24.04, installs Python and the runtime packages, runs the
-system installer, checks the paths and sudoers file, runs the installer a
-second time to prove the existing config is kept, and runs `alphagsm --help`.
+That starts Ubuntu 24.04, installs Python and the runtime packages, checks the
+system and local-user layouts, excludes private checkout files, validates the
+sudoers rule and exercises shared downloads. It repeats both installers to
+check config preservation, then runs each installed `alphagsm --help`.
 The host's `/etc` and `/usr/local` are not changed.

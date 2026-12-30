@@ -27,6 +27,9 @@ useradd --create-home checkoutowner
 useradd --create-home gsmoperator
 chown -R checkoutowner:checkoutowner /tmp/src
 cd /tmp/src
+mkdir -p docs/superpowers
+printf "private fixture\n" > docs/superpowers/private-install-marker.txt
+printf "private fixture\n" > .env
 bash ./scripts/install-system-wide.sh
 
 test -f /etc/alphagsm.conf
@@ -40,7 +43,7 @@ test -f /usr/local/lib/alphagsm/alphagsm
 test -f /usr/local/lib/alphagsm/alphagsm-downloads
 test -L /usr/local/bin/alphagsm
 test "$(readlink -f /usr/local/bin/alphagsm)" = "/usr/local/lib/alphagsm/alphagsm"
-test -x /usr/local/sbin/gitalphagsm
+test ! -e /usr/local/lib/alphagsm/.git
 test -f /etc/sudoers.d/gameservers
 grep -Fx "%alphagsm ALL = (alphagsm) NOPASSWD:/usr/local/lib/alphagsm/alphagsm-downloads" /etc/sudoers.d/gameservers
 visudo -cf /etc/sudoers.d/gameservers
@@ -53,7 +56,8 @@ runuser -u gsmoperator -- python3 /tmp/src/system_install_tests/check_gsmoperato
 cp /home/alphagsm/downloads/downloads.txt /tmp/index-before
 test "$(stat -c %U /home/alphagsm/downloads/downloads.txt)" = alphagsm
 test -z "$(find /usr/local/lib/alphagsm -not -user root -print -quit)"
-gitalphagsm status --porcelain >/tmp/git-status
+test ! -e /usr/local/lib/alphagsm/.env
+test ! -e /usr/local/lib/alphagsm/docs/superpowers/private-install-marker.txt
 chmod 0700 /home/alphagsm
 printf "\n# install-test-marker\n" >> /etc/alphagsm.conf
 bash ./scripts/install-system-wide.sh
@@ -64,4 +68,16 @@ cmp /tmp/download-before /tmp/download-after
 
 python3 /usr/local/bin/alphagsm --help >/tmp/alphagsm-help.txt
 test -s /tmp/alphagsm-help.txt
+
+# The same symlink launcher must work for one ordinary account, preserving config.
+runuser -u gsmoperator -- bash /tmp/src/scripts/install-local-user.sh
+LOCAL_ROOT=/home/gsmoperator/.local/lib/alphagsm
+test ! -e "$LOCAL_ROOT/.git"
+test ! -e "$LOCAL_ROOT/.env"
+test ! -e "$LOCAL_ROOT/docs/superpowers/private-install-marker.txt"
+printf "\n# local-config-marker\n" >> "$LOCAL_ROOT/alphagsm.conf"
+runuser -u gsmoperator -- bash /tmp/src/scripts/install-local-user.sh
+grep -q "local-config-marker" "$LOCAL_ROOT/alphagsm.conf"
+runuser -u gsmoperator -- /home/gsmoperator/.local/bin/alphagsm --help >/tmp/local-help.txt
+test -s /tmp/local-help.txt
 '

@@ -8,7 +8,16 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 INSTALL_ROOT="${INSTALL_ROOT:-$HOME/.local/lib/alphagsm}"
 BIN_DIR="${BIN_DIR:-$HOME/.local/bin}"
+INSTALL_ROOT="$(realpath -m -- "$INSTALL_ROOT")"
+BIN_DIR="$(realpath -m -- "$BIN_DIR")"
 CONFIG_PATH="$INSTALL_ROOT/alphagsm.conf"
+
+case "$INSTALL_ROOT" in
+  /usr|/usr/*)
+    echo "Use install-system-wide.sh for paths under /usr." >&2
+    exit 1
+    ;;
+esac
 
 case "$INSTALL_ROOT" in
   "$REPO_ROOT"|"$REPO_ROOT"/*)
@@ -24,6 +33,13 @@ fi
 
 mkdir -p "$INSTALL_ROOT" "$BIN_DIR"
 tar -C "$REPO_ROOT" \
+  --exclude-vcs \
+  --exclude-vcs-ignores \
+  --exclude=.codex \
+  --exclude=.agents \
+  --exclude=.env \
+  --exclude='*.secrets.json' \
+  --exclude=docs/superpowers \
   --exclude=alphagsm.conf \
   --exclude=env \
   --exclude=.venv \
