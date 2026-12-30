@@ -111,3 +111,12 @@ The launcher includes `-stdout -FullStdOutLogOutput` alongside `-log`, following
 [Epic's logging guidance](https://dev.epicgames.com/documentation/en-us/unreal-engine/unreal-engine-pixel-streaming-reference).
 This candidate still needs Frozen Flame lifecycle validation in CI. A screen
 session or a TCP fallback response alone does not establish engine readiness.
+
+Failure diagnostics compare forwarded logging switches and numeric ports, child-owned
+socket inodes, a direct Steam A2S response, and mapped/bundled SDK library identities.
+The SDK comparison follows the [vendor Docker launcher](https://github.com/misterialgames/FrozenFlameServer/blob/main/docker/start.sh),
+which links its bundled `steamclient.so` into the user's `sdk64` directory.
+The [vendor port guide](https://github.com/misterialgames/FrozenFlameServer/blob/main/docs/SETTINGS.md#ports)
+identifies separate game UDP, saved-server-status TCP and Steam-query UDP ports;
+it does not document the TCP status request/response format. User-home log locations
+are tightly scoped Unreal candidates, not evidence that this build writes there.

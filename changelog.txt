@@ -7,6 +7,7 @@ Historical detail lives in git history. Keep this file focused on release-facing
  high-level milestones.
 
 2026-12-30
+- CI diagnostics: Frozen Flame failures report only allowlisted launch flags/ports, child-owned socket states, scoped game log tails and Steam SDK library identities, with a direct Steam query that never falls back to TCP.
 - Frozen Flame: candidate Unreal stdout logging flags expose engine output to the managed console; live compatibility remains under CI investigation. Failure diagnostics also identify executables, wait state and the selected backend.
 - CI diagnostics: Frozen Flame readiness failures include bounded, redacted engine log tails, process/exit state and AlphaGSM status/query/info results without changing readiness checks or timeouts.
 
