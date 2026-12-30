@@ -23,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 62e83803d4093df4d7fefe6eff2547c95ea6850c
+          ref: 5a3ea98dd9c6601c552db9ee39ba24b963c89297
           persist-credentials: false
       - name: Record exact diagnostic source
         run: git rev-parse HEAD
@@ -42,7 +42,9 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
       - name: Verify diagnostic privacy and bounds before running the game
-        run: python -m pytest -v tests/unit_tests/test_frozenflame_smoke_diagnostics.py
+        run: >-
+          python -m pytest -v tests/unit_tests/test_frozenflame_smoke_diagnostics.py
+          tests/unit_tests/gamemodules/test_frozenflame_sdk_experiment.py
       - name: Install the same system prerequisites
         run: |
           for apt_source in /etc/apt/sources.list.d/*; do
@@ -75,6 +77,6 @@ jobs:
         if: always()
         uses: ./.github/actions/upload-test-artifact
         with:
-          name: frozenflame-diagnostic-62e83803
+          name: frozenflame-diagnostic-5a3ea98d
           path: smoke-results.txt
           if-no-files-found: warn
