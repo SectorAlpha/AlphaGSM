@@ -6,6 +6,9 @@ server support, CI, packaging, or workflow defaults.
 Historical detail lives in git history. Keep this file focused on release-facing notes and
  high-level milestones.
 
+2026-12-30
+- Backup safety: retain relative target/exclusion restrictions in Python ZIP backups; refuse colon paths, Windows junctions/reparse traversal, and backup targets reached through linked parents.
+
 2026-12-24
 - Restore: the hidden restore folder is removed even when the replaced files include read-only folders or files, so later backups no longer warn that a restore was interrupted; if it still can't be removed, restore says `Restore finished, but couldn't remove <folder>. You can delete it.` and later runs only note it. Links in backups written on Windows are now marked so they restore as links, and a link to another drive counts as outside the server folder.
 - Backups and restores: restore now checks the whole archive before changing anything (a damaged backup names the file that failed and leaves the server as it was), replaces each target instead of merging so files added since the backup are removed, keeps live files that match the profile's exclusions, saves the current files first as a `pre-restore` backup and prints its name (restoring it undoes the restore exactly; only the newest 3 pre-restore backups are kept), refuses names not in the backup listing and archive entries, duplicate entries or links that would leave the server folder (so older backups holding absolute symlinks to places outside the server folder can't be restored), warns about folders left by an interrupted restore, and says when the server was stopped for it. Backup names no longer contain colons (`%Y.%m.%d %H-%M-%S.%f`; older names still list and restore), and the `zip`/`unzip` programs are no longer needed, so backups work on Windows.

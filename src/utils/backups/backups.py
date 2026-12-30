@@ -283,8 +283,21 @@ def _archive_entries(directory, targets, exclusions):
     return entries
 
 
+def _is_link(path):
+    """Recognize symlinks and Windows reparse points, including junctions on Python 3.10."""
+    try:
+        status = os.lstat(path)
+    except OSError:
+        return False
+    return stat.S_ISLNK(status.st_mode) or bool(
+        getattr(status, "st_file_attributes", 0)
+        & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400))
+
+
 def _walk(path, arcname):
     """Yield a path and, for a real folder, everything under it; links aren't followed."""
+    if _is_link(path) and not os.path.islink(path):
+        raise BackupError("Can't back up: refusing Windows reparse point " + arcname)
     if os.path.islink(path) or not os.path.isdir(path):
         yield path, arcname
         return
@@ -354,7 +367,7 @@ def _split(name):
     return tuple(parts)
 
 
-def _expand(directory, target):
+def _expand(directory, target, *, restoring=False):
     """Return the parts of each existing path in *directory* that *target* matches."""
     parts = _split(target)
     if not parts:
@@ -364,11 +377,15 @@ def _expand(directory, target):
         matches = []
         for prefix in found:
             base = os.path.join(directory, *prefix)
+            if prefix and _is_link(base):
+                if restoring:
+                    continue  # _refuse_linked_parents checks the archive's planned paths
+                raise BackupError("Can't back up: target {} goes through a link".format(target))
             if not glob.has_magic(part):
                 if os.path.lexists(os.path.join(base, part)):
                     matches.append(prefix + (part,))
                 continue
-            if os.path.islink(base) or not os.path.isdir(base):
+            if not os.path.isdir(base):
                 continue
             matches.extend(prefix + (name,) for name in sorted(os.listdir(base))
                            if fnmatch.fnmatchcase(name, part))
@@ -491,13 +508,15 @@ def _make_tree_writable(path):
             os.chmod(entry, mode | stat.S_IRWXU if folder else mode | stat.S_IWUSR | stat.S_IRUSR)
         except OSError:
             pass
+    if _is_link(path):
+        return
     writable(path, True)
     for current, folders, files in os.walk(path):
+        folders[:] = [name for name in folders if not _is_link(os.path.join(current, name))]
         for name in folders:
-            if not os.path.islink(os.path.join(current, name)):
-                writable(os.path.join(current, name), True)
+            writable(os.path.join(current, name), True)
         for name in files:
-            if not os.path.islink(os.path.join(current, name)):
+            if not _is_link(os.path.join(current, name)):
                 writable(os.path.join(current, name), False)
 
 
@@ -518,7 +537,7 @@ def _refuse_linked_parents(root, filename, plan):
     for parts in plan:
         for length in range(1, len(parts)):
             parent = os.path.join(root, *parts[:length])
-            if not os.path.islink(parent):
+            if not _is_link(parent):
                 continue
             link = "/".join(parts[:length])
             real = os.path.realpath(parent)
@@ -663,7 +682,7 @@ def _plan(root, targets, members, absent):
         if not stored:
             missing.append(target)
             continue
-        plan.update(stored, _expand(root, target))
+        plan.update(stored, _expand(root, target, restoring=True))
     for path in absent:
         parts = _split(path)
         if not parts:
@@ -744,7 +763,7 @@ def _keep_excluded(root, new_root, plan, exclusions, journal):
         live = os.path.join(root, *parts)
         new = os.path.join(new_root, *parts)
         name = "/".join(parts)
-        folder = os.path.isdir(live) and not os.path.islink(live)
+        folder = os.path.isdir(live) and not _is_link(live)
         names = [name, name + "/"] if folder else [name]
         if not os.path.lexists(new) and any(
                 fnmatch.fnmatchcase(candidate, pattern)
@@ -753,7 +772,7 @@ def _keep_excluded(root, new_root, plan, exclusions, journal):
             os.rename(live, new)
             journal.append((new, live))
         elif folder and (not os.path.lexists(new) or (
-                os.path.isdir(new) and not os.path.islink(new))):
+                os.path.isdir(new) and not _is_link(new))):
             pending.extend(parts + (child,) for child in os.listdir(live))
 
 

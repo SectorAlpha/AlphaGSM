@@ -2,8 +2,11 @@
 
 import datetime
 import os
+import shutil
 import stat
+import subprocess
 import zipfile
+from types import SimpleNamespace
 
 import pytest
 
@@ -718,3 +721,77 @@ def test_link_entries_are_marked_as_unix_even_when_written_on_windows(tmp_path, 
         link = archive.getinfo("world/latest")
     assert link.create_system == 3
     assert stat.S_ISLNK(link.external_attr >> 16)
+
+
+@pytest.mark.parametrize("target", ["world/sub", "world/*"])
+def test_backup_refuses_targets_through_a_link(tmp_path, target):
+    root, outside = _linked_world(tmp_path)
+    before = _tree(outside)
+    config = {"profiles": {"snapshot": {"targets": [target]}}}
+
+    with pytest.raises(backups_module.BackupError, match="goes through a link"):
+        backups_module.backup(str(root), config, "snapshot")
+
+    assert _tree(outside) == before
+    assert len(_names(root)) == 1  # only the original backup
+
+
+def _mock_junction(monkeypatch, path):
+    original = os.lstat
+
+    def lstat(entry, *args, **kwargs):
+        if os.fspath(entry) == os.fspath(path):
+            return SimpleNamespace(st_mode=stat.S_IFDIR | 0o755,
+                                   st_file_attributes=0x400)
+        return original(entry, *args, **kwargs)
+
+    monkeypatch.setattr(backups_module.os, "lstat", lstat)
+
+
+def test_backup_refuses_windows_reparse_directories(tmp_path, monkeypatch):
+    root = _server(tmp_path)
+    _mock_junction(monkeypatch, root / "world")
+
+    with pytest.raises(backups_module.BackupError, match="refusing Windows reparse point"):
+        backups_module.backup(str(root), CONFIG, "snapshot")
+
+    assert not _names(root)
+
+
+def test_restore_refuses_windows_reparse_parents_before_prepare(tmp_path, monkeypatch):
+    root = _server(tmp_path)
+    _write_archive(root / "backup" / NEW_NAME, {"world/sub/a": b"saved"})
+    _mock_junction(monkeypatch, root / "world")
+    prepared = []
+
+    with pytest.raises(backups_module.BackupError, match="goes through the link world"):
+        backups_module.restore(str(root), NEW_NAME, ["world/sub"],
+                               prepare=lambda: prepared.append(True))
+
+    assert not prepared
+    assert _names(root) == [NEW_NAME]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="native Windows junctions")
+@pytest.mark.parametrize("action", ["backup", "restore"])
+def test_native_windows_junctions_never_reach_outside_files(tmp_path, action):
+    root = _server(tmp_path)
+    outside = tmp_path / "outside"
+    (outside / "sub").mkdir(parents=True)
+    (outside / "sub" / "keep").write_bytes(b"outside")
+    shutil.rmtree(root / "world")
+    subprocess.run(["cmd", "/c", "mklink", "/J", str(root / "world"), str(outside)],
+                   check=True, capture_output=True)
+    try:
+        if action == "backup":
+            config = {"profiles": {"snapshot": {"targets": ["world/sub"]}}}
+            with pytest.raises(backups_module.BackupError, match="goes through a link"):
+                backups_module.backup(str(root), config, "snapshot")
+        else:
+            _write_archive(root / "backup" / NEW_NAME, {"world/sub/a": b"saved"})
+            with pytest.raises(backups_module.BackupError, match="goes through a link"):
+                backups_module.restore(str(root), NEW_NAME, ["world/sub"])
+        assert list((outside / "sub").iterdir()) == [outside / "sub" / "keep"]
+        assert (outside / "sub" / "keep").read_bytes() == b"outside"
+    finally:
+        os.rmdir(root / "world")  # remove the junction itself, never its target
