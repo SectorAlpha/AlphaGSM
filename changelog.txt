@@ -1,5 +1,5 @@
 AlphaGSM changelog
-===========
+====
 Current release notes should be updated in every PR that changes user-facing behaviour,
 server support, CI, packaging, or workflow defaults.
 
@@ -25,6 +25,15 @@ Historical detail lives in git history. Keep this file focused on release-facing
 - CLI: config and environment problems (missing or unparsable config, unknown runtime backend, unusable data folder, unreadable server definition) exit 4, a corrupt server definition exits 5, Ctrl+C exits 130 with `Interrupted.`, and other unexpected failures exit 3, each with one `Error:` line instead of a traceback; an unknown server reads `Error: Can't find server '<name>'`.
 - CLI: failures print one plain `Error: ...` message (usage errors add where to find help) instead of the full help or a tuple; a successful `create` no longer prints help, `'*' list`/`status` with no servers succeeds quietly, and a missing command now exits 2.
 - CLI: output is line-buffered even when piped, so scripts and AlphaGSM Desktop see progress as it happens.
+
+2026-12-23
+- Security: CI and manually dispatched image builds no longer move the `:latest` tag of runtime images that Docker-backend servers pull. Only the default-branch runtime image workflow does, so an unreviewed branch cannot replace the images users run.
+- Security: backup targets and exclusions must be relative paths inside the server folder, so they can no longer pass options such as `-TT` to zip. Restores refuse archives with escaping entries, entries under archived symlinks, or paths that would write through a symlink already in the server folder.
+- Security: tmux logging shell-quotes its log path, server names can no longer start with `-` or contain control characters, and `activate` refuses names cron would run as shell code.
+- Security: the Terraria/TShock nested release tar is extracted with the stdlib `data` filter and refuses links, devices and entries outside the download.
+- Windows: host dependency checks keep backslashes in configured commands such as `javapath`, so `setup` no longer reports Java missing for C:\...\java.exe. An existing executable path with spaces is also kept as one argument on every platform.
+- Windows: add alphagsm.ps1 to run a source checkout from Windows PowerShell 5.1 or PowerShell 7 with the same arguments as ./alphagsm. It passes arguments exactly (empty strings, spaces, quotes, Unicode), keeps output in the PowerShell pipeline and AlphaGSM's exit code, and picks the shell's Python 3.10+. CI runs it on both PowerShells, including a real Minecraft lifecycle.
+- QA: add a PowerShell Windows Sandbox tester kit (qa/windows): a ready offline `.wsb` profile, a host script that checks the installer's SHA-256 and signature before preparing read-only kit/input folders and one results folder, and a guest script that re-checks, installs, starts and reports. It runs on Windows PowerShell 5.1 with no Python, and CI tests it on Windows PowerShell 5.1 and PowerShell 7.
 
 2026-12-22
 - CI: the frozen delegated-control check installs the hash-locked update verifier before building, since every frozen binary now bundles it.

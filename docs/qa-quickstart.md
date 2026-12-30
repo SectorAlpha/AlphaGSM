@@ -10,7 +10,7 @@ prepared, and what to send back. The details live in
 | Way to test | Risk to your computer | Ready? |
 | --- | --- | --- |
 | Use a game server someone else hosts, with restricted access | None. You get a few named actions, not a shell | Yes, once the host shares access with you |
-| Windows Sandbox on your own Windows PC | Low. A throwaway Windows that is wiped when you close it | Not yet: it needs signed AlphaGSM Desktop installers, which are not published yet |
+| Windows Sandbox on your own Windows PC | Low. A throwaway Windows that is wiped when you close it | Yes, with the [Windows Sandbox kit](../qa/windows/README.md). Builds are unsigned for now, so you check them by SHA-256 |
 | A disposable Linux virtual machine | Low. Runs on a prepared test machine, not yours | Not yet: it needs a prepared KVM test machine |
 | The restricted Docker CLI lane | Low, but it shares the host's kernel | Only on a prepared test machine, and offline: it cannot download games |
 

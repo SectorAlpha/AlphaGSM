@@ -222,9 +222,20 @@ def _write_backup(directory, tag, now, data):
     return filename
 
 
+def _require_relative_entries(entries, label):
+    """Keep backup paths inside the server folder and refuse option-like values."""
+    for entry in entries:
+        if not isinstance(entry, str) or not entry or entry.startswith("-"):
+            raise BackupError("Backup {} must be relative paths, not options: {!r}".format(label, entry))
+        if not _split(entry):
+            raise BackupError("Backup {} must stay inside the server folder: {!r}".format(label, entry))
+
+
 def _create_archive(directory, data, temporary, targetname):
     """Write the profile's files to *temporary* and publish it only when complete."""
     exclusions = list(data.get("exclusions") or [])
+    _require_relative_entries(data["targets"], "targets")
+    _require_relative_entries(exclusions, "exclusions")
     entries = _archive_entries(directory, data["targets"], exclusions)
     if not entries and not data.get("absent"):
         raise BackupError("Can't back up: " + _nothing_reason(directory, data["targets"]))
@@ -338,7 +349,7 @@ def _split(name):
     if name.startswith(("/", "\\")) or PureWindowsPath(name).drive or os.path.isabs(name):
         return None
     parts = [part for part in re.split(r"[\\/]", name) if part not in ("", ".")]
-    if ".." in parts:
+    if ".." in parts or any(":" in part for part in parts):
         return None
     return tuple(parts)
 
