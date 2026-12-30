@@ -1,4 +1,4 @@
-name: Merge preparation validation
+name: Focused native runtime and backup verification
 on:
   push:
     branches: [codex/merge-verifier-20261230]
@@ -10,73 +10,50 @@ concurrency:
   cancel-in-progress: false
 jobs:
   verify:
-    name: ${{ matrix.suite }}
+    name: Runtime and backups (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - {suite: install, os: ubuntu-24.04, revision: codex/merge-verify-pr16-20261230}
-          - {suite: reporter, os: ubuntu-24.04, revision: codex/merge-verify-pr56-20261230}
-          - {suite: cli-before, os: ubuntu-24.04, revision: codex/merge-verify-pr54-before-20261230}
-          - {suite: cli-after, os: ubuntu-24.04, revision: codex/merge-verify-pr54-20261230}
-          - {suite: backup-linux, os: ubuntu-24.04, revision: codex/merge-verify-pr55-20261230}
-          - {suite: backup-windows, os: windows-2022, revision: codex/merge-verify-pr55-20261230}
-          - {suite: supervisor-linux, os: ubuntu-24.04, revision: codex/merge-verify-pr54-20261230}
-          - {suite: supervisor-windows-x64, os: windows-2022, revision: codex/merge-verify-pr54-20261230}
-          - {suite: supervisor-windows-arm64, os: windows-11-arm, revision: codex/merge-verify-pr54-20261230}
+        os: [ubuntu-24.04, windows-2022, windows-11-arm]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 15
     env:
       PYTHONPATH: ${{ startsWith(matrix.os, 'windows-') && '.;src' || '.:src' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: ${{ matrix.revision }}
+          ref: codex/merge-verify-pr55-20261230
           persist-credentials: false
-      - name: Record the exact tested candidate
+      - name: Record the exact combined CLI and backup candidate
         run: git rev-parse HEAD
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: ${{ matrix.os == 'windows-11-arm' && '3.12' || '3.10' }}
           architecture: ${{ matrix.os == 'windows-11-arm' && 'arm64' || 'x64' }}
       - run: python -m pip install -r requirements.txt
-      - name: Installer regression and disposable container acceptance
-        if: matrix.suite == 'install'
-        shell: bash
-        run: |
-          python -m pytest -q tests/unit_tests/test_ci_summary.py
-          bash system_install_tests/run_system_install_in_container.sh
-      - name: Reporter regressions without real GitHub writes
-        if: matrix.suite == 'reporter'
-        run: python -m pytest -q tests/unit_tests/test_ci_game_failure_issues.py
-      - name: Activation ordering security regressions
-        if: startsWith(matrix.suite, 'cli-')
-        run: python -m pytest -q tests/unit_tests/server/test_activate_order.py
-      - name: Backup safety and recovery unit coverage
-        if: startsWith(matrix.suite, 'backup-')
-        run: >-
-          python -m pytest -q tests/unit_tests/utils/backups/test_backups.py
-          tests/unit_tests/utils/test_backup_errors.py
-          tests/unit_tests/utils/test_backup_restore_safety.py
-          tests/unit_tests/server/test_activate_order.py
-      - name: Require native Windows junction cases
-        if: matrix.suite == 'backup-windows'
-        run: >-
-          python -m pytest -v
-          tests/unit_tests/utils/test_backup_restore_safety.py::test_native_windows_junctions_never_reach_outside_files
       - name: Full Linux supervisor and backend regressions
-        if: matrix.suite == 'supervisor-linux'
+        if: matrix.os == 'ubuntu-24.04'
         run: python -m pytest -v tests/unit_tests/screen
       - name: Native Windows supervisor ownership and inherited-handle regressions
-        if: startsWith(matrix.suite, 'supervisor-windows-')
+        if: startsWith(matrix.os, 'windows-')
         run: >-
           python -m pytest -v -o timeout=60
           tests/unit_tests/screen/test_managed_subprocess.py
           tests/unit_tests/screen/test_windows_job.py
           tests/unit_tests/screen/test_managed_legacy.py
           tests/unit_tests/screen/test_supervisor_cleanup.py
+      - name: Backup safety and activation regressions
+        run: >-
+          python -m pytest -q tests/unit_tests/utils/backups/test_backups.py
+          tests/unit_tests/utils/test_backup_errors.py
+          tests/unit_tests/utils/test_backup_restore_safety.py
+          tests/unit_tests/server/test_activate_order.py
+      - name: Require native Windows junction backup and restore cases
+        if: startsWith(matrix.os, 'windows-')
+        run: >-
+          python -m pytest -v
+          tests/unit_tests/utils/test_backup_restore_safety.py::test_native_windows_junctions_never_reach_outside_files
       - name: Real CLI backup recovery fixture without game downloads
-        if: matrix.suite == 'backup-linux'
         env:
           ALPHAGSM_RUN_INTEGRATION: '1'
         run: python -m pytest -v tests/integration_tests/test_backup_recovery.py
