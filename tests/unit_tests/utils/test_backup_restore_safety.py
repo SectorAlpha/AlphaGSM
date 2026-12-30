@@ -795,3 +795,76 @@ def test_native_windows_junctions_never_reach_outside_files(tmp_path, action):
         assert (outside / "sub" / "keep").read_bytes() == b"outside"
     finally:
         os.rmdir(root / "world")  # remove the junction itself, never its target
+
+
+@pytest.mark.parametrize("undo_fails", [False, True], ids=["undo-succeeds", "undo-fails"])
+def test_interrupted_restore_keeps_recovery_files_when_undo_fails(tmp_path, monkeypatch, undo_fails):
+    root = _server(tmp_path)
+    _write_archive(root / "backup" / OLD_NAME, {"world/a": b"archived"})
+    (root / "world" / "a").write_bytes(b"current original")
+    before = _snapshot(root)
+    real_rename = os.rename
+    moved_aside = []
+    interrupted = []
+
+    def interrupted_rename(src, dst):
+        if os.fspath(src) == os.fspath(root / "world"):
+            moved_aside.append(os.fspath(dst))
+        elif os.fspath(dst) == os.fspath(root / "world"):
+            if moved_aside and os.fspath(src) == moved_aside[0]:
+                if undo_fails:
+                    raise OSError(13, "Recovery rename denied")
+            elif not interrupted:
+                interrupted.append(True)
+                raise KeyboardInterrupt("Interrupted during restore")
+        return real_rename(src, dst)
+
+    monkeypatch.setattr(backups_module.os, "rename", interrupted_rename)
+    caught = None
+    try:
+        backups_module.restore(str(root), OLD_NAME, ["world"])
+    except BaseException as exc:  # contain the synthetic interrupt inside this test
+        caught = exc
+
+    assert interrupted and moved_aside
+    assert caught is not None
+    if undo_fails:
+        recovery = os.path.dirname(os.path.dirname(moved_aside[0]))
+        assert os.path.isfile(os.path.join(moved_aside[0], "a")), (
+            "Failed rollback must retain the original files in its recovery folder")
+        with open(os.path.join(moved_aside[0], "a"), "rb") as original:
+            assert original.read() == b"current original"
+        assert isinstance(caught, backups_module.BackupError)
+        assert getattr(caught, "keep_staging", False)
+        assert recovery in caught.hint
+        assert "couldn't be put back" in caught.hint
+    else:
+        assert isinstance(caught, KeyboardInterrupt)
+        assert _snapshot(root) == before
+        assert not [entry for entry in os.listdir(root) if entry.startswith(".alphagsm")]
+
+
+@pytest.mark.parametrize("collision", ["same-path", "archived-parent-file"])
+def test_legacy_restore_preserves_excluded_files_on_archive_collisions(tmp_path, collision):
+    root = _server(tmp_path)
+    members = {"world/": b"", "world/a": b"archived region"}
+    if collision == "same-path":
+        excluded = root / "world" / "scratch.tmp"
+        members["world/scratch.tmp"] = b"archived excluded data"
+    else:
+        excluded = root / "world" / "cache" / "scratch.tmp"
+        excluded.parent.mkdir()
+        members["world/cache"] = b"archived file replacing a folder"
+    excluded.write_bytes(b"current excluded data")
+    _write_archive(root / "backup" / OLD_NAME, members)
+    before = _snapshot(root)
+
+    try:
+        backups_module.restore(str(root), OLD_NAME, ["world"], exclusions=["*.tmp"])
+    except backups_module.BackupError:
+        # A shape collision may instead be refused before changing live files.
+        assert _snapshot(root) == before
+    else:
+        assert excluded.is_file(), "The excluded live file must survive the restore"
+        assert excluded.read_bytes() == b"current excluded data"
+        assert (root / "world" / "a").read_bytes() == b"archived region"
