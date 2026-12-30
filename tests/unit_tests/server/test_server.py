@@ -2628,11 +2628,12 @@ def test_info_uses_module_namespace_console_hook_for_hibernating_server(
 
 
 @pytest.mark.parametrize("name", ["a;id", "a b", "a$(id)", "a`id`", "a|sh"])
-def test_activate_refuses_names_that_cron_would_run_as_shell(monkeypatch, name):
+@pytest.mark.parametrize("start", [False, True])
+def test_activate_refuses_names_that_cron_would_run_as_shell(monkeypatch, name, start):
     srv = make_server(name=name)
     monkeypatch.setattr(
         server_module.crontab, "CronTab",
         lambda user=True: pytest.fail("crontab must not be touched"),
     )
     with pytest.raises(server_module.ServerError, match="activate"):
-        srv.activate(start=False)
+        srv.activate(start=start)
