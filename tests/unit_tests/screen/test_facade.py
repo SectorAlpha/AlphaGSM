@@ -141,3 +141,32 @@ def test_all_contains_expected_names():
         "logpath", "get_backend",
     }
     assert expected.issubset(set(screen_pkg.__all__))
+
+
+def test_nondefault_encoding_requires_an_opted_in_backend(fake_backend):
+    with pytest.raises(ProcessError, match="does not support"):
+        screen_pkg.start_screen("srv", ["game"], input_encoding="utf-16-le")
+    with pytest.raises(ProcessError, match="Unsupported"):
+        screen_pkg.start_screen("srv", ["game"], input_encoding="ascii")
+    assert not fake_backend.calls
+
+
+def test_runtime_uses_module_process_command_and_requests_its_encoding(monkeypatch):
+    from server import runtime
+
+    launches = []
+    module = types.SimpleNamespace(
+        get_start_command=lambda server: (["generic"], "raw"),
+        get_process_start_command=lambda server: (["native"], "working"),
+        get_process_input_encoding=lambda server: "utf-16-le",
+    )
+    backend = types.SimpleNamespace(
+        supports_input_encoding=True,
+        start=lambda name, command, **options: launches.append((name, command, options)),
+    )
+    monkeypatch.setattr(screen_pkg, "_get_backend", lambda: backend)
+    monkeypatch.setattr(runtime, "assert_host_install_requirements", lambda *_args, **_opts: None)
+    monkeypatch.setattr(runtime.platform_support, "validate_process_command", lambda *_args, **_opts: None)
+    monkeypatch.setattr(runtime, "resolve_runtime_metadata", lambda _server: {})
+    runtime.ProcessRuntime().start(types.SimpleNamespace(name="native", module=module))
+    assert launches == [("native", ["native"], {"cwd": "working", "input_encoding": "utf-16-le"})]

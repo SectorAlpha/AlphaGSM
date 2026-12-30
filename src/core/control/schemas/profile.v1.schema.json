@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AlphaGSM one-time delegated profile v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "protocolVersion",
+    "socketPath",
+    "clientId",
+    "credential"
+  ],
+  "properties": {
+    "protocolVersion": {
+      "const": 1,
+      "type": "integer"
+    },
+    "socketPath": {
+      "type": "string",
+      "pattern": "^/[^\\u0000-\\u001f]*$",
+      "maxLength": 512
+    },
+    "clientId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "credential": {
+      "type": "string",
+      "minLength": 16,
+      "maxLength": 4096
+    },
+    "nodeId": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  }
+}

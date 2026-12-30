@@ -357,13 +357,14 @@ capture_container_process_diagnostics() {
   done
 }
 
-# wait_for_info_protocol SERVER_NAME EXPECTED_PROTOCOL TIMEOUT_SECONDS [EXPECTED_PORT]
-# Polls ``info --json`` until it reports the expected protocol and optional port.
+# wait_for_info_protocol SERVER_NAME EXPECTED_PROTOCOL TIMEOUT_SECONDS [EXPECTED_PORT] [EXPECTED_FOLDER]
+# An A2S game folder requires parsed game metadata from the responding server.
 wait_for_info_protocol() {
   local server_name="$1"
   local expected_protocol="$2"
   local timeout_seconds="$3"
   local expected_port="${4:-}"
+  local expected_folder="${5:-}"
   local deadline=$((SECONDS + timeout_seconds))
   local last_output=""
   local last_rc=0
@@ -375,7 +376,8 @@ wait_for_info_protocol() {
     )"
     last_rc=$?
     set -e
-    if [[ $last_rc -eq 0 ]] && EXPECTED_PROTOCOL="$expected_protocol" EXPECTED_PORT="$expected_port" INFO_JSON_PAYLOAD="$last_output" "${PYTHON_BIN:-python3}" - <<'PY'
+    if [[ $last_rc -eq 0 ]] && EXPECTED_PROTOCOL="$expected_protocol" EXPECTED_PORT="$expected_port" EXPECTED_FOLDER="$expected_folder" \
+      INFO_JSON_PAYLOAD="$last_output" "${PYTHON_BIN:-python3}" - <<'PY'
 import json
 import os
 import sys
@@ -391,14 +393,16 @@ except json.JSONDecodeError:
 
 protocol_matches = data.get("protocol") == expected_protocol
 port_matches = not expected_port or data.get("port") == int(expected_port)
-sys.exit(0 if protocol_matches and port_matches else 1)
+expected_folder = os.environ["EXPECTED_FOLDER"]
+folder_matches = not expected_folder or data.get("folder") == expected_folder
+sys.exit(0 if protocol_matches and port_matches and folder_matches else 1)
 PY
     then
       return 0
     fi
     sleep 5
   done
-  echo "[diagnostic] info --json did not report protocol ${expected_protocol}${expected_port:+ on port ${expected_port}} in ${timeout_seconds}s" >&2
+  echo "[diagnostic] info --json did not report protocol ${expected_protocol}${expected_port:+ on port ${expected_port}}${expected_folder:+ for folder ${expected_folder}} in ${timeout_seconds}s" >&2
   if [[ -n "$last_output" ]]; then
     echo "[diagnostic] Last info --json payload: $last_output" >&2
   else

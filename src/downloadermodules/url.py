@@ -1,6 +1,7 @@
 """HTTP and archive-based download helpers used by the shared downloader cache."""
 
 from downloader import DownloaderError
+from utils.download_zip import extract_release_zip
 from datetime import date
 import urllib.error
 import urllib.request
@@ -186,12 +187,7 @@ def download(path,args):
             else:
                 raise DownloaderError("Can't download file") from ex
     if decompress == "zip":
-        # Info-ZIP treats bracketed parent paths as archive globs. Extract in
-        # the owned cache using a basename and refresh partial cache files.
-        ret=sp.call(["unzip", "-o", os.path.basename(targetname), "-d", "."],
-                    cwd=path, stdout=sys.stderr)
-        if ret!=0:
-            raise DownloaderError("Error extracting download")
+        extract_release_zip(targetname, path)
     elif decompress == "tar" or decompress == "tar.gz":
         ret=sp.call(["tar","-xf",targetname,"-C",path],stdout=sys.stderr)
         if ret!=0:

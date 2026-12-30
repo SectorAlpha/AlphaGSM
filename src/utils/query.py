@@ -891,6 +891,8 @@ def terraria_info(host, port, timeout=2.0):
     deliberately unsupported protocol version, then read the complete server
     response before closing. A disconnect, slot assignment, or password
     challenge proves that the listener speaks Terraria's native protocol.
+    Terraria 1.4.6 can precede that response with a ServerInfo (163) greeting;
+    drain one complete greeting, but still require the terminal handshake.
     """
 
     version = b"Terraria0"
@@ -900,9 +902,15 @@ def terraria_info(host, port, timeout=2.0):
         + version
     )
 
+    deadline = time.monotonic() + timeout
+
     def recv_exact(sock, length):
         data = bytearray()
         while len(data) < length:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise QueryError("Terraria handshake timed out")
+            sock.settimeout(remaining)
             chunk = sock.recv(length - len(data))
             if not chunk:
                 raise QueryError("Terraria response ended unexpectedly")
@@ -913,11 +921,14 @@ def terraria_info(host, port, timeout=2.0):
         with socket.create_connection((host, int(port)), timeout=timeout) as sock:
             sock.settimeout(timeout)
             sock.sendall(request)
-            header = recv_exact(sock, 3)
-            packet_length, response_type = struct.unpack("<HB", header)
-            if packet_length < 3 or packet_length > 65535:
-                raise QueryError("Terraria returned an invalid packet length")
-            recv_exact(sock, packet_length - 3)
+            for index in range(2):
+                header = recv_exact(sock, 3)
+                packet_length, response_type = struct.unpack("<HB", header)
+                if packet_length < 3 or packet_length > 65535:
+                    raise QueryError("Terraria returned an invalid packet length")
+                recv_exact(sock, packet_length - 3)
+                if response_type != 163 or index:
+                    break
     except QueryError:
         raise
     except OSError as exc:

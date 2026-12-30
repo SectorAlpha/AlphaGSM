@@ -146,6 +146,69 @@ def test_terraria_info_sends_framed_handshake_and_reads_response(monkeypatch):
     assert result == {"response": "disconnect"}
 
 
+@pytest.mark.parametrize("reply, expected", [
+    (b"\x0c\x00\xa3\x03\x00\x02banner" + b"\x03\x00\x02", "disconnect"),
+    (b"\x03\x00\xa3\x03\x00\x03", "continue"),
+    (b"\x03\x00\xa3\x03\x00\x25", "password"),
+])
+def test_terraria_info_drains_one_crossplay_greeting_before_the_handshake(monkeypatch, reply, expected):
+    class GreetingSocket:
+        def __init__(self):
+            self.reply = bytearray(reply)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            pass
+
+        def settimeout(self, _timeout):
+            pass
+
+        def sendall(self, _payload):
+            pass
+
+        def recv(self, _size):
+            # TCP can fragment the greeting and terminal frame at every byte.
+            chunk = bytes(self.reply[:1])
+            del self.reply[:1]
+            return chunk
+
+    monkeypatch.setattr(query_module.socket, "create_connection", lambda *_args, **_kwargs: GreetingSocket())
+    assert query_module.terraria_info("127.0.0.1", 7777) == {"response": expected}
+
+
+@pytest.mark.parametrize("reply, error", [
+    (b"\x03\x00\xa3", "ended unexpectedly"),
+    (b"\x03\x00\xa3\x03\x00\xa3\x03\x00\x02", "unexpected response type"),
+])
+def test_terraria_info_does_not_accept_a_greeting_without_a_terminal_handshake(monkeypatch, reply, error):
+    class GreetingSocket:
+        def __init__(self):
+            self.reply = bytearray(reply)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            pass
+
+        def settimeout(self, _timeout):
+            pass
+
+        def sendall(self, _payload):
+            pass
+
+        def recv(self, size):
+            chunk = bytes(self.reply[:size])
+            del self.reply[:size]
+            return chunk
+
+    monkeypatch.setattr(query_module.socket, "create_connection", lambda *_args, **_kwargs: GreetingSocket())
+    with pytest.raises(query_module.QueryError, match=error):
+        query_module.terraria_info("127.0.0.1", 7777)
+
+
 def test_terraria_info_rejects_unexpected_response(monkeypatch):
     class _FakeTerrariaSocket:
         def __enter__(self):

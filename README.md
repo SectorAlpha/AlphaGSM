@@ -25,6 +25,12 @@ The everyday flow is always the same:
 Then `stop`, `backup`, or `update` as needed. Pick a game from
 [the server guides](docs/README.md) if you want the exact module name.
 
+For app downloads, use the official [GitHub Releases](https://github.com/SectorAlpha/AlphaGSM/releases).
+The [code signing policy](docs/releases/code-signing-policy.md) explains verified
+updates and the current unsigned Windows/macOS bootstrap packages. If update
+verification fails, keep the current version and follow the
+[recovery guide](docs/releases/release-recovery.md).
+
 After installation, run `./alphagsm` in a terminal for an optional setup tour.
 Press Enter to skip, use `./alphagsm --welcome` to replay, or
 `./alphagsm --skip-welcome` to skip from a script. The tour can help create a
@@ -188,6 +194,22 @@ cp alphagsm.conf-template alphagsm.conf
 ```
 
 For most people, the default config is fine to start with.
+
+On Windows, run a source checkout from PowerShell with `alphagsm.ps1`. It takes
+the same arguments as `./alphagsm` and works in Windows PowerShell 5.1 and
+PowerShell 7:
+
+```powershell
+python -m pip install -r requirements.txt
+Copy-Item alphagsm.conf-template alphagsm.conf
+.\alphagsm.ps1 mymc create minecraft.vanilla
+.\alphagsm.ps1 mymc info --json | ConvertFrom-Json
+```
+
+It uses the active virtual environment, `.venv`, or `python` on your PATH
+(Python 3.10+), and keeps AlphaGSM's output and exit code. Quote a bare `--`
+and numbers with leading zeros, because PowerShell reads those itself. The
+standalone `alphagsm.exe` needs no wrapper.
 
 ### 3. Create a server
 
@@ -620,3 +642,14 @@ directory belong on https://sector-alpha.net/.
 
 Use the owner dashboard and `alphagsm agent replace-credential reporting` or
 `management` for independent key rotation; enter secrets only at hidden prompts.
+
+### Limited access for apps and containers
+
+[Delegated container control](docs/delegated-control.md) grants selected lifecycle
+and log actions on Linux nodes without sharing the Docker socket. Desktop and
+development tools use the same versioned stdin JSON protocol.
+
+
+For disposable testing, see the [QA sandbox tester guide](docs/qa-sandbox.md).
+The offline CLI lane observes container limits before running candidate commands;
+full VM Minecraft and native Windows Sandbox acceptance require prepared runners.

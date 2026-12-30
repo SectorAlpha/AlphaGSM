@@ -11,6 +11,7 @@ import utils.steamcmd as steamcmd
 from server import ServerError
 from utils.simple_kv_config import rewrite_space_config as updateconfig
 from utils.valve_server import (
+    ensure_steamclient_link,
     send_console_command_and_collect_response,
     integration_source_server_config,
     source_console_status,
@@ -23,7 +24,13 @@ from utils.valve_server import (
 from utils.gamemodules import common as gamemodule_common
 from .maps import apply_configured_maps, ensure_map_state, tf2_map_command
 from .mods import TF2_WORKSHOP_APP_ID, apply_configured_mods, ensure_mod_state, tf2_mod_command
-from utils.source_console import build_source_container_start_command
+from utils.source_console import build_source_container_start_command, build_source_process_start_command
+
+
+def get_process_start_command(server):
+    """Keep console input and requested shutdown usable in managed processes."""
+    return build_source_process_start_command(server, get_start_command)
+
 
 workshop_app_id = TF2_WORKSHOP_APP_ID
 
@@ -231,19 +238,7 @@ def prestart(server, *args, **kwargs):
         _package_override('apply_configured_mods', apply_configured_mods)(server)
     steamclient_src = os.path.join(steamcmd.STEAMCMD_DIR, "linux64", "steamclient.so")
     steamclient_dst = _package_override("STEAMCLIENT_DST", STEAMCLIENT_DST)
-    steamclient_dir = os.path.dirname(steamclient_dst)
-
-    if os.path.isfile(steamclient_src):
-        if not os.path.isdir(steamclient_dir):
-            os.makedirs(steamclient_dir)
-        if os.path.lexists(steamclient_dst):
-            if (
-                os.path.islink(steamclient_dst)
-                and os.readlink(steamclient_dst) == steamclient_src
-            ):
-                return
-            os.remove(steamclient_dst)
-        os.symlink(steamclient_src, steamclient_dst)
+    ensure_steamclient_link(steamclient_src, steamclient_dst)
 
 
 _base_update = gamemodule_common.make_steamcmd_update_hook(

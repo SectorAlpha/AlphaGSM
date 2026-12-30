@@ -136,10 +136,17 @@ STEAMCMD_GAMEUPDATE_TEMPLATE = "steamcmd_gamescript_template.txt"
 STEAMCMD_RETRIES = 3
 STEAMCMD_RETRY_DELAY_SECONDS = 2
 STEAMCMD_RETRY_DELAY_RECONFIG_SECONDS = 5
+# Steam's connection managers can refuse logins for a short while.
+STEAMCMD_RETRY_DELAY_CONNECT_SECONDS = 15
+# Steam reports k_EResultBusy when a Workshop item is temporarily throttled.
+STEAMCMD_WORKSHOP_BUSY_RETRY_DELAY_SECONDS = 15
 _KNOWN_BARE_STATE_202_FLAKE_APP_IDS = frozenset(
     {"232130", "294420", "346680", "418480", "746200"}
 )
 _ZERO_PROGRESS_RECONFIGURE = "Update state (0x3) reconfiguring, progress: 0.00 (0 / 0)"
+_STEAM_CONNECTION_REFUSED = re.compile(
+    r"Connecting (?:anonymously )?to Steam Public\.\.\.(?:\x1b\[[0-9;]*m)*FAILED \(Try another CM\)"
+)
 # check if steamcmd exists, if not download it and install it via wget https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz
 # execute steamcmd/steamcmd.sh
 # <user> = Anonymous by default
@@ -207,10 +214,68 @@ def _steamcmd_state_2_flake(output, app_id):
     return state_2 in output
 
 
+def _hlds_partial_update_stalled(output, app_id):
+    """Recognize observed app 90 interruptions without treating them as success."""
+    if str(app_id) != "90" or "ERROR!" in output:
+        return False
+    validation_state = "Error! App '90' state is 0x10E after update job."
+    if validation_state in output:
+        # HLDS can stop partway through fetching its mod content. Resume the
+        # identical request, but never retry a permanent error or a bare state.
+        if re.search(r"\berror[!:]", output.replace(validation_state, ""), re.IGNORECASE):
+            return False
+        progress = re.findall(
+            r"Update state \(0x61\) downloading, progress: (\d+\.\d+) \((\d+) / (\d+)\)", output
+        )
+        if not progress:
+            return False
+        percent, downloaded, total = progress[-1]
+        return 0 < float(percent) < 100 and 0 < int(downloaded) < int(total)
+    progress, _, final_state = output.rpartition(_ZERO_PROGRESS_RECONFIGURE)
+    if "Error! App '90' state is 0x206 after update job." not in final_state:
+        return False
+    return re.search(
+        r"Update state \(0x61\) downloading, progress: \d{1,2}\.\d+ \([1-9]\d* / [1-9]\d*\)", progress
+    ) is not None
+
+
+def _empires_partial_update_stalled(output, app_id):
+    """Recognize Empires' observed interrupted partial download, not success."""
+    state = "Error! App '460040' state is 0x402 after update job."
+    if str(app_id) != "460040" or state not in output:
+        return False
+    # The terminal state is the only accepted error; permanent diagnostics
+    # such as disk failures and missing subscriptions must fail immediately.
+    if re.search(r"\berror[!:]", output.replace(state, ""), re.IGNORECASE):
+        return False
+    progress = re.findall(
+        r"Update state \(0x61\) downloading, progress: (\d+\.\d+) \((\d+) / (\d+)\)", output
+    )
+    if not progress:
+        return False
+    percent, downloaded, total = progress[-1]
+    return 0 < float(percent) < 100 and 0 < int(downloaded) < int(total)
+
+
+def _steam_connection_refused(output):
+    """Return whether Steam refused the connection before any app update began.
+
+    Nothing was downloaded, so repeating the identical request is safe. Any
+    ERROR! line or update progress means SteamCMD got further than the login.
+    """
+
+    return (_STEAM_CONNECTION_REFUSED.search(output) is not None
+            and "ERROR!" not in output and "Update state" not in output)
+
+
 def _steamcmd_retry_delay(output, app_id):
     """Return the retry delay for known transient SteamCMD states."""
 
-    if _steamcmd_state_202_flake(output, app_id) or _steamcmd_state_2_flake(output, app_id):
+    if _steam_connection_refused(output):
+        return STEAMCMD_RETRY_DELAY_CONNECT_SECONDS
+    if (_steamcmd_state_202_flake(output, app_id) or _steamcmd_state_2_flake(output, app_id)
+            or _hlds_partial_update_stalled(output, app_id)
+            or _empires_partial_update_stalled(output, app_id)):
         return STEAMCMD_RETRY_DELAY_RECONFIG_SECONDS
     return STEAMCMD_RETRY_DELAY_SECONDS
 
@@ -220,12 +285,22 @@ def _steamcmd_should_retry(output, app_id, returncode):
 
     Permanent errors stop on the attempt that produced them. The allowlist is
     the state 0x202 flake, state 0x2 while the app is still Update Required,
-    Missing configuration for this app, and a first-run bootstrap that exits
+    an interrupted HLDS app 90 or Empires app 460040 download,
+    Steam refusing the connection before any update began,
+    Missing configuration for this app,
+    and a first-run bootstrap that exits
     0 without an ERROR! line.
     """
 
     output = "" if output is None else str(output)
     if _steamcmd_state_202_flake(output, app_id) or _steamcmd_state_2_flake(output, app_id):
+        return True
+
+    if _steam_connection_refused(output):
+        return True
+
+    if returncode == 8 and (_hlds_partial_update_stalled(output, app_id)
+                            or _empires_partial_update_stalled(output, app_id)):
         return True
 
     if app_id not in (None, ""):
@@ -241,6 +316,12 @@ def _steamcmd_should_retry(output, app_id, returncode):
     ):
         return True
     return False
+
+
+def _workshop_item_busy(output, workshop_item_id):
+    """Recognize Steam's transient Busy result for this item and no other error."""
+    busy = "ERROR! Download item {} failed (Busy).".format(workshop_item_id)
+    return busy in output and "ERROR!" not in output.replace(busy, "")
 
 
 def _get_login_args(steam_anonymous_login_possible):
@@ -501,10 +582,12 @@ def download_workshop_item(path, workshop_app_id, workshop_item_id, steam_anonym
                 "An entitled Steam account may be required.\n" + proc.stdout
             )
             break
-        if not _steamcmd_should_retry(proc.stdout, workshop_app_id, proc.returncode):
+        busy = _workshop_item_busy(proc.stdout, workshop_item_id)
+        if not busy and not _steamcmd_should_retry(proc.stdout, workshop_app_id, proc.returncode):
             break
         if attempt + 1 < STEAMCMD_RETRIES:
-            retry_delay = _steamcmd_retry_delay(proc.stdout, workshop_app_id)
+            retry_delay = (STEAMCMD_WORKSHOP_BUSY_RETRY_DELAY_SECONDS if busy
+                           else _steamcmd_retry_delay(proc.stdout, workshop_app_id))
             print(
                 "SteamCMD did not complete workshop download cleanly, retrying in %ss..."
                 % (retry_delay,)
