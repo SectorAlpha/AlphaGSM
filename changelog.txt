@@ -9,6 +9,7 @@ Historical detail lives in git history. Keep this file focused on release-facing
 2026-12-30
 - Restore recovery: retain originals and name their recovery folder if an interrupted restore cannot roll back; refuse archive collisions with excluded live files or their parent folders before losing current data.
 - Backup safety: retain relative target/exclusion restrictions in Python ZIP backups; refuse colon paths, Windows junctions/reparse traversal, and backup targets reached through linked parents.
+- Windows process runtime: stop and restart wait for the old supervisor to release its log before clearing session state or rotating logs; a shutdown timeout preserves the session for inspection.
 
 2026-12-24
 - Restore: the hidden restore folder is removed even when the replaced files include read-only folders or files, so later backups no longer warn that a restore was interrupted; if it still can't be removed, restore says `Restore finished, but couldn't remove <folder>. You can delete it.` and later runs only note it. Links in backups written on Windows are now marked so they restore as links, and a link to another drive counts as outside the server folder.
