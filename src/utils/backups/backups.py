@@ -765,14 +765,17 @@ def _keep_excluded(root, new_root, plan, exclusions, journal):
         name = "/".join(parts)
         folder = os.path.isdir(live) and not _is_link(live)
         names = [name, name + "/"] if folder else [name]
-        if not os.path.lexists(new) and any(
-                fnmatch.fnmatchcase(candidate, pattern)
-                for candidate in names for pattern in exclusions):
+        if any(fnmatch.fnmatchcase(candidate, pattern)
+               for candidate in names for pattern in exclusions):
+            if os.path.lexists(new):
+                raise BackupError("Can't restore: archived entry conflicts with excluded live path " + name)
             make_state_dirs(os.path.dirname(new), 0o755)
             os.rename(live, new)
             journal.append((new, live))
-        elif folder and (not os.path.lexists(new) or (
-                os.path.isdir(new) and not _is_link(new))):
+        elif folder:
+            if os.path.lexists(new) and (not os.path.isdir(new) or _is_link(new)):
+                raise BackupError("Can't restore: archived entry conflicts with live folder "
+                                  + name + " while preserving exclusions")
             pending.extend(parts + (child,) for child in os.listdir(live))
 
 
@@ -799,16 +802,17 @@ def _swap(root, staging, plan, filename, exclusions=()):
                 journal.append((live, new))
     except BaseException as exc:
         failed = _undo(journal)
-        if not isinstance(exc, OSError):
-            raise
-        why = exc.strerror or str(exc)
         if failed:
+            why = str(exc) or type(exc).__name__
             error = BackupError(
                 "Can't restore {}: {}".format(filename, why),
                 hint="Some replaced files couldn't be put back; they are in " + staging,
             )
             error.keep_staging = True
             raise error from exc
+        if not isinstance(exc, OSError):
+            raise
+        why = exc.strerror or str(exc)
         raise BackupError("Can't restore {}: {}; nothing was changed".format(
             filename, why)) from exc
 
