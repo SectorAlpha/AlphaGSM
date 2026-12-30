@@ -80,4 +80,40 @@ runuser -u gsmoperator -- bash /tmp/src/scripts/install-local-user.sh
 grep -q "local-config-marker" "$LOCAL_ROOT/alphagsm.conf"
 runuser -u gsmoperator -- /home/gsmoperator/.local/bin/alphagsm --help >/tmp/local-help.txt
 test -s /tmp/local-help.txt
+
+# A service account can modify its home between installs. Root must not follow
+# index or parent symlinks into files/directories that account cannot access.
+link_failures=0
+printf "root-only sentinel\n" >/root/install-index-sentinel
+chmod 0600 /root/install-index-sentinel
+cp /root/install-index-sentinel /tmp/install-index-sentinel-before
+mv /home/alphagsm/downloads/downloads.txt /home/alphagsm/downloads/downloads.txt.saved
+runuser -u alphagsm -- ln -s /root/install-index-sentinel /home/alphagsm/downloads/downloads.txt
+if bash ./scripts/install-system-wide.sh; then
+  echo "FAIL: installer accepted a symlinked download index" >&2
+  link_failures=$((link_failures + 1))
+fi
+if [[ "$(stat -c %a:%U:%G /root/install-index-sentinel)" != "600:root:root" ]] || ! cmp /root/install-index-sentinel /tmp/install-index-sentinel-before; then
+  echo "FAIL: installer mutated the root-only index sentinel" >&2
+  link_failures=$((link_failures + 1))
+fi
+rm /home/alphagsm/downloads/downloads.txt
+mv /home/alphagsm/downloads/downloads.txt.saved /home/alphagsm/downloads/downloads.txt
+
+mkdir /root/install-parent-sentinel
+chmod 0700 /root/install-parent-sentinel
+mv /home/alphagsm/downloads /home/alphagsm/downloads.saved
+runuser -u alphagsm -- ln -s /root/install-parent-sentinel /home/alphagsm/downloads
+if bash ./scripts/install-system-wide.sh; then
+  echo "FAIL: installer accepted a symlinked download parent" >&2
+  link_failures=$((link_failures + 1))
+fi
+if [[ "$(stat -c %a:%U:%G /root/install-parent-sentinel)" != "700:root:root" ]] || [[ -n "$(find /root/install-parent-sentinel -mindepth 1 -print -quit)" ]]; then
+  echo "FAIL: installer mutated the root-only parent sentinel" >&2
+  link_failures=$((link_failures + 1))
+fi
+rm /home/alphagsm/downloads
+mv /home/alphagsm/downloads.saved /home/alphagsm/downloads
+test "$link_failures" -eq 0
+
 '
