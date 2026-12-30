@@ -23,8 +23,8 @@
 ## user - where should the backups be stored relative to the game servers directory
 # directory = backup
 
-## user - the format for the timestamp used in naming backup files
-# timestamptformat = %Y.%m.%d %H:%M:%S.%f
+## user - the format for the timestamp used in naming backup files (':' is written as '-')
+# timestamptformat = %Y.%m.%d %H-%M-%S.%f
 
 [downloader]
 ## system - The user that owns the downloader system if not set will use the current use

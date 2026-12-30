@@ -1,7 +1,6 @@
-"""Backup failures say why zip could not make the archive."""
+"""Backup failures say why the archive could not be made."""
 
 import os
-import shutil
 
 import pytest
 
@@ -17,80 +16,47 @@ def _backup_dir(monkeypatch):
     monkeypatch.setattr(backups_module, "BACKUPDIR", "backup")
 
 
-def _fail(tmp_path):
+def _fail(tmp_path, config=None):
     with pytest.raises(backups_module.BackupError) as error:
-        backups_module.backup(str(tmp_path), CONFIG, "snapshot")
+        backups_module.backup(str(tmp_path), config or CONFIG, "snapshot")
     assert backups_module.list_backups(str(tmp_path)) == []
     return error.value
 
 
-def test_backup_nothing_to_do_says_so(tmp_path):
-    if not shutil.which("zip"):
-        pytest.skip("zip required")
-
+def test_backup_nothing_to_do_names_missing_targets(tmp_path):
     message = str(_fail(tmp_path))
 
-    assert message.startswith("Can't back up: nothing to back up")
-    assert "world, server.properties" in message
+    assert message == ("Can't back up: nothing to back up, these don't exist in {}: "
+                       "world, server.properties".format(tmp_path))
 
 
-def test_backup_without_zip_says_so(tmp_path, monkeypatch):
+def test_backup_names_only_the_missing_targets(tmp_path):
+    (tmp_path / "server.properties").write_text("x")
+    (tmp_path / "world").mkdir()
+
+    backups_module.backup(str(tmp_path), CONFIG, "snapshot")
+
+    assert len(backups_module.list_backups(str(tmp_path))) == 1
+
+
+def test_backup_everything_excluded_says_so(tmp_path):
+    (tmp_path / "world.tmp").write_text("x")
+    config = {"profiles": {"snapshot": {"targets": ["world.tmp"], "exclusions": ["*.tmp"]}}}
+
+    assert str(_fail(tmp_path, config)) == (
+        "Can't back up: nothing to back up, every target is excluded")
+
+
+def test_backup_needs_no_zip_program(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    (tmp_path / "world").write_text("x")
 
-    error = _fail(tmp_path)
+    backups_module.backup(str(tmp_path), CONFIG, "snapshot")
 
-    assert str(error) == "Can't back up: the zip program isn't installed"
-    assert "Install zip" in error.hint
-
-
-def test_backup_failure_includes_zip_reason(tmp_path, monkeypatch, capsys):
-    tools = tmp_path / "tools"
-    tools.mkdir()
-    fake = tools / "zip"
-    fake.write_text(
-        "#!/bin/sh\n"
-        "echo '  adding: world/'\n"
-        "echo 'zip I/O error: No space left on device' >&2\n"
-        "exit 14\n"
-    )
-    fake.chmod(0o755)
-    monkeypatch.setenv("PATH", str(tools))
-
-    message = str(_fail(tmp_path))
-
-    assert message == "Can't back up: zip I/O error: No space left on device"
-    assert "adding: world/" in capsys.readouterr().out
+    assert len(backups_module.list_backups(str(tmp_path))) == 1
 
 
-# Captured from Zip 3.0 with world/b at mode 000 (exit status 18).
-UNREADABLE_OUTPUT = """\
-  adding: world/ (stored 0%)
-  adding: world/b
-zip warning: Permission denied
-\tzip warning: could not open for reading: world/b
-  adding: world/a (stored 0%)
-
-zip warning: Not all files were readable
-  files/entries read:  2 (3 bytes)  skipped:  1 (7 bytes)
-"""
-
-
-def test_backup_unreadable_file_is_named(tmp_path, monkeypatch):
-    tools = tmp_path / "tools"
-    tools.mkdir()
-    captured = tmp_path / "zip-output"
-    captured.write_text(UNREADABLE_OUTPUT)
-    fake = tools / "zip"
-    fake.write_text(f"#!/bin/sh\n/bin/cat '{captured}'\nexit 18\n")
-    fake.chmod(0o755)
-    monkeypatch.setenv("PATH", str(tools))
-
-    assert str(_fail(tmp_path)) == "Can't back up: zip couldn't read world/b (Permission denied)"
-
-
-def test_backup_real_zip_names_unreadable_file(tmp_path):
-    if not shutil.which("zip"):
-        pytest.skip("zip required")
+def test_backup_unreadable_file_is_named(tmp_path):
     if not hasattr(os, "geteuid") or os.geteuid() == 0:
         pytest.skip("root can read any file")
     world = tmp_path / "world"
@@ -104,4 +70,18 @@ def test_backup_real_zip_names_unreadable_file(tmp_path):
     finally:
         locked.chmod(0o600)
 
-    assert message == "Can't back up: zip couldn't read world/b (Permission denied)"
+    assert message == "Can't back up: couldn't read world/b (Permission denied)"
+
+
+def test_backup_unreadable_folder_is_named(tmp_path):
+    if not hasattr(os, "geteuid") or os.geteuid() == 0:
+        pytest.skip("root can read any folder")
+    locked = tmp_path / "world"
+    locked.mkdir()
+    locked.chmod(0)
+    try:
+        message = str(_fail(tmp_path))
+    finally:
+        locked.chmod(0o700)
+
+    assert message == "Can't back up: couldn't read world (Permission denied)"
