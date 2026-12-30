@@ -133,6 +133,10 @@ fail before changing activation. A package containing a mod with no compatible
 build is rejected. Map packages are rejected because `Map=` ordering and world
 compatibility require a separate manual workflow.
 
+Build detection reads the engine's actual version field, including Build
+42.23's integer patch component. Unrelated legacy save-version constants do
+not override that field; unsupported or ambiguous version metadata is rejected.
+
 Workshop startup has been verified on Build 42.21 through both process and
 Docker runtimes. Build 41 metadata handling has unit coverage; its native
 Workshop startup has not been revalidated in this change.

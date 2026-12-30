@@ -75,6 +75,9 @@ echo "Using port: $PORT"
 run_create_or_skip_disabled "$SERVER_NAME" create sevendaystodie
 run_setup_or_skip_steamcmd "$SERVER_NAME" setup -n "$PORT" "$INSTALL_DIR"
 
+# Exercise Steam in this disposable install without requiring an EOS login.
+cp "$REPO_ROOT/tests/fixtures/sevendaystodie/platform.cfg" "$INSTALL_DIR/platform.cfg"
+
 # Setup can take several minutes, so refresh the port just before start to
 # avoid another process claiming the original free port during the download.
 PORT="$(pick_free_port)"
@@ -83,8 +86,8 @@ run_alphagsm "$SERVER_NAME" set port "$PORT"
 
 run_alphagsm "$SERVER_NAME" start
 SERVER_STARTED=1
-wait_for_glob_ready "$INSTALL_DIR/output_log__*.txt" "$START_TIMEOUT_SECONDS" "INF StartGame done|StartGame done|GameSense|INF Net:"
-wait_for_info_protocol "$SERVER_NAME" a2s "$START_TIMEOUT_SECONDS"
+wait_for_glob_ready "$INSTALL_DIR/output_log__*.txt" "$START_TIMEOUT_SECONDS" "INF StartGame done"
+wait_for_info_protocol "$SERVER_NAME" a2s "$START_TIMEOUT_SECONDS" "$PORT"
 run_alphagsm "$SERVER_NAME" query
 run_alphagsm "$SERVER_NAME" info
 run_alphagsm "$SERVER_NAME" info --json

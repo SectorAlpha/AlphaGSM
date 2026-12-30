@@ -1,6 +1,9 @@
 """Static checks for runtime family image contents that must match CI assumptions."""
 
 from pathlib import Path
+import shlex
+
+import yaml
 
 
 JAVA_DOCKERFILE = Path("docker/java/Dockerfile")
@@ -16,6 +19,34 @@ MANUAL_INTEGRATION_BUILD_WORKFLOW = Path(
 DOCKER_README = Path("docker/README.md")
 INTEGRATION_ENV_DOCKERFILE = Path(".github/docker/integration-env/Dockerfile")
 PR_WORKFLOW = Path(".github/workflows/unittest.yaml")
+
+
+def test_integration_image_installs_both_backup_archive_commands():
+    """The real backup/restore CLI fixture needs tools in the job image."""
+    text = INTEGRATION_ENV_DOCKERFILE.read_text(encoding="utf-8")
+    installed = set()
+    for line in text.replace("\\\n", " ").splitlines():
+        if line.lstrip().startswith("#"):
+            continue
+        for command in line.split("&&"):
+            tokens = shlex.split(command)
+            if "apt-get" in tokens and "install" in tokens:
+                installed.update(tokens[tokens.index("install") + 1:])
+
+    assert {"zip", "unzip"} <= installed
+
+
+def test_integration_batches_and_rechecks_share_the_backup_ready_image():
+    workflow = yaml.safe_load(PR_WORKFLOW.read_text(encoding="utf-8"))
+    for name in (
+        "integration-test-standard", "integration-test-heavy",
+        "integration-flake-recheck",
+    ):
+        job = workflow["jobs"][name]
+        assert "build-integration-image" in job["needs"]
+        assert job["container"]["image"] == (
+            "${{ needs.build-integration-image.outputs.image }}"
+        )
 
 
 def test_java_runtime_image_keeps_bootstrap_tools_and_supported_temurin_jres():

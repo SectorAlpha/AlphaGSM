@@ -123,7 +123,10 @@ def test_required_summary_covers_all_jobs_and_receives_needs_evidence():
     text = WORKFLOW_PATH.read_text(encoding="utf-8")
     summary = text.split("  summarize-tests:", 1)[1]
     assert "if: always()" in summary
-    assert "CI_NEEDS_JSON: ${{ toJson(needs) }}" in summary
+    assert "CI_JOB_RESULTS_JSON:" in summary
+    assert "toJson(needs)" not in summary
+    assert "--routing-manifest ci-metadata/ci-routing.json" in summary
+    assert "--recheck-manifest ci-metadata/ci-rechecks.json" in summary
     for job in ("lint", "unit-test", "coverage", "binary-build-smoke", "backend-smoke-test",
                 "backend-integration-test", "windows-minecraft-integration", "macos-minecraft-integration"):
         assert job in summary.split("    needs: ", 1)[1].split("\n", 1)[0]
@@ -157,3 +160,62 @@ def test_collect_rechecks_preserves_runner_class_from_routing(tmp_path):
     rows = collector.collect_failed_rechecks(tmp_path, routing=routing)
     assert rows[0]['runner_class'] == 'heavy'
     assert rows[0]['runtime_backend'] == 'process'
+
+
+def test_collector_reads_large_routing_from_file_and_writes_versioned_manifest(tmp_path):
+    import errno
+    import json
+    import os
+    import subprocess
+    import sys
+
+    artifacts = tmp_path / 'artifacts'
+    write_report(artifacts / 'integration-results-heavy-alpha-process' / 'results.xml',
+                 [('tests.integration_tests.test_alpha', 'test_lifecycle', 'failure')])
+    routing = {'integration_heavy_matrix': json.dumps({'include': [
+        {'label': 'alpha-process', 'runtime_backend': 'process',
+         'files': 'tests/integration_tests/test_alpha.py ' * 5000}]}),
+        'integration_standard_matrix': '{"include":[]}'}
+    payload = json.dumps(routing)
+    assert len(payload) > 156_000
+    if sys.platform == 'linux':
+        with pytest.raises(OSError) as failure:
+            subprocess.run([sys.executable, '-c', 'pass'],
+                           env=dict(os.environ, CI_ROUTING_JSON=payload), check=False)
+        assert failure.value.errno == errno.E2BIG
+    routing_file = tmp_path / 'routing.json'
+    routing_file.write_text(json.dumps({'schema_version': 1, 'outputs': routing}))
+    manifest = tmp_path / 'rechecks.json'
+    output = tmp_path / 'github-output'
+    env = dict(os.environ)
+    env.pop('CI_ROUTING_JSON', None)
+    result = subprocess.run([sys.executable, str(SCRIPT_PATH), str(artifacts), '--routing-manifest',
+                             str(routing_file), '--manifest', str(manifest), '--github-output', str(output)],
+                            text=True, capture_output=True, env=env, check=False)
+    assert result.returncode == 0, result.stdout + result.stderr
+    saved = json.loads(manifest.read_text())
+    assert saved['schema_version'] == 1
+    assert saved['outputs'] == dict(line.split('=', 1) for line in output.read_text().splitlines())
+    assert json.loads(saved['outputs']['matrix']) == {'include': [{
+        'nodeid': 'tests/integration_tests/test_alpha.py::test_lifecycle',
+        'runtime_backend': 'process', 'runner_class': 'heavy',
+        'source_artifact': 'integration-results-heavy-alpha-process'}]}
+
+
+@pytest.mark.parametrize('content', [None, '{', '{"schema_version":2,"outputs":{}}',
+                                      '{"schema_version":1,"outputs":[]}',
+                                      '{"schema_version":1,"outputs":{}}'])
+def test_collector_missing_or_malformed_routing_cannot_publish_empty_success(tmp_path, content):
+    import subprocess
+    import sys
+    routing = tmp_path / 'routing.json'
+    if content is not None:
+        routing.write_text(content)
+    manifest = tmp_path / 'rechecks.json'
+    output = tmp_path / 'github-output'
+    result = subprocess.run([sys.executable, str(SCRIPT_PATH), str(tmp_path), '--routing-manifest', str(routing),
+                             '--manifest', str(manifest), '--github-output', str(output)],
+                            text=True, capture_output=True, check=False)
+    assert result.returncode != 0
+    assert not manifest.exists()
+    assert not output.exists()

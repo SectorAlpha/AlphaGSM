@@ -1,0 +1,80 @@
+name: Windows ARM64 verifier source acceptance
+on:
+  push:
+    branches: [codex/core-update-trust]
+    paths:
+      - .github/workflows/release-trust-win-arm.yml
+      - requirements-release-trust.txt
+      - requirements-release-trust.lock
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  native-source:
+    runs-on: windows-11-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: arm64
+      - name: Keep native dependency build paths below Windows compiler limits
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_RUN_ID -notmatch '^\d+$') { throw 'Invalid build identity' }
+          $shortRoot = "${env:SystemDrive}\a\$env:GITHUB_RUN_ID"
+          foreach ($part in @('t','c','h')) {
+            New-Item -ItemType Directory -Force -Path "$shortRoot\$part" | Out-Null
+          }
+          "TEMP=$shortRoot\t" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          "TMP=$shortRoot\t" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          "CARGO_TARGET_DIR=$shortRoot\c" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          "CARGO_HOME=$shortRoot\h" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+      - name: Build only the missing native wheel from the reviewed source hash
+        shell: pwsh
+        run: |
+          'rfc3161-client==1.0.9 --hash=sha256:66997415086d2c6e5d57a2d315157b32a9c3f4f1312877ca8eb55e2e0ddf8ce4' | Set-Content -Encoding ascii rfc3161-source.txt
+          python -m pip wheel --require-hashes --no-deps --no-binary=rfc3161-client -r rfc3161-source.txt --wheel-dir owned-verifier-wheel
+          if ($LASTEXITCODE) { throw 'Native source wheel build failed' }
+          python -m pip install --no-deps (Get-ChildItem owned-verifier-wheel\*.whl).FullName
+          if ($LASTEXITCODE) { throw 'Native source wheel install failed' }
+      - name: Install reviewed hash-locked verifier closure
+        run: >-
+          python -m pip install --require-hashes --only-binary=:all: --no-binary=rfc3161-client
+          -r requirements-release-trust.lock
+      - name: Install application and verifier dependencies
+        run: python -m pip install -r requirements.txt -r requirements-build.txt
+      - name: Exercise maintained verifier on native ARM64 Python
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -m pytest -q tests/release_trust/test_sigstore_compat.py
+      - name: Retain native wheel identity and upstream license
+        shell: pwsh
+        run: |
+          @'
+          import hashlib, json, os, platform, zipfile
+          from pathlib import Path
+          wheel = next(Path('owned-verifier-wheel').glob('*.whl'))
+          assert platform.machine().lower() in ('arm64', 'aarch64')
+          assert wheel.name.endswith('win_arm64.whl'), wheel.name
+          with zipfile.ZipFile(wheel) as archive:
+              licenses = [name for name in archive.namelist() if 'license' in name.lower() and not name.endswith('/')]
+              assert licenses, 'Native wheel omitted upstream licenses'
+              for index, name in enumerate(licenses):
+                  Path('owned-verifier-wheel', str(index)+'-'+Path(name).name).write_bytes(archive.read(name))
+          record = {'schemaVersion':1, 'target':'windows-aarch64', 'package':'rfc3161-client', 'version':'1.0.9',
+                    'sourceSha256':'66997415086d2c6e5d57a2d315157b32a9c3f4f1312877ca8eb55e2e0ddf8ce4',
+                    'sourceRepository':'https://github.com/trailofbits/rfc3161-client',
+                    'wheel':wheel.name, 'sha256':hashlib.sha256(wheel.read_bytes()).hexdigest(),
+                    'builderRevision':os.environ['GITHUB_SHA'], 'pythonVersion':platform.python_version()}
+          Path('owned-verifier-wheel/provenance.json').write_text(json.dumps(record, indent=2)+'\n', encoding='utf-8')
+          '@ | python -
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-windows-arm64-rfc3161-client
+          path: owned-verifier-wheel/*
+          if-no-files-found: error
+          retention-days: 7

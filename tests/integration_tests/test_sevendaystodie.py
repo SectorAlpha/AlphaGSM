@@ -2,6 +2,8 @@
 
 import glob
 import os
+import shutil
+import sys
 import time
 from pathlib import Path
 
@@ -16,8 +18,8 @@ from conftest import (
     write_config,
     alphagsm_env,
     run_and_assert_ok,
-    run_alphagsm,
-    log_command_result,
+    capture_alphagsm_stop,
+    assert_alphagsm_result_ok,
     run_setup_with_port_retry,
     wait_for_log_marker,
     wait_for_info_protocol,
@@ -76,6 +78,10 @@ def test_sevendaystodie_lifecycle(tmp_path):
         steam_app_id=steam_app_id,
     )
 
+    # Exercise Steam in this disposable install without requiring an EOS login.
+    platform = Path(__file__).resolve().parents[1] / "fixtures/sevendaystodie/platform.cfg"
+    shutil.copyfile(platform, install_dir / "platform.cfg")
+
     # Setup can take a long time, so refresh the claimed port just before start.
     port = pick_free_tcp_port()
     run_and_assert_ok(env, server_name, "set", "port", str(port))
@@ -98,10 +104,12 @@ def test_sevendaystodie_lifecycle(tmp_path):
         # wait for readiness
         wait_for_log_marker(
             actual_log_path,
-            ["INF StartGame done", "StartGame done", "GameSense", "INF Net:"],
+            ["INF StartGame done"],
             START_TIMEOUT,
+            env=env,
+            server_name=server_name,
         )
-        wait_for_info_protocol(env, server_name, "a2s", 300)
+        wait_for_info_protocol(env, server_name, "a2s", 300, expected_port=port)
 
         # status
         run_and_assert_ok(env, server_name, "status")
@@ -125,13 +133,15 @@ def test_sevendaystodie_lifecycle(tmp_path):
         assert _info_data["protocol"] == "a2s", (
             f"Expected a2s protocol in info JSON: {_info_data!r}"
         )
+        assert _info_data.get("port") == port, _info_data
         assert _info_data.get("players") == 0, (
             f"Expected 0 players on fresh server: {_info_data!r}"
         )
     finally:
         # stop
-        log_command_result("alphagsm stop", run_alphagsm(env, server_name, "stop"))
+        stop_result = capture_alphagsm_stop(env, server_name, sys.exc_info()[1], timeout=STOP_TIMEOUT)
 
     # verify stopped
+    assert_alphagsm_result_ok(stop_result)
     wait_for_tcp_closed("127.0.0.1", port, STOP_TIMEOUT)
     wait_for_udp_closed("127.0.0.1", port, STOP_TIMEOUT)

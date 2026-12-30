@@ -9,18 +9,32 @@ import pytest
 
 
 @pytest.fixture
-def update_job(tmp_path):
+def update_job(tmp_path, monkeypatch):
     target = tmp_path / "AlphaGSM & spaces.exe"
     target.write_bytes(b"old")
     stage = tmp_path / ".alphagsm-self-update-test"
     stage.mkdir()
     (stage / "replacement.exe").write_bytes(b"new")
+    (stage / "helper.exe").write_bytes(b"old")
+    monkeypatch.setattr(helper(), "running_image_sha256", lambda: hashlib.sha256((stage/"helper.exe").read_bytes()).hexdigest(), raising=False)
     job = stage / "job.json"
     job.write_text(json.dumps({
         "target": str(target),
         "sha256": hashlib.sha256(b"new").hexdigest(),
         "parent_pid": 1234,
+        "version": "1.2.3",
+        "release_target": "windows-x86_64",
     }), encoding="utf-8")
+    for name in ('release-manifest.json', 'release-manifest.sigstore.json'):
+        (stage/name).write_bytes(b'{}')
+    version = importlib.import_module("core.version")
+    monkeypatch.setattr(version, "get_version", lambda: "1.2.2")
+    trust = importlib.import_module('core.release_trust')
+    monkeypatch.setattr(trust, 'verify_release_manifest', lambda *_args, **_kwargs:
+                        trust.VerifiedRelease('1.2.3', 'a'*40, 'windows-x86_64', 'alphagsm.exe', hashlib.sha256(b'new').hexdigest()))
+    from types import SimpleNamespace
+    monkeypatch.setattr(helper(), 'sys', SimpleNamespace(platform='win32'))
+    monkeypatch.setattr(helper(), 'platform', SimpleNamespace(machine=lambda: 'AMD64'))
     return job, target
 
 
@@ -139,7 +153,7 @@ def test_schedule_uses_argv_and_independent_frozen_environment(monkeypatch, upda
     launches = []
     monkeypatch.setattr(module.subprocess, "Popen", lambda args, **kwargs: launches.append((args, kwargs)))
     checksum = hashlib.sha256(b"new").hexdigest()
-    result = module.schedule_update(target, job.parent, checksum)
+    result = module.schedule_update(target, job.parent, checksum, version="1.2.3", release_target="windows-x86_64")
     assert result == job.parent / "result.txt"
     args, kwargs = launches[0]
     assert args == [str(job.parent / "helper.exe"), "--_complete-self-update", str(job)]
@@ -201,3 +215,59 @@ def test_wait_for_real_windows_process_exit():
     with subprocess.Popen([sys.executable, "-c", "import time; time.sleep(0.2)"]) as process:
         module._wait_for_parent_exit(process.pid, 10)
         assert process.wait(timeout=1) == 0
+
+
+def test_mutable_job_checksum_cannot_authorize_deferred_update(monkeypatch, update_job):
+    module = helper()
+    job, target = update_job
+    monkeypatch.setattr(module, '_wait_for_parent_exit', lambda *_args: None)
+    (job.parent/'replacement.exe').write_bytes(b'tampered')
+    data = json.loads(job.read_text())
+    data['sha256'] = hashlib.sha256(b'tampered').hexdigest()
+    job.write_text(json.dumps(data))
+    assert module.complete_update(job) == 1
+    assert target.read_bytes() == b'old'
+
+
+def test_deferred_update_rejects_missing_authenticated_proof(monkeypatch, update_job):
+    module = helper()
+    job, target = update_job
+    monkeypatch.setattr(module, '_wait_for_parent_exit', lambda *_args: None)
+    for name in ('release-manifest.json', 'release-manifest.sigstore.json'):
+        (job.parent/name).unlink(missing_ok=True)
+    assert module.complete_update(job) == 1
+    assert target.read_bytes() == b'old'
+
+
+@pytest.mark.parametrize('helper_version', ['1.2.3', '1.2.4', '2.0.0', '1.2.3-ci.'+'a'*40, 'unknown'])
+def test_authenticated_old_or_same_release_cannot_replay_over_helper(monkeypatch, update_job, helper_version):
+    module = helper()
+    version = importlib.import_module('core.version')
+    monkeypatch.setattr(version, 'get_version', lambda: helper_version)
+    monkeypatch.setattr(module, '_wait_for_parent_exit', lambda *_: None)
+    job, target = update_job
+    mutable = json.loads(job.read_text())
+    mutable['version'] = '999.0.0'
+    job.write_text(json.dumps(mutable))
+    assert module.complete_update(job) == 1
+    assert target.read_bytes() == b'old'
+    assert not (job.parent/'backup.exe').exists()
+    assert 'newer' in (job.parent/'result.txt').read_text()
+
+
+def test_delayed_A_to_B_worker_cannot_overwrite_concurrently_installed_C(monkeypatch, update_job):
+    module = helper()
+    job, target = update_job
+    def installed_c(*_):
+        temporary = target.with_name('concurrent-C')
+        temporary.write_bytes(b'genuine newer release C')
+        temporary.replace(target)
+    monkeypatch.setattr(module, '_wait_for_parent_exit', installed_c)
+    data = json.loads(job.read_text())
+    data['sha256'] = hashlib.sha256(b'genuine newer release C').hexdigest()
+    data['previous_sha256'] = data['sha256']
+    job.write_text(json.dumps(data))
+    assert module.complete_update(job) == 1
+    assert target.read_bytes() == b'genuine newer release C'
+    assert not (job.parent/'backup.exe').exists()
+    assert 'changed' in (job.parent/'result.txt').read_text()

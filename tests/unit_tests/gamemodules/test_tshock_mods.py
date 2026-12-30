@@ -27,7 +27,7 @@ def _configure_server(server, tmp_path, monkeypatch):
     monkeypatch.setattr(
         tshock,
         "resolve_tshock_download",
-        lambda: ("v5.2.3", "https://example.com/tshock.zip"),
+        lambda version=None: ("v5.2.3", "https://example.com/tshock.zip"),
     )
     tshock.configure(server, ask=False, port=7778, dir=str(tmp_path))
 

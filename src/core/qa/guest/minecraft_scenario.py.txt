@@ -1,0 +1,225 @@
+#!/usr/bin/env python3
+"""Trusted tester, transferred after outer controls pass; candidate runs as qa.
+
+This file is runtime data so frozen outer runners carry the exact tester source.
+Raw candidate output is counted/drained inside a bound, never exported as evidence.
+"""
+import json
+import os
+from pathlib import Path
+import pwd
+import re
+import selectors
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import time
+
+CORE = '/opt/alphagsm-qa/alphagsm'
+SERVER = 'qa-minecraft'
+HOME = Path('/home/qa')
+REPORT = Path('/run/alphagsm-qa/report.jsonl')
+CONFIG = HOME / 'alphagsm.conf'
+PORT = 25565
+
+
+class Tester:
+    def __init__(self, budget):
+        self.budget = budget
+        self.used = 0
+
+    def command(self, arguments, timeout=60, candidate=True):
+        argv = ['/usr/sbin/runuser', '-u', 'qa', '--', CORE, *arguments] if candidate else arguments
+        environment = {'HOME': str(HOME), 'USER': 'qa', 'LOGNAME': 'qa', 'PATH': '/usr/local/bin:/usr/bin:/bin',
+                       'ALPHAGSM_CONFIG_LOCATION': str(CONFIG), 'PYTHONDONTWRITEBYTECODE': '1', 'TMPDIR': str(HOME / '.cache/tmp'), 'LANG': 'C.UTF-8'}
+        child = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                 env=environment, start_new_session=True)
+        selector = selectors.DefaultSelector()
+        selector.register(child.stdout, selectors.EVENT_READ)
+        deadline = time.monotonic() + timeout
+        captured = bytearray()
+        try:
+            while selector.get_map():
+                if time.monotonic() >= deadline:
+                    raise RuntimeError('command-timeout')
+                for key, _ in selector.select(min(1, max(0, deadline-time.monotonic()))):
+                    chunk = os.read(key.fd, 8192)
+                    if not chunk:
+                        selector.unregister(key.fileobj)
+                        continue
+                    self.used += len(chunk)
+                    if self.used > self.budget:
+                        raise RuntimeError('command-output-budget')
+                    if not candidate:
+                        captured.extend(chunk)
+            child.wait(timeout=max(.1, deadline-time.monotonic()))
+            if child.returncode:
+                raise RuntimeError('candidate-command-failed')
+            return captured.decode('utf-8', errors='replace')
+        finally:
+            if child.poll() is None:
+                os.killpg(child.pid, signal.SIGKILL)
+            child.wait()
+            selector.close()
+            child.stdout.close()
+
+
+FAILURE_REASONS = {'command-timeout', 'command-output-budget', 'candidate-command-failed',
+                   'approved-java-version-unavailable', 'trusted-java-wrapper-not-executable',
+                   'default-folder-not-used', 'minecraft-readiness-timeout', 'minecraft-shutdown-timeout',
+                   'minecraft-status-invalid', 'minecraft-status-closed', 'guest-scenario-failed'}
+
+
+def event(step, status='completed', reason=None):
+    # The candidate qa user cannot overwrite this root-owned bounded report.
+    with REPORT.open('a', encoding='utf-8') as output:
+        value = {'step': step, 'status': status}
+        if reason in FAILURE_REASONS:
+            value['reason'] = reason
+        line = json.dumps(value, separators=(',', ':'))
+        output.write(line + '\n')
+        print(line, flush=True)
+
+
+def encode_varint(value):
+    output = bytearray()
+    while True:
+        part = value & 127
+        value >>= 7
+        output.append(part | (128 if value else 0))
+        if not value:
+            return bytes(output)
+
+
+def read_varint(connection):
+    value = 0
+    for index in range(5):
+        raw = connection.recv(1)
+        if not raw:
+            raise RuntimeError('minecraft-status-closed')
+        value |= (raw[0] & 127) << (index * 7)
+        if raw[0] < 128:
+            return value
+    raise RuntimeError('minecraft-status-invalid')
+
+
+def minecraft_status():
+    with socket.create_connection(('127.0.0.1', PORT), timeout=3) as connection:
+        host = b'127.0.0.1'
+        handshake = b'\0' + encode_varint(760) + encode_varint(len(host)) + host + struct.pack('>H', PORT) + b'\1'
+        connection.sendall(encode_varint(len(handshake)) + handshake + b'\1\0')
+        packet_size = read_varint(connection)
+        if packet_size > 1048576 or read_varint(connection) != 0:
+            raise RuntimeError('minecraft-status-invalid')
+        size = read_varint(connection)
+        if not 0 < size <= 1048576:
+            raise RuntimeError('minecraft-status-invalid')
+        data = bytearray()
+        while len(data) < size:
+            chunk = connection.recv(min(8192, size-len(data)))
+            if not chunk:
+                raise RuntimeError('minecraft-status-closed')
+            data.extend(chunk)
+        status = json.loads(data)
+        if not all(key in status for key in ('version', 'players', 'description')):
+            raise RuntimeError('minecraft-status-invalid')
+
+
+def wait_ready(seconds):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        try:
+            minecraft_status()
+            return
+        except (OSError, ValueError, RuntimeError):
+            time.sleep(1)
+    raise RuntimeError('minecraft-readiness-timeout')
+
+
+def wait_closed():
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        try:
+            with socket.create_connection(('127.0.0.1', PORT), timeout=1):
+                pass
+        except OSError:
+            return
+        time.sleep(.5)
+    raise RuntimeError('minecraft-shutdown-timeout')
+
+
+def command_plan():
+    # No DIR argument is passed to setup: this deliberately exercises the app's default folder.
+    return [
+        ('create', [SERVER, 'create', 'minecraft.vanilla']),
+        ('setup', [SERVER, 'setup', '-n', '-l', str(PORT), '-u', 'file:///opt/alphagsm-qa/minecraft_server.jar']),
+        ('start', [SERVER, 'start']), ('status', [SERVER, 'status']),
+        ('query', [SERVER, 'query']), ('info', [SERVER, 'info', '--json']),
+        ('logs', [SERVER, 'logs']), ('stop', [SERVER, 'stop'])]
+
+
+def main(arguments):
+    java_major, budget, ready_seconds, install_seconds, memory_budget = map(int, arguments)
+    if not (8 <= java_major <= 30 and 4096 <= budget <= 268435456 and 1 <= ready_seconds <= 600 and
+            1 <= install_seconds <= 1800 and 2048 <= memory_budget <= 65536):
+        return 1
+    if os.geteuid() != 0 or not REPORT.parent.is_dir():
+        return 1
+    REPORT.write_text('', encoding='utf-8')
+    REPORT.chmod(0o600)
+    tester = Tester(budget)
+    stage, started = 'prerequisites', False
+    try:
+        version = tester.command(['/usr/bin/java', '-version'], candidate=False)
+        found = re.search(r'version\s+"(\d+)(?:\.(\d+))?', version)
+        actual = int(found[2] if found and found[1] == '1' else found[1]) if found else None
+        if actual != java_major:
+            raise RuntimeError('approved-java-version-unavailable')
+        account = pwd.getpwnam('qa')
+        for path in (HOME, HOME / '.cache', HOME / '.cache/tmp'):
+            path.mkdir(parents=True, exist_ok=True)
+            os.chown(path, account.pw_uid, account.pw_gid)
+        CONFIG.write_text('[core]\nalphagsm_path = /home/qa/.alphagsm\nuserconf = /home/qa/.alphagsm\n'
+                          '[runtime]\nbackend = process\n[process]\nbackend = subprocess\n')
+        os.chown(CONFIG, account.pw_uid, account.pw_gid)
+        heap = max(512, min(2048, (memory_budget - 512) // 2))
+        wrapper = Path('/opt/alphagsm-qa-tools/java-wrapper')
+        wrapper.write_text('#!/bin/sh\nexec /usr/bin/java -Xms256M -Xmx' + str(heap) + 'M "$@"\n')
+        wrapper.chmod(0o555)
+        if not os.access(wrapper, os.X_OK):
+            raise RuntimeError('trusted-java-wrapper-not-executable')
+        for stage, arguments in command_plan():
+            if stage == 'start':
+                tester.command([SERVER, 'set', 'javapath', str(wrapper)])
+            tester.command(arguments, timeout=install_seconds if stage == 'setup' else 60)
+            if stage == 'setup':
+                if not (HOME / SERVER / 'minecraft_server.jar').is_file():
+                    raise RuntimeError('default-folder-not-used')
+                event('default-folder')
+            if stage == 'start':
+                started = True
+                wait_ready(ready_seconds)
+            if stage == 'query':
+                minecraft_status()
+            if stage == 'stop':
+                started = False
+                wait_closed()
+            event(stage)
+        event('shutdown')
+        return 0
+    except Exception as error:
+        reason = str(error) if str(error) in FAILURE_REASONS else 'guest-scenario-failed'
+        event(stage, 'failed', reason)
+        return 1
+    finally:
+        if started:
+            try:
+                tester.command([SERVER, 'stop'])
+            except Exception:
+                pass
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

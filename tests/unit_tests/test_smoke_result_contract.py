@@ -155,6 +155,49 @@ def test_protocol_wait_checks_real_payload_and_command_status(tmp_path, payload,
     assert result.returncode == expected, result.stdout + result.stderr
 
 
+@pytest.mark.parametrize("payload,expected", [
+    ('{"protocol":"a2s","port":27102,"folder":"ProjectWar","name":"90299059"}', 0),
+    ('{"protocol":"a2s","port":27103,"folder":"ProjectWar"}', 1),
+    ('{"protocol":"a2s","port":27102,"folder":"other"}', 1),
+    ('{"protocol":"a2s","port":27102}', 1),
+])
+def test_thefront_requires_its_query_port_and_game_folder(tmp_path, payload, expected):
+    fake_cli = tmp_path / "fake_cli.py"
+    fake_cli.write_text("import os\nprint(os.environ['PAYLOAD'])\n")
+    (tmp_path / "conf").mkdir()
+    (tmp_path / "conf/managed-front.json").write_text('{"port":"22000","queryport":"27102"}')
+    smoke = (SMOKE_DIR / "run_thefrontserver.sh").read_text()
+    checks = smoke.split('SERVER_STARTED=1\n', 1)[1].split('run_alphagsm "$SERVER_NAME" status', 1)[0]
+    result = _shell(
+        f"source {shlex.quote(str(HELPERS))}\n"
+        'sleep() { SECONDS=$((SECONDS + 10)); }\n'
+        'run_alphagsm() { :; }\n'
+        'wait_for_ready() { return 0; }\n'
+        + checks,
+        ALPHAGSM_SCRIPT=str(fake_cli), CONFIG_PATH="/unused", LOG_PATH="/unused",
+        SERVER_NAME="managed-front", HOME_DIR=str(tmp_path), START_TIMEOUT_SECONDS="5",
+        PYTHON_BIN=sys.executable, REPO_ROOT=str(REPO_ROOT), PAYLOAD=payload,
+    )
+    assert result.returncode == expected, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("code", [0, 1, 77])
+def test_thefront_failure_reports_only_native_identity_and_preserves_exit(tmp_path, code):
+    binary = tmp_path / "ProjectWar/Binaries/Linux/TheFrontServer"
+    binary.parent.mkdir(parents=True)
+    binary.write_bytes(b"abc")
+    manifest = tmp_path / "steamapps/appmanifest_2334200.acf"
+    manifest.parent.mkdir()
+    manifest.write_text('"buildid" "21612623"\n"ignored" "never-print-this"\n')
+    script = (SMOKE_DIR / "run_thefrontserver.sh").read_text()
+    cleanup = script[script.index("cleanup() {"):script.index('require_cmd "$PYTHON_BIN"')]
+    result = _shell(cleanup + f"exit {code}", INSTALL_DIR=str(tmp_path))
+    assert result.returncode == code
+    assert ('Steam 2334200 build "21612623"' in result.stderr) == (code == 1)
+    assert ("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" in result.stderr) == (code == 1)
+    assert "never-print-this" not in result.stderr
+
+
 @pytest.mark.parametrize("module", [
     "bb2server", "bmdmserver", "ccserver", "cssserver",
     "dodsserver", "doiserver", "emserver", "fofserver", "gmodserver",

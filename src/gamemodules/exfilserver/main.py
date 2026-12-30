@@ -175,4 +175,6 @@ get_container_spec = gamemodule_common.make_container_spec_builder(
     get_start_command=get_start_command,
     port_definitions=port_claim_definitions,
     stdin_open=True,
+    # Without a terminal, Unreal can buffer the listener line until unrelated output arrives.
+    tty=True,
 )
