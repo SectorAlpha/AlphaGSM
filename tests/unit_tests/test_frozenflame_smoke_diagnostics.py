@@ -228,3 +228,52 @@ def test_direct_steam_query_never_falls_back_to_a_tcp_connect(monkeypatch, respo
     assert observed == [("127.0.0.1", 22057, 2.0)]
     assert rows == ([{"port": 22057, "protocol": "a2s", "response": {"map": "Arcana", "players": 0}}]
                     if responds else [{"port": 22057, "error": "A2S timeout"}])
+
+
+@pytest.mark.parametrize("owner", ["unowned", "wrapper", "tcp-only", "game-udp"])
+def test_default_steam_port_requires_the_game_childs_owned_udp_socket(monkeypatch, owner):
+    import utils.query as query
+
+    attempted = []
+
+    def a2s(host, port, timeout):
+        attempted.append(port)
+        raise query.QueryError("diagnostic timeout")
+
+    monkeypatch.setattr(query, "a2s_info", a2s)
+    game = {"executable": "FrozenFlame/Binaries/Linux/FrozenFlameServer-Linux-Shipping",
+            "arguments": {"ports": {"-queryport": 22057}}, "sockets": []}
+    wrapper = {"executable": "dash", "sockets": []}
+    socket = {"local_port": 27015, "protocol": "tcp" if owner == "tcp-only" else "udp"}
+    if owner == "wrapper":
+        wrapper["sockets"].append(socket)
+    elif owner != "unowned":
+        game["sockets"].append(socket)
+    diagnostics.collect_a2s_evidence([game, wrapper])
+
+    assert attempted == ([22057, 27015] if owner == "game-udp" else [22057])
+
+
+def test_direct_steam_targets_deduplicate_and_stay_within_the_fixed_budget(monkeypatch):
+    import utils.query as query
+
+    attempted = []
+
+    def a2s(host, port, timeout):
+        attempted.append(port)
+        raise query.QueryError("diagnostic timeout")
+
+    monkeypatch.setattr(query, "a2s_info", a2s)
+    game = {"executable": "FrozenFlame/Binaries/Linux/FrozenFlameServer-Linux-Shipping",
+            "arguments": {"ports": {"-queryport": 27015}},
+            "sockets": [{"local_port": 27015, "protocol": "udp"}]}
+    processes = [game] + [{"arguments": {"ports": {"-queryport": port}}}
+                          for port in (27015, 27016, 27017)]
+    diagnostics.collect_a2s_evidence(processes)
+
+    assert attempted == [27015, 27016]
+    assert len(attempted) == diagnostics.MAX_A2S_TARGETS
+    attempted.clear()
+    game["arguments"]["ports"]["-queryport"] = 22057
+    diagnostics.collect_a2s_evidence([game, {"arguments": {"ports": {"-queryport": 22058}}}])
+    assert attempted == [22057, 27015]  # observed default replaces a second forwarded target

@@ -15,6 +15,8 @@ MAX_BYTES = 8192
 MAX_LOGS = 4
 MAX_PROCESSES = 32
 COMMAND_TIMEOUT = 10
+MAX_A2S_TARGETS = 2
+DEFAULT_QUERY_PORT = 27015
 MAX_SOCKETS = 32
 MAX_LIBRARIES = 4
 MAX_LIBRARY_BYTES = 64 * 1024 * 1024
@@ -197,7 +199,15 @@ def collect_a2s_evidence(processes):
     """Try the documented Steam query port directly, without TCP fallback or raw packet output."""
     from utils.query import QueryError, a2s_info, parse_a2s_info  # pylint: disable=import-outside-toplevel
 
-    ports = sorted({row.get("arguments", {}).get("ports", {}).get("-queryport") for row in processes} - {None})[:2]
+    ports = sorted({row.get("arguments", {}).get("ports", {}).get("-queryport")
+                    for row in processes} - {None})[:MAX_A2S_TARGETS]
+    default_owned = any(
+        row.get("executable") == "FrozenFlame/Binaries/Linux/FrozenFlameServer-Linux-Shipping"
+        and any(sock.get("protocol") in {"udp", "udp6"} and sock.get("local_port") == DEFAULT_QUERY_PORT
+                for sock in row.get("sockets", []))
+        for row in processes)
+    if default_owned and DEFAULT_QUERY_PORT not in ports:
+        ports = ports[:MAX_A2S_TARGETS - 1] + [DEFAULT_QUERY_PORT]
     rows = []
     for port in ports:
         try:
