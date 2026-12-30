@@ -277,3 +277,26 @@ def test_direct_steam_targets_deduplicate_and_stay_within_the_fixed_budget(monke
     game["arguments"]["ports"]["-queryport"] = 22057
     diagnostics.collect_a2s_evidence([game, {"arguments": {"ports": {"-queryport": 22058}}}])
     assert attempted == [22057, 27015]  # observed default replaces a second forwarded target
+
+
+
+def test_client_marker_presence_is_bounded_handles_chunk_edges_and_never_dumps_binary(tmp_path, monkeypatch):
+    install = tmp_path / "server"
+    old = install / "FrozenFlame/Binaries/Linux/steamclient.so"
+    old.parent.mkdir(parents=True)
+    old.write_bytes(b"private-binary-old;SteamClient022")
+    home = tmp_path / "home"
+    new = home / "Steam/linux64/steamclient.so"
+    new.parent.mkdir(parents=True)
+    new.write_bytes(b"x" * ((1 << 20) - 5) + b"SteamClient023;private-binary-new")
+
+    old_identity = diagnostics.library_identity(old, install, game_home=home)
+    new_identity = diagnostics.library_identity(new, install, game_home=home)
+
+    assert old_identity["steamclient023_marker_present"] is False
+    assert new_identity["steamclient023_marker_present"] is True
+    assert "private-binary" not in repr([old_identity, new_identity])
+    monkeypatch.setattr(diagnostics, "MAX_LIBRARY_BYTES", 1)
+    oversized = diagnostics.library_identity(new, install, game_home=home)
+    assert "steamclient023_marker_present" not in oversized  # unexamined is not absence
+    assert oversized["hash_skipped"] == "library exceeds byte limit"

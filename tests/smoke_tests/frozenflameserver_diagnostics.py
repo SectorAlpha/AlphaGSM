@@ -23,6 +23,7 @@ MAX_LIBRARY_BYTES = 64 * 1024 * 1024
 LOGGING_SWITCHES = {"-log", "-stdout", "-fullstdoutlogoutput"}
 PORT_SWITCHES = {"-port", "-queryport"}
 STEAM_LIBRARIES = {"steamclient.so", "libsteam_api.so"}
+STEAMCLIENT_MARKER = b"SteamClient023"
 
 
 def ci_game_home():
@@ -162,12 +163,19 @@ def library_identity(path, install, game_home=None):
             if size > MAX_LIBRARY_BYTES:
                 return {**row, "hash_skipped": "library exceeds byte limit"}
             digest = hashlib.sha256()
+            marker_present, overlap = False, b""
             remaining = MAX_LIBRARY_BYTES + 1
             while remaining:
                 block = handle.read(min(1 << 20, remaining))
                 if not block:
                     row["sha256"] = digest.hexdigest()
+                    if path.name == "steamclient.so":
+                        row["steamclient023_marker_present"] = marker_present
                     return row
+                if path.name == "steamclient.so":
+                    window = overlap + block
+                    marker_present = marker_present or STEAMCLIENT_MARKER in window
+                    overlap = window[-len(STEAMCLIENT_MARKER) + 1:]
                 digest.update(block)
                 remaining -= len(block)
             row["hash_skipped"] = "library grew beyond byte limit"
