@@ -64,6 +64,19 @@ jobs:
         run: >-
           python -m pytest -v
           tests/unit_tests/utils/test_backup_restore_safety.py::test_native_windows_junctions_never_reach_outside_files
-      - name: Supervisor ownership and real inherited-handle regressions
-        if: startsWith(matrix.suite, 'supervisor-')
+      - name: Full Linux supervisor and backend regressions
+        if: matrix.suite == 'supervisor-linux'
         run: python -m pytest -v tests/unit_tests/screen
+      - name: Native Windows supervisor ownership and inherited-handle regressions
+        if: startsWith(matrix.suite, 'supervisor-windows-')
+        run: >-
+          python -m pytest -v -o timeout=60
+          tests/unit_tests/screen/test_managed_subprocess.py
+          tests/unit_tests/screen/test_windows_job.py
+          tests/unit_tests/screen/test_managed_legacy.py
+          tests/unit_tests/screen/test_supervisor_cleanup.py
+      - name: Real CLI backup recovery fixture without game downloads
+        if: matrix.suite == 'backup-linux'
+        env:
+          ALPHAGSM_RUN_INTEGRATION: '1'
+        run: python -m pytest -v tests/integration_tests/test_backup_recovery.py
