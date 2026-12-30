@@ -1,14 +1,145 @@
-2026-12-13
-Fix fresh shared download initialization and root ownership of system installations.
-
 AlphaGSM changelog
-==================
-
+===========
 Current release notes should be updated in every PR that changes user-facing behaviour,
 server support, CI, packaging, or workflow defaults.
 
 Historical detail lives in git history. Keep this file focused on release-facing notes and
  high-level milestones.
+
+2026-12-23
+- Security: CI and manually dispatched image builds no longer move the `:latest` tag of runtime images that Docker-backend servers pull. Only the default-branch runtime image workflow does, so an unreviewed branch cannot replace the images users run.
+- Security: backup targets and exclusions must be relative paths inside the server folder, so they can no longer pass options such as `-TT` to zip. Restores refuse archives with escaping entries, entries under archived symlinks, or paths that would write through a symlink already in the server folder.
+- Security: tmux logging shell-quotes its log path, server names can no longer start with `-` or contain control characters, and `activate` refuses names cron would run as shell code.
+- Security: the Terraria/TShock nested release tar is extracted with the stdlib `data` filter and refuses links, devices and entries outside the download.
+- Windows: host dependency checks keep backslashes in configured commands such as `javapath`, so `setup` no longer reports Java missing for C:\...\java.exe. An existing executable path with spaces is also kept as one argument on every platform.
+- Windows: add alphagsm.ps1 to run a source checkout from Windows PowerShell 5.1 or PowerShell 7 with the same arguments as ./alphagsm. It passes arguments exactly (empty strings, spaces, quotes, Unicode), keeps output in the PowerShell pipeline and AlphaGSM's exit code, and picks the shell's Python 3.10+. CI runs it on both PowerShells, including a real Minecraft lifecycle.
+- QA: add a PowerShell Windows Sandbox tester kit (qa/windows): a ready offline `.wsb` profile, a host script that checks the installer's SHA-256 and signature before preparing read-only kit/input folders and one results folder, and a guest script that re-checks, installs, starts and reports. It runs on Windows PowerShell 5.1 with no Python, and CI tests it on Windows PowerShell 5.1 and PowerShell 7.
+
+2026-12-22
+- CI: the frozen delegated-control check installs the hash-locked update verifier before building, since every frozen binary now bundles it.
+- Self-update: refuse to install an authenticated release that is not strictly newer than the running build on Linux and macOS too, so a development or CI build can no longer replace itself with an older release.
+- Docs: delegated access reaches the client socket through a forced-command key on the owner's account or a container running as the owner's UID; a separate account cannot connect, because both sockets accept only the owner's user.
+- UT99: bound the OldUnreal installer, kill every process in its session on a stall or interrupted setup and retry a stall once, instead of waiting forever on a hung map decompression.
+- UT99: skip exited but unreaped installer processes when clearing a stalled installer session, so the cleanup returns as soon as nothing live remains instead of always waiting its full 5 seconds.
+- Runtime images: add `src/core/image_trust.py`, which verifies a published GHCR runtime image's signed SLSA provenance anonymously, with no GitHub login, and prints the digest to pull. See docs/verify-runtime-images.md.
+- SteamCMD: retry an install after 15 seconds when Steam refuses the connection before any download starts ("FAILED (Try another CM)"), within the existing three attempts. Any other error still fails at once.
+- Docs: add docs/releases/chain-of-trust.md, a diagram of who signs and checks each download, what each compromise breaks, and the known gaps.
+- Release: dry runs on master no longer run the attest-and-publish job, so only a requested publication can mint release proof that updaters accept.
+- Self-update: reject stale or concurrent replacements with persistent OS locking and running-image identity checks.
+- QA: add executable libvirt UUID/block-volume VM operations, cloud-init/guest-agent candidate transfer and a default-folder Minecraft tester; live KVM acceptance requires a dedicated runner.
+- QA: gate native Windows Sandbox installer launch on artifact identity and Authenticode publisher proof; report unproven quotas and preserve original downloads during profile cleanup.
+- SteamCMD: retry a Workshop item that Steam reports as Busy, up to the existing attempt limit with a longer delay; other errors still fail at once.
+- Tests: accept a Wreckfest console prompt redrawn between a track row's indent and its identifier in the native Workshop registry proof; the identifier itself must still match exactly.
+- QA: verify the Windows Sandbox installer's Authenticode publisher on the sealed read-only snapshot that is launched, then re-confirm its digest, so a mutable original input cannot satisfy the gate.
+- QA: clean up each generated Windows Sandbox file independently after a refused or failed launch, so a locked installer snapshot no longer hides the original error; the cleanup failure is kept as a note.
+- Control: match a managed server's container name literally; Docker treats the name filter as a regular expression, so a `.` in one server's name could bind another server's container to the delegated resource.
+- Control: authorize a queued lifecycle job again when it starts, so a grant revoked, client revoked or grant expired while the job waited no longer lets it run.
+- QA: open installer and helper binaries in binary mode, so the Windows C runtime cannot translate CRLF or stop at 0x1A while hashing or copying them.
+- Docs: add a plain-language tester quickstart (docs/qa-quickstart.md) covering restricted hosted access, the sandbox lanes that are not ready yet, and what to report.
+- Docs: add an access and isolation diagram to docs/delegated-control.md.
+
+2026-12-21
+- CI now grants the reusable binary checks read access to Actions and limits runtime image jobs to the same Actions access.
+- Binary builds use short paths and native Perl on Windows ARM64 and statically link OpenSSL for the Intel Mac verifier.
+- Self-update: reject replayed releases against the updater executable version and verify pinned release proof in every native acceptance target.
+- Self-update: authenticate release manifests with public Sigstore provenance and reverify deferred Windows replacement proof before installing.
+- QA: bound Engine response streaming, keep expired live runs visible past retained history, and use an independent pinned static observer before candidate execution.
+- QA: add strict sandbox manifests, bounded redacted reports, owned container leases, publisher-proof policy and Windows Sandbox profile generation; unavailable VM/native GUI acceptance remains explicit.
+- Add delegated container control with expiring grants, explicit narrower sharing, isolated owner/client sockets and exact runtime identity checks.
+- EXFIL: stream the game listener message promptly in Docker so readiness checks do not wait for unrelated log output.
+- 7 Days to Die: test disposable Steam servers without an Epic login and require a loaded world and an A2S reply on the selected port.
+- SteamCMD: resume observed interrupted HLDS partial-validation downloads with the same mod and folder, bounded retries and explicit success required.
+
+- Releases: add explicit default-branch manual publication with six-target artifact verification and private-draft promotion.
+
+2026-12-20
+- Empires: resume the observed interrupted partial SteamCMD download within the existing retry limit, and still require explicit installation success.
+- Desktop: add a guarded installation-folder operation shared by source and native executables for per-server create/setup paths.
+- Project Zomboid: recognize Build 42.23's engine version constructor when selecting compatible Workshop mods.
+- VEIN: query the selected native Steam A2S port and require it in process and Docker lifecycle checks.
+- EXFIL: accept current SteamSockets listener messages for the selected game port while retaining A2S readiness checks.
+- CI: install zip alongside unzip in the shared integration image so backup/restore coverage runs in both integration batches and isolated rechecks.
+
+2026-12-13
+- Install: fix fresh shared download initialization and root ownership of system installations.
+- BungeeCord setup resolves official GitHub release JARs after upstream retired its Jenkins download endpoint; explicit build selections remain pinned.
+- CI: authenticate Proton-GE metadata lookup in both Sons of the Forest smoke setup lanes.
+- CI: pass routing and recheck metadata between jobs as versioned file manifests, keeping required-job statuses compact so scheduled summaries avoid E2BIG failures.
+- Wreckfest Workshop evidence accepts the observed trailing native prompt after a complete registry row while retaining exact current-event matching and bounds.
+- Recovery: retain hard-wipe configuration copies after interruption or restoration failure and report their recovery location, including installs beneath protected shared parent directories.
+- Backups: publish successful archives atomically, report archiver failures and retain prior backups until a new archive is available.
+- ZIP downloads accept harmless current-directory entries while still rejecting normalized collisions and unsafe paths.
+- Valve and TF2 setup repair dangling Steam SDK links after SteamCMD moves while preserving usable operator libraries.
+- TShock setup honors an exact release tag and rejects unavailable versions instead of silently installing latest.
+
+2026-12-07
+- Heat: disable the shipped legacy Steam OpenSSL SHA path in its Linux Wine runtime, restoring native Steam login on affected Intel CPUs.
+- CI: pass the supplied ephemeral GitHub token into Proton release discovery through its optional BuildKit secret mount.
+- Desktop operations can stream a declared game command with its real exit status.
+- Desktop game commands expose their native options and repeatable arguments
+  and validate each invocation through the same parser as the CLI.
+- The desktop protocol reports Valve installer host restrictions, native setup
+  prerequisites and each registered server's first-world state and choices.
+
+
+- Desktop mod management reports each game module's supported sources, inputs and curated manifest channels, including Steam Workshop collections.
+- Resume partially downloaded Half-Life Dedicated Server installs when SteamCMD stalls during reconfiguration with app 90 state 0x206.
+- Managed Source process launches keep each game's native command options,
+  including Insurgency's Workshop enablement flags.
+- ZIP downloads materialize relative links to packaged files and directories,
+  including Xonotic’s dedicated launcher and bundled framework aliases.
+- Package tested native executables with their release identity and redistribution notices for desktop consumers. Include a native library inventory and platform library notices.
+- Keep CI and release-candidate binaries and their acceptance evidence separately available in a manual release run.
+- Desktop first-world setup respects the standalone executable's default system
+  configuration and the selected user configuration.
+- Server creation preserves existing definitions. ZIP downloads extract in the
+  managed cache using Python and preserve executable permissions on retries.
+- Native Terraria selects the Windows or Linux x64 server, reopens saved worlds
+  and disables automatic router port forwarding. Docker maps world paths to
+  their mounted locations. Windows Terraria receives native UTF-16LE input.
+- Managed Linux Source consoles relay terminal input and honor requested quits.
+  Valve server setup preserves existing Steam SDK clients. Managed subprocess
+  restarts wait for the previous supervisor to release ownership.
+- CI: isolate Insurgency Workshop SDK links so cleanup preserves the batch
+  Steam clients used by Just Cause 3 and other process servers.
+- Expose the versioned desktop catalog, setup declarations, server state, settings,
+  module actions and guided Terraria first-start commands in the standalone CLI.
+
+2026-12-06
+- CI: verify The Front responds with ProjectWar metadata on its query port and
+  report the Steam build and native executable identity on smoke failures.
+- Blackwake: generate native server files privately during Docker setup, preserve
+  operator settings and apply managed identity and ports before the first start.
+  Use the compatible SHA path for Blackwake on Docker and host Linux Wine.
+- Blackwake: start Xvfb and enable Wine’s X11 driver in the Docker runtime so
+  Unity can create its batch-mode window.
+- CI: require sustained native Blackwake runtime liveness and retain bounded,
+  redacted startup/configuration evidence before cleaning up failed launches.
+- CI: generate path-safe Avorion fixture identities and wait for Day of
+  Dragons' native A2S query port, including verifying its release on stop.
+- CI: recognize a single native prompt redraw inside Wreckfest's Tracks
+  header while retaining fresh console capture and exact Workshop event proof.
+- CI: recognize Conan's current native successful-mount record for the exact
+  Workshop PAK, retain activation and unload checks, and wait within the
+  original readiness budget for the mod's startup log.
+- CI: retain bounded native Conan mod startup records when the Workshop
+  mount assertion fails; keep mount and activation checks mandatory.
+- Binary validation: quote TF2's Unicode echo probe as one Source command
+  argument while retaining exact engine-output checks.
+- CI: retain bounded native Workshop diagnostics when Reactive Drop's map
+  validation fails, without relaxing its readiness checks.
+- Screen: preserve literal log directories containing spaces, Unicode, quotes
+  and screen metacharacters in newly generated screenrc files.
+- Terraria: recognize the 1.4.6 server greeting before checking the native
+  handshake; require protocol readiness in the vanilla smoke test.
+- CI: pin Linux validation runners to Ubuntu 24.04 and install SS14's .NET 10
+  through setup-dotnet without interactive package-repository prompts.
+- Binary validation: require a real Linux x86-64 TF2 install, A2S queries,
+  console control, restart and shutdown using the built standalone executable.
+- CI: add native Windows ARM64 standalone binary acceptance with ARM64 Python
+  and Java; verify executable CPU headers for every existing native target.
+- Binary validation: record structured checksum and lifecycle evidence, and
+  verify non-ASCII console input before and after an ordinary server restart.
 
 2026-11-07
 - Install: Linux local and system-wide scripts copy AlphaGSM into place and

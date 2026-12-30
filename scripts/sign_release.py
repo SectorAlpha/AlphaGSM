@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Prepare platform signing, sign releases and discard temporary credentials.
 
-Only trusted tag builds invoke this script. Missing signing/notarization
+Only explicitly authorized default-branch or trusted tag publishing builds invoke this script. Missing signing/notarization
 credentials fail the release before publication; ordinary PR artifacts remain
 unsigned. Commands use argument lists and never echo credentials.
 """

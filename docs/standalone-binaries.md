@@ -63,6 +63,7 @@ The binary workflow builds and tests these explicit targets using
 | linux-X64 | Ubuntu 22.04, x86-64 |
 | linux-ARM64 | Ubuntu 24.04, ARM64 |
 | windows-X64 | Windows Server 2022, x86-64 |
+| windows-ARM64 | Windows 11, ARM64 |
 | macos-ARM64 | macOS 15, Apple Silicon |
 | macos-X64 | macOS 15, Intel |
 
@@ -70,7 +71,22 @@ These are validation targets, not a claim that all games work on every target.
 Only successful CI for the release commit establishes that release's binary
 coverage. The full game-server matrix retains Ubuntu 24.04 as its baseline.
 Linux artifacts require compatible glibc; Alpine/musl and older baselines are
-not covered. Windows ARM64 is not currently a build target.
+not covered. Windows ARM64 uses a native ARM64 Python build and Microsoft Java
+21 in CI; successful execution of an x64 binary under emulation does not satisfy
+that target's executable-header check.
+
+Each binary evidence artifact contains `acceptance.json` with the executable's
+actual OS/processor, SHA-256 and completed checks. Minecraft acceptance includes
+live non-ASCII console input, ordinary restart, and verified
+shutdown. A resources-only run is identified separately and does not claim a
+game lifecycle passed. CI artifacts are unsigned review builds; signed releases
+are published only by the validated tag workflow.
+
+A required Linux x86-64 job also downloads the just-built executable and uses it
+to install and run Team Fortress 2 through SteamCMD and GNU screen. It checks
+real A2S responses, console input before and after restart, and shutdown. This
+does not establish TF2 hosting support on Windows, macOS, or ARM64. The job keeps
+only command logs and acceptance evidence; Valve's server files are not uploaded.
 
 Docker-capable modules can use the Docker runtime when the host has a working
 Docker daemon and compatible container architecture. The executable includes
@@ -109,6 +125,14 @@ installed executable. The directory must be writable. On Windows, replacement
 is scheduled for after the CLI exits; inspect the printed result-file path to
 confirm completion. An update failure preserves or restores the previous
 executable. Temporary Windows helper files can be removed after completion.
+
+Final replacement is locked across cooperating updater processes and requires
+the installed executable to match the running image that started the update.
+An overlapping update or a changed installation is rejected; restart the CLI
+before retrying. If the operating system cannot prove that image identity, the
+update fails without replacement. Persistent self-update lock files must remain
+in place. This guard does not coordinate external installers or privileged
+filesystem changes. Source installations retain their Git update path.
 
 `doctor --json` emits structured, redacted diagnostics and returns a failing
 exit code when a check fails. A stopped server alone is not an error. Each

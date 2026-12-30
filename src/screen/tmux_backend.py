@@ -1,6 +1,7 @@
 """tmux process backend for AlphaGSM."""
 
 import os
+import shlex
 import subprocess as sp
 
 from .backend import ProcessBackend, ProcessError
@@ -49,7 +50,7 @@ class TmuxBackend(ProcessBackend):
                     "-t",
                     tag,
                     "-o",
-                    "cat >> " + log_file,
+                    "cat >> " + shlex.quote(log_file),
                 ],
                 stderr=sp.STDOUT,
                 shell=False,

@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "provider": "libvirt",
+  "runId": "qa-minecraft-example",
+  "game": "minecraft.vanilla",
+  "network": "none",
+  "limits": {"cpu": 4, "memoryMiB": 8192, "diskMiB": 81920, "processes": 128, "leaseSeconds": 3600, "logBytes": 268435456},
+  "mandatory": ["cpu", "memory", "disk", "lease", "mounts", "network"],
+  "vm": {
+    "coreArtifact": {"path": "/approved-input/alphagsm", "sha256": "REPLACE_WITH_APPROVED_CORE_SHA256"},
+    "minecraftArtifact": {"path": "/approved-input/minecraft_server.jar", "sha256": "REPLACE_WITH_APPROVED_JAR_SHA256"},
+    "acceptEula": true,
+    "javaMajor": 21,
+    "readyTimeoutSeconds": 180,
+    "installTimeoutSeconds": 900
+  }
+}

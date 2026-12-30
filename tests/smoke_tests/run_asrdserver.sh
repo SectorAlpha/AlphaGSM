@@ -98,12 +98,14 @@ run_alphagsm "$SERVER_NAME" start
 wait_for_info_protocol "$SERVER_NAME" a2s "$START_TIMEOUT_SECONDS" "$PORT"
 if [[ -n "${WORKSHOP_IDS:-}" ]]; then
   ALPHAGSM_CONFIG_LOCATION="$CONFIG_PATH" PYTHONPATH="$REPO_ROOT/src:$REPO_ROOT" \
-    ASRD_PROBE_PASSWORD="$RCON_PASSWORD" "$PYTHON_BIN" - "$ALPHAGSM_SCRIPT" "$SERVER_NAME" "$PORT" "${ASRD_WORKSHOP_LOAD_ITEM:-${WORKSHOP_IDS%% *}}" "${ASRD_WORKSHOP_MAP:-}" <<'PYLOAD'
+    ASRD_PROBE_PASSWORD="$RCON_PASSWORD" ASRD_PROBE_INSTALL_DIR="$INSTALL_DIR" \
+    "$PYTHON_BIN" - "$ALPHAGSM_SCRIPT" "$SERVER_NAME" "$PORT" "${ASRD_WORKSHOP_LOAD_ITEM:-${WORKSHOP_IDS%% *}}" "${ASRD_WORKSHOP_MAP:-}" <<'PYLOAD'
 import json, os, subprocess, sys, time
-from tests.smoke_tests.asrd_workshop import query_native_maps, change_map
+from tests.smoke_tests.asrd_workshop import query_native_maps, change_map, report_native_workshop_failure
 script, server, port, item, map_name = sys.argv[1:]
 password = os.environ['ASRD_PROBE_PASSWORD']
 deadline, selected, error = time.monotonic() + 300, False, None
+owners = {}
 while time.monotonic() < deadline:
     try:
         owners = query_native_maps('127.0.0.1', int(port), password)
@@ -123,6 +125,9 @@ while time.monotonic() < deadline:
         error = exc
     time.sleep(2)
 else:
+    report_native_workshop_failure(script, server, '127.0.0.1', int(port), password,
+                                  item=item, selected_map=map_name, owners=owners,
+                                  install_dir=os.environ['ASRD_PROBE_INSTALL_DIR'])
     raise AssertionError(f'Reactive Drop native Workshop map failed: {error}')
 PYLOAD
 fi

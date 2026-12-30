@@ -135,6 +135,15 @@ def test_installed_build_comes_from_engine_constant(tmp_path):
         support.installed_game_version(_server(tmp_path))
 
 
+def test_malformed_modern_engine_does_not_fall_back_to_legacy_literal(tmp_path):
+    from gamemodules.projectzomboid import workshop as support
+    core = tmp_path / "zombie/core/Core.class"
+    core.parent.mkdir(parents=True)
+    core.write_bytes(b"\xca\xfe\xba\xbe\x01\x00\x0841.78.16\x00\x01\x00\x0bgameVersion")
+    with pytest.raises(ServerError, match="engine version"):
+        support.installed_game_version(_server(tmp_path))
+
+
 @pytest.mark.parametrize("text,version,match", [
     ("id=Feature\nversionMin=42.22.0\n", (42, 21, 0), "compatible"),
     ("id=Feature\nrequire=Feature\n", (41, 78, 16), "Cyclic"),
@@ -188,7 +197,15 @@ def test_installed_build_reads_current_server_jar(tmp_path):
     assert support.installed_game_version(_server(tmp_path)) == (42, 21, 0)
 
 
-def test_build_42_version_uses_actual_game_version_field(tmp_path):
+@pytest.mark.parametrize("minor,patch,descriptor,suffix,arguments", [
+    (21, 0, "(IILjava/lang/String;)V", "0", b"\x12\x0e"),
+    (23, 0, "(IIILjava/lang/String;)V", "", b"\x03\x13\x00\x0e"),
+    (23, 1, "(IIILjava/lang/String;)V", "", b"\x04\x13\x00\x0e"),
+    (23, 128, "(IIILjava/lang/String;)V", "", b"\x11\x00\x80\x13\x00\x0e"),
+    (23, None, "(IILjava/lang/String;)V", "invalid", b"\x12\x0e"),
+    (23, None, "(IIILjava/lang/Object;)V", "", b"\x03\x13\x00\x0e"),
+])
+def test_build_42_version_uses_actual_game_version_field(tmp_path, minor, patch, descriptor, suffix, arguments):
     """Modern builds construct GameVersion from integers in the static initializer."""
     from zipfile import ZipFile
     from struct import pack
@@ -197,19 +214,24 @@ def test_build_42_version_uses_actual_game_version_field(tmp_path):
         raw = value.encode()
         return b"\x01" + pack(">H", len(raw)) + raw
     constants = [utf8("zombie/core/GameVersion"), b"\x07\x00\x01",
-                 utf8("<init>"), utf8("(IILjava/lang/String;)V"),
+                 utf8("<init>"), utf8(descriptor),
                  b"\x0c\x00\x03\x00\x04", b"\x0a\x00\x02\x00\x05",
                  utf8("zombie/core/Core"), b"\x07\x00\x07",
                  utf8("gameVersion"), utf8("Lzombie/core/GameVersion;"),
                  b"\x0c\x00\x09\x00\x0a", b"\x09\x00\x08\x00\x0b",
-                 utf8("0"), b"\x08\x00\x0d", utf8("41.78.16")]
-    # Constructor arguments 42,21,"0", then writes Core.gameVersion.
-    code = b"\xbb\x00\x02\x59\x10\x2a\x10\x15\x12\x0e\xb7\x00\x06\xb3\x00\x0c"
+                 utf8(suffix), b"\x08\x00\x0d", utf8("41.78.16")]
+    # B42.23 adds an integer patch argument before the version suffix string.
+    code = (b"\xbb\x00\x02\x59\x10\x2a\x10" + bytes([minor])
+            + arguments + b"\xb7\x00\x06\xb3\x00\x0c")
     jar = tmp_path / "java" / "projectzomboid.jar"
     jar.parent.mkdir()
     with ZipFile(jar, "w") as archive:
         archive.writestr("zombie/core/Core.class", b"\xca\xfe\xba\xbe\x00\x00\x00\x41" + pack(">H", 16) + b"".join(constants) + code)
-    assert support.installed_game_version(_server(tmp_path)) == (42, 21, 0)
+    if patch is None:
+        with pytest.raises(ServerError, match="unambiguously"):
+            support.installed_game_version(_server(tmp_path))
+    else:
+        assert support.installed_game_version(_server(tmp_path)) == (42, minor, patch)
 
 
 def test_load_verification_requires_engine_install_and_lua_execution():

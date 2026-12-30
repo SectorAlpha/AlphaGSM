@@ -140,6 +140,9 @@ def staged_update(monkeypatch, tmp_path):
     """Provide a real installed binary with deterministic release downloads."""
     import hashlib
 
+    binary_update = importlib.import_module("core.binary_update")
+    monkeypatch.setattr(binary_update, "running_image_sha256", lambda: hashlib.sha256(b"old executable").hexdigest(), raising=False)
+    monkeypatch.setattr(self_update.sys, "platform", "linux")
     current = tmp_path / "install" / "alphagsm"
     current.parent.mkdir()
     current.write_bytes(b"old executable")
@@ -147,11 +150,29 @@ def staged_update(monkeypatch, tmp_path):
     monkeypatch.setattr(self_update.sys, "executable", str(current))
     digest = hashlib.sha256(b"new executable").hexdigest()
 
-    def download(url, target):
-        target.write_bytes(b"new executable" if url == "binary" else digest.encode())
+    def download(url, target, **_kwargs):
+        target.write_bytes(b"new executable" if url == "binary" else b"{}")
 
     monkeypatch.setattr(self_update, "_download", download)
+    trust = importlib.import_module('core.release_trust')
+    monkeypatch.setattr(trust, 'verify_release_manifest', lambda *_args, **_kwargs:
+                        trust.VerifiedRelease('1.2.3', 'a'*40, 'linux-x86_64', 'alphagsm-1.2.3-linux-X64', digest))
+    monkeypatch.setattr(self_update, '_release_target', lambda: 'linux-x86_64')
+    monkeypatch.setattr(self_update, 'get_version', lambda: '1.2.2')
     return current
+
+
+@pytest.mark.parametrize('running', ['1.4.0-ci.5', '1.2.3-dev.1', '1.2.3'])
+def test_replace_binary_refuses_release_not_newer_than_running(monkeypatch, staged_update, running):
+    # A CI/dev build cannot be compared by the release-key check, so it must never
+    # authorize installing an older or same-numbered authenticated release.
+    monkeypatch.setattr(self_update, 'get_version', lambda: running)
+    fetched = []
+    monkeypatch.setattr(self_update, '_download', lambda url, target, **_kwargs: fetched.append(url) or target.write_bytes(b'{}'))
+    with pytest.raises(self_update.SelfUpdateError, match='strictly newer'):
+        self_update._replace_current_binary('binary', 'manifest', 'bundle', expected_version='1.2.3')
+    assert 'binary' not in fetched
+    assert staged_update.read_bytes() == b'old executable'
 
 
 def test_replace_binary_stages_on_target_filesystem(monkeypatch, staged_update):
@@ -166,10 +187,10 @@ def test_replace_binary_stages_on_target_filesystem(monkeypatch, staged_update):
         return original_replace(source, target)
 
     monkeypatch.setattr(self_update.os, "replace", same_filesystem_replace)
-    self_update._replace_current_binary("binary", "checksum")
+    self_update._replace_current_binary("binary", "manifest", "bundle", expected_version="1.2.3")
     assert staged_update.read_bytes() == b"new executable"
     assert staged_update.stat().st_mode & 0o777 == 0o751
-    assert list(staged_update.parent.iterdir()) == [staged_update]
+    assert [path for path in staged_update.parent.iterdir() if not path.name.endswith('.self-update.lock')] == [staged_update]
 
 
 def test_replace_binary_failure_keeps_original_and_cleans_stage(monkeypatch, staged_update):
@@ -178,17 +199,17 @@ def test_replace_binary_failure_keeps_original_and_cleans_stage(monkeypatch, sta
 
     monkeypatch.setattr(self_update.os, "replace", fail_replace)
     with pytest.raises(PermissionError):
-        self_update._replace_current_binary("binary", "checksum")
+        self_update._replace_current_binary("binary", "manifest", "bundle", expected_version="1.2.3")
     assert staged_update.read_bytes() == b"old executable"
-    assert list(staged_update.parent.iterdir()) == [staged_update]
+    assert [path for path in staged_update.parent.iterdir() if not path.name.endswith('.self-update.lock')] == [staged_update]
 
 
 def test_replace_binary_checksum_failure_keeps_original(monkeypatch, staged_update):
-    monkeypatch.setattr(self_update, "_download", lambda _url, target: target.write_bytes(b"bad"))
+    monkeypatch.setattr(self_update, "_download", lambda _url, target, **_kwargs: target.write_bytes(b"bad"))
     with pytest.raises(self_update.SelfUpdateError, match="SHA256"):
-        self_update._replace_current_binary("binary", "checksum")
+        self_update._replace_current_binary("binary", "manifest", "bundle", expected_version="1.2.3")
     assert staged_update.read_bytes() == b"old executable"
-    assert list(staged_update.parent.iterdir()) == [staged_update]
+    assert [path for path in staged_update.parent.iterdir() if not path.name.endswith('.self-update.lock')] == [staged_update]
 
 
 def test_arch_slug_without_uname(monkeypatch):
@@ -206,8 +227,8 @@ def test_windows_update_reports_scheduled_not_completed(monkeypatch, capsys, tmp
     monkeypatch.setattr(self_update.sys, "frozen", True, raising=False)
     monkeypatch.setattr(self_update.sys, "platform", "win32")
     asset = {"browser_download_url": "https://example.invalid/release"}
-    monkeypatch.setattr(self_update, "_select_release_assets", lambda *_args: (asset, asset))
-    monkeypatch.setattr(self_update, "_replace_current_binary", lambda *_args: tmp_path / "result.txt")
+    monkeypatch.setattr(self_update, "_select_release_assets", lambda *_args: (asset, asset, asset))
+    monkeypatch.setattr(self_update, "_replace_current_binary", lambda *_args, **_kwargs: tmp_path / "result.txt")
     assert self_update._run_binary_self_update() == 0
     output = capsys.readouterr().out
     assert "scheduled" in output.lower()
@@ -223,16 +244,16 @@ def test_windows_helper_launch_failure_cleans_stage(monkeypatch, staged_update):
 
     monkeypatch.setattr(binary_update.subprocess, "Popen", fail_launch)
     with pytest.raises(OSError, match="launch denied"):
-        self_update._replace_current_binary("binary", "checksum")
+        self_update._replace_current_binary("binary", "manifest", "bundle", expected_version="1.2.3")
     assert staged_update.read_bytes() == b"old executable"
-    assert list(staged_update.parent.iterdir()) == [staged_update]
+    assert [path for path in staged_update.parent.iterdir() if not path.name.endswith('.self-update.lock')] == [staged_update]
 
 
 def test_windows_replace_retains_stage_for_worker(monkeypatch, staged_update):
     binary_update = importlib.import_module("core.binary_update")
     monkeypatch.setattr(self_update.sys, "platform", "win32")
     monkeypatch.setattr(binary_update.subprocess, "Popen", lambda *_args, **_kwargs: None)
-    result = self_update._replace_current_binary("binary", "checksum")
+    result = self_update._replace_current_binary("binary", "manifest", "bundle", expected_version="1.2.3")
     assert staged_update.read_bytes() == b"old executable"
     assert result.is_file()
     assert (result.parent / "replacement.exe").read_bytes() == b"new executable"
@@ -248,3 +269,117 @@ def test_internal_helper_rejects_invalid_arguments(args, capsys):
 def test_architecture_aliases(monkeypatch, machine, expected):
     monkeypatch.setattr(self_update.platform, "machine", lambda: machine)
     assert self_update._arch_slug() == expected
+
+
+def test_unsigned_release_cannot_select_update_assets(monkeypatch):
+    monkeypatch.setattr(self_update, '_platform_slug', lambda: 'linux')
+    monkeypatch.setattr(self_update, '_arch_slug', lambda: 'X64')
+    assets = [{'name': name, 'browser_download_url': 'https://github.com/SectorAlpha/AlphaGSM/releases/download/v1.2.3/'+name}
+              for name in ('alphagsm-1.2.3-linux-X64', 'alphagsm-1.2.3-linux-X64.sha256')]
+    with pytest.raises(self_update.SelfUpdateError, match='authenticated'):
+        self_update._select_release_assets({'assets': assets}, '1.2.3')
+
+
+@pytest.mark.parametrize('url', ['http://github.com/SectorAlpha/AlphaGSM/releases/download/v1.2.3/a',
+                                'https://evil.invalid/a', 'https://github.com@evil.invalid/a',
+                                'https://github.com:444/a'])
+def test_update_download_rejects_unsafe_urls(url, tmp_path):
+    with pytest.raises(self_update.SelfUpdateError, match='URL'):
+        self_update._download(url, tmp_path/'payload')
+
+
+def test_rejected_release_proof_preserves_installed_executable(monkeypatch, staged_update):
+    trust = importlib.import_module('core.release_trust')
+    def reject(*_args, **_kwargs):
+        raise trust.ReleaseTrustError('untrusted release')
+    monkeypatch.setattr(trust, 'verify_release_manifest', reject)
+    with pytest.raises(self_update.SelfUpdateError, match='authenticated'):
+        self_update._replace_current_binary('binary', 'manifest', 'bundle', expected_version='1.2.3')
+    assert staged_update.read_bytes() == b'old executable'
+    assert [path for path in staged_update.parent.iterdir() if not path.name.endswith('.self-update.lock')] == [staged_update]
+
+
+def test_rejected_redirect_is_stopped_before_network_access():
+    handler = self_update._ReleaseRedirectHandler()
+    with pytest.raises(self_update.SelfUpdateError, match='URL'):
+        handler.redirect_request(None, None, 302, 'found', {}, 'https://untrusted.invalid/payload')
+
+
+def test_download_rejects_oversized_response_before_read(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    class Response:
+        headers = {'Content-Length': str(1024*1024+1)}
+        def __enter__(self):
+            return self
+        def __exit__(self, *_):
+            return False
+        def geturl(self):
+            return 'https://release-assets.githubusercontent.com/payload'
+        def read(self, *_):
+            pytest.fail('Oversized response must not be read')
+    def open_response(_request, *, timeout):
+        assert timeout == 30
+        return Response()
+    monkeypatch.setattr(self_update.urllib.request, 'build_opener', lambda *_: SimpleNamespace(open=open_response))
+    with pytest.raises(self_update.SelfUpdateError, match='size limit'):
+        self_update._download('https://github.com/SectorAlpha/AlphaGSM/releases/download/v1.2.3/release-manifest.json',
+                              tmp_path/'manifest', max_bytes=1024*1024)
+
+
+def test_source_git_dispatch_does_not_import_release_verifier(tmp_path):
+    import os
+    import subprocess
+    import sys
+    script = '''
+import builtins, importlib
+original_import = builtins.__import__
+def guarded(name, *args, **kwargs):
+    if name.startswith('sigstore'):
+        raise AssertionError('Git update must not import release verifier')
+    return original_import(name, *args, **kwargs)
+builtins.__import__ = guarded
+module = importlib.import_module('core.self_update')
+module._run_git_self_update = lambda **kwargs: 0
+assert module.run_self_update('alphagsm', ['--source', 'git', '--check']) == 0
+'''
+    env = {**os.environ, 'PYTHONPATH': str(self_update.REPO_ROOT/'src')}
+    result = subprocess.run([sys.executable, '-c', script], cwd=tmp_path, env=env, capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
+
+
+def test_update_rejects_target_replaced_while_release_downloads(monkeypatch, staged_update):
+    original_download = self_update._download
+    def download(url, destination, **kwargs):
+        original_download(url, destination, **kwargs)
+        if url == 'binary':
+            concurrent = staged_update.with_name('newer-C')
+            concurrent.write_bytes(b'newer release C')
+            concurrent.replace(staged_update)
+    monkeypatch.setattr(self_update, '_download', download)
+    with pytest.raises((self_update.SelfUpdateError, ValueError), match='changed|running'):
+        self_update._replace_current_binary('binary','manifest','bundle',expected_version='1.2.3')
+    assert staged_update.read_bytes() == b'newer release C'
+    assert not any(path.is_dir() for path in staged_update.parent.iterdir())
+
+
+def test_stale_running_image_is_rejected_before_download(monkeypatch, staged_update):
+    module = importlib.import_module('core.binary_update')
+    def unavailable():
+        raise ValueError('Cannot prove running executable identity; restart first.')
+    monkeypatch.setattr(module, 'running_image_sha256', unavailable)
+    monkeypatch.setattr(self_update, '_download', lambda *_args, **_kwargs: pytest.fail('stale image reached download'))
+    with pytest.raises((self_update.SelfUpdateError, ValueError), match='running'):
+        self_update._replace_current_binary('binary','manifest','bundle',expected_version='1.2.3')
+    assert staged_update.read_bytes() == b'old executable'
+
+
+def test_windows_scheduler_never_launches_a_copy_of_changed_target_bytes(monkeypatch, staged_update):
+    module = importlib.import_module('core.binary_update')
+    monkeypatch.setattr(self_update.sys, 'platform', 'win32')
+    launches = []
+    monkeypatch.setattr(module.subprocess, 'Popen', lambda *args, **kwargs: launches.append(args))
+    monkeypatch.setattr(module.shutil, 'copy2', lambda _source, destination: destination.write_bytes(b'newer C image'))
+    with pytest.raises((self_update.SelfUpdateError, ValueError), match='helper|changed'):
+        self_update._replace_current_binary('binary','manifest','bundle',expected_version='1.2.3')
+    assert not launches
+    assert staged_update.read_bytes() == b'old executable'

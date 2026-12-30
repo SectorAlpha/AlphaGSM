@@ -9,6 +9,10 @@ if len(sys.argv) == 3 and sys.argv[1] == "--_supervise-process":
     from screen.supervisor import serve
     sys.exit(serve(sys.argv[2]))
 
+if sys.argv[1:2] == ["--_verify-release-proof"]:
+    from core.release_trust import run_verification
+    sys.exit(run_verification(sys.argv[2:]))
+
 if sys.argv[1:2] == ["--_complete-self-update"]:
     from core.self_update import run_deferred_update
     sys.exit(run_deferred_update(sys.argv[2:], stderr=sys.stderr))
@@ -20,6 +24,30 @@ if sys.argv[1:2] == ["--_download"]:
 if sys.argv[1:2] == ["--_agent-runtime"]:
     from agent.runtime_helper import main
     sys.exit(main(sys.argv[2:]))
+
+if sys.argv[1:2] == ["qa"]:
+    from core.qa.cli import dispatch
+    qa_result = dispatch(sys.argv[2:])
+    if qa_result is not None:
+        sys.exit(qa_result)
+    # A legacy server may itself be named qa.
+    from core.main import main
+    sys.exit(main(sys.argv[0], sys.argv[1:]))
+
+if sys.argv[1:2] == ["control"]:
+    from core.control.cli import dispatch
+    control_result = dispatch(sys.argv[2:])
+    if control_result is not None:
+        sys.exit(control_result)
+
+if sys.argv[1:2] == ["desktop"]:
+    from core.desktop import dispatch
+    desktop_result = dispatch(sys.argv[2:])
+    if desktop_result is not None:
+        sys.exit(desktop_result)
+    # The first argument can also be an existing server named desktop.
+    from core.main import main
+    sys.exit(main(sys.argv[0], sys.argv[1:]))
 
 import core as core  # pylint: disable=wrong-import-position
 

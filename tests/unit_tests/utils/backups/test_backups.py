@@ -1,5 +1,8 @@
 import datetime
 import subprocess as sp
+from pathlib import Path
+import shutil
+import zipfile
 
 import pytest
 
@@ -71,26 +74,68 @@ def test_backup_creates_zip_command_and_prunes_old_files(tmp_path, monkeypatch):
     calls = []
     removed = []
 
-    monkeypatch.setattr(backups_module.sp, "check_call", lambda cmd, cwd=None: calls.append((cmd, cwd)))
+    def archive(cmd, cwd=None):
+        calls.append((cmd, cwd))
+        Path(cwd, cmd[2]).write_bytes(b"archive")
+    monkeypatch.setattr(backups_module.sp, "check_call", archive)
     monkeypatch.setattr(backups_module.os, "remove", lambda path: removed.append(path))
 
     backups_module.backup(str(tmp_path), sample_config(), profile="child")
 
     assert calls
-    assert calls[0][0][:3] == ["zip", "-ry", "backup/child 2024.01.10 12:00:00.000000.zip"]
+    assert calls[0][0][:2] == ["zip", "-ry"]
+    assert (backup_dir / "child 2024.01.10 12:00:00.000000.zip").read_bytes() == b"archive"
+    assert Path(calls[0][0][2]).parent.name.startswith(".alphagsm-backup-")
     assert calls[0][1] == str(tmp_path)
     assert str(backup_dir / old_name) in removed
     assert str(backup_dir / keep_name) not in removed
 
 
-def test_backup_returns_cleanly_when_zip_fails(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize("failure", ["partial", "missing-archiver", "publish", "interrupt"])
+def test_backup_failure_does_not_publish_or_prune(tmp_path, monkeypatch, failure):
     monkeypatch.setattr(backups_module, "BACKUPDIR", "backup")
-    (tmp_path / "backup").mkdir()
-    monkeypatch.setattr(backups_module.sp, "check_call", lambda cmd, cwd=None: (_ for _ in ()).throw(sp.CalledProcessError(1, cmd)))
+    archive_dir = tmp_path / "backup"
+    archive_dir.mkdir()
+    old = archive_dir / "child 2024.01.01 00:00:00.000000.zip"
+    old.write_bytes(b"previous recovery")
+    def fail(cmd, cwd=None):
+        if failure == "missing-archiver":
+            raise FileNotFoundError("zip missing")
+        Path(cwd, cmd[2]).write_bytes(b"partial archive")
+        if failure == "partial":
+            raise sp.CalledProcessError(1, cmd)
+        if failure == "interrupt":
+            raise KeyboardInterrupt
+    monkeypatch.setattr(backups_module.sp, "check_call", fail)
+    if failure == "publish":
+        def fail_publish(*args):
+            raise OSError("disk full")
+        monkeypatch.setattr(backups_module.os, "replace", fail_publish)
+    with pytest.raises(KeyboardInterrupt if failure == "interrupt" else backups_module.BackupError):
+        backups_module.backup(str(tmp_path), sample_config(), profile="child")
+    assert old.read_bytes() == b"previous recovery"
+    assert list(archive_dir.iterdir()) == [old]
+    assert [entry[2] for entry in backups_module.list_backups(str(tmp_path))] == [old.name]
 
-    backups_module.backup(str(tmp_path), sample_config(), profile="child")
 
-    assert "Error backing up the server" in capsys.readouterr().out
+def test_real_archiver_missing_target_and_restore_round_trip(tmp_path, monkeypatch):
+    if not shutil.which("zip") or not shutil.which("unzip"):
+        pytest.skip("zip and unzip required")
+    monkeypatch.setattr(backups_module, "BACKUPDIR", "backup")
+    config = {"profiles": {"snapshot": {"targets": ["world"]}}}
+    with pytest.raises(backups_module.BackupError):
+        backups_module.backup(str(tmp_path), config, "snapshot")
+    assert backups_module.list_backups(str(tmp_path)) == []
+    world = tmp_path / "world"
+    world.write_bytes(b"original world")
+    backups_module.backup(str(tmp_path), config, "snapshot")
+    archives = backups_module.list_backups(str(tmp_path))
+    assert len(archives) == 1
+    with zipfile.ZipFile(tmp_path / "backup" / archives[0][2]) as archive:
+        assert archive.read("world") == b"original world"
+    world.write_bytes(b"changed")
+    backups_module.restore(str(tmp_path), archives[0][2])
+    assert world.read_bytes() == b"original world"
 
 
 def test_checkdatavalue_validates_profile_and_schedule_entries():
@@ -172,7 +217,8 @@ def test_restore_extracts_zip_to_dir(tmp_path, monkeypatch):
     backup_dir = tmp_path / "backup"
     backup_dir.mkdir()
     zip_name = "default 2024.01.01 00:00:00.000000.zip"
-    (backup_dir / zip_name).write_text("fake-zip")
+    with zipfile.ZipFile(backup_dir / zip_name, "w") as archive:
+        archive.writestr("world", b"saved")
 
     calls = []
     monkeypatch.setattr(
@@ -200,7 +246,8 @@ def test_restore_raises_if_unzip_fails(tmp_path, monkeypatch):
     backup_dir = tmp_path / "backup"
     backup_dir.mkdir()
     zip_name = "snap.zip"
-    (backup_dir / zip_name).write_text("bad-zip")
+    with zipfile.ZipFile(backup_dir / zip_name, "w") as archive:
+        archive.writestr("world", b"saved")
 
     monkeypatch.setattr(
         backups_module.sp,
@@ -210,3 +257,81 @@ def test_restore_raises_if_unzip_fails(tmp_path, monkeypatch):
 
     with pytest.raises(backups_module.BackupError, match="Failed to restore"):
         backups_module.restore(str(tmp_path), zip_name)
+
+
+@pytest.mark.parametrize(
+    "key,value",
+    [
+        ("targets", ["-T", "-TT", "sh -c 'touch pwned'"]),
+        ("targets", ["/home/user/.ssh"]),
+        ("targets", ["world/../../etc"]),
+        ("exclusions", ["-TT"]),
+        ("targets", [""]),
+    ],
+)
+def test_backup_refuses_option_like_or_escaping_paths(tmp_path, monkeypatch, key, value):
+    monkeypatch.setattr(backups_module, "BACKUPDIR", "backup")
+    monkeypatch.setattr(
+        backups_module.sp, "check_call",
+        lambda *args, **kwargs: pytest.fail("zip must not run"),
+    )
+    profile = {"targets": ["world"]}
+    profile[key] = value
+    with pytest.raises(backups_module.BackupError, match="Backup"):
+        backups_module.backup(str(tmp_path), {"profiles": {"p": profile}}, "p")
+
+
+def _write_backup(tmp_path, members):
+    backup_dir = tmp_path / "backup"
+    backup_dir.mkdir(exist_ok=True)
+    name = "p 2026.12.23 00:00:00.000000.zip"
+    with zipfile.ZipFile(backup_dir / name, "w") as archive:
+        for member, data, is_link in members:
+            info = zipfile.ZipInfo(member)
+            if is_link:
+                info.external_attr = (0o120777 << 16)
+            archive.writestr(info, data)
+    return name
+
+
+def test_restore_refuses_to_write_through_an_existing_symlink(tmp_path, monkeypatch):
+    monkeypatch.setattr(backups_module, "BACKUPDIR", "backup")
+    outside = tmp_path.parent / (tmp_path.name + "-outside")
+    outside.mkdir()
+    server = tmp_path / "server"
+    server.mkdir()
+    (server / "plugins").symlink_to(outside, target_is_directory=True)
+    name = _write_backup(server, [("plugins/authorized_keys", b"ssh-ed25519 AAAA", False)])
+    monkeypatch.setattr(backups_module.sp, "run", lambda *a, **k: pytest.fail("unzip must not run"))
+    with pytest.raises(backups_module.BackupError, match="symlink"):
+        backups_module.restore(str(server), name)
+    assert not (outside / "authorized_keys").exists()
+
+
+@pytest.mark.parametrize(
+    "members",
+    [
+        [("../escape", b"x", False)],
+        [("/abs", b"x", False)],
+        [("cfg", b"/home/user/.ssh", True), ("cfg/authorized_keys", b"x", False)],
+    ],
+)
+def test_restore_refuses_archives_that_escape_the_server_folder(tmp_path, monkeypatch, members):
+    monkeypatch.setattr(backups_module, "BACKUPDIR", "backup")
+    name = _write_backup(tmp_path, members)
+    monkeypatch.setattr(backups_module.sp, "run", lambda *a, **k: pytest.fail("unzip must not run"))
+    with pytest.raises(backups_module.BackupError):
+        backups_module.restore(str(tmp_path), name)
+
+
+def test_restore_may_replace_a_symlink_with_the_archived_symlink(tmp_path, monkeypatch):
+    monkeypatch.setattr(backups_module, "BACKUPDIR", "backup")
+    (tmp_path / "steamapps").symlink_to("/srv/shared/steamapps")
+    name = _write_backup(tmp_path, [("steamapps", b"/srv/shared/steamapps", True)])
+    calls = []
+    monkeypatch.setattr(
+        backups_module.sp, "run",
+        lambda cmd, check: (calls.append(cmd), type("R", (), {"returncode": 0})())[1],
+    )
+    backups_module.restore(str(tmp_path), name)
+    assert calls and calls[0][0] == "unzip"

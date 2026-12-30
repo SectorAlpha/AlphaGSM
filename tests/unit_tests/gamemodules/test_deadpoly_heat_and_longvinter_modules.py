@@ -80,7 +80,8 @@ def test_heat_get_start_command_builds_expected_args(tmp_path, monkeypatch):
     cmd, cwd = heatserver.get_start_command(server)
 
     assert cmd[:2] == ["env", "TERM=screen"]
-    assert cmd[2] == "Server.exe"
+    assert cmd[2] == "OPENSSL_ia32cap=:~0x20000000"
+    assert cmd[3] == "Server.exe"
     assert cwd == server.data["dir"]
     assert wrap_calls == [{"wineprefix": None, "prefer_proton": False}]
 

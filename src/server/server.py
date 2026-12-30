@@ -8,6 +8,7 @@ For details of how to write a game server module see the gamemodules module in t
 
 # pylint: disable=too-many-lines
 
+import re
 import json
 import os
 import subprocess as sp
@@ -34,6 +35,8 @@ from utils.settings import settings
 from collections.abc import Mapping as MappingABC
 
 __all__ = ["Server", "ServerError"]
+
+_CRON_SAFE_NAME = re.compile(r"[A-Za-z0-9._][A-Za-z0-9._-]*")
 
 DATAPATH = os.path.expanduser(
     settings.user.getsection("server").get(
@@ -2224,6 +2227,11 @@ class Server(object):
         from core import program
 
         programpath = program.PATH
+        if not _CRON_SAFE_NAME.fullmatch(self.name):
+            raise ServerError(
+                "Cannot activate a server whose name has characters other than "
+                "letters, digits, '.', '_' and '-': cron would run them as shell code"
+            )
         ct = crontab.CronTab(user=True)
         jobs = (
             (job, _parsecmd(job.command.split()))

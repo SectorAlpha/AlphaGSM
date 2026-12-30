@@ -29,6 +29,41 @@ static int fail(HANDLE file, const char *step)
     return 1;
 }
 
+static int has_tracks_header(const WCHAR *buffer)
+{
+    unsigned int row;
+    /* The input prompt can redraw once inside Tracks: while it prints.
+     * Accept that single glyph only in an otherwise exact, complete row.
+     * Never repair event identifiers or other captured console contents.
+     */
+    for (row = 0; row < HEIGHT; row++)
+    {
+        const WCHAR *cursor = buffer + row * WIDTH;
+        const WCHAR *end = cursor + WIDTH;
+        const WCHAR *label = L"Tracks:";
+        const WCHAR *label_start = label;
+        int prompt = 0;
+        while (cursor < end && (*cursor == L' ' || *cursor == L'\t')) cursor++;
+        while (*label && cursor < end)
+        {
+            if (*cursor == L'>' && !prompt)
+            {
+                prompt = 1;
+                cursor++;
+                if (label == label_start)
+                    while (cursor < end && (*cursor == L' ' || *cursor == L'\t')) cursor++;
+            }
+            if (cursor == end || *cursor != *label) break;
+            cursor++;
+            label++;
+        }
+        if (*label) continue;
+        while (cursor < end && (*cursor == L' ' || *cursor == L'\t' || *cursor == L'\0')) cursor++;
+        if (cursor == end) return 1;
+    }
+    return 0;
+}
+
 static DWORD selected_process(const WCHAR *expected)
 {
     HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
@@ -151,7 +186,7 @@ static int capture(HANDLE file, const WCHAR *executable)
             memcpy(previous_buffer, buffer, CELLS * sizeof(WCHAR));
             stable_since = GetTickCount64();
         }
-        if (wcsstr(buffer, L"Tracks:") && GetTickCount64() - stable_since >= 1000)
+        if (has_tracks_header(buffer) && GetTickCount64() - stable_since >= 1000)
         {
             result = 0;
             break;

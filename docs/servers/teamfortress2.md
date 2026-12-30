@@ -16,6 +16,7 @@ Docker runs on a Windows desktop. Installation still uses the Linux SteamCMD
 client on the manager host; run AlphaGSM itself in Linux or in the manager
 container for this setup path.
 
+- The `script` command from util-linux for the native Source console
 - Optional `screen` or `tmux`; the subprocess backend is also available
 - SteamCMD runtime libraries (`lib32gcc-s1`, `lib32stdc++6`)
 - For source installations, Python packages from `requirements-runtime.txt`

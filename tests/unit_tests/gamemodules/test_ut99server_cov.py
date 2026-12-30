@@ -84,21 +84,18 @@ def test_install_installer_accepts_terms_non_interactively(tmp_path, monkeypatch
     monkeypatch.delenv("GH_TOKEN", raising=False)
 
     calls = []
-
-    def _fake_run(argv, **kwargs):
-        calls.append((argv, kwargs))
-        return None
-
-    monkeypatch.setattr(mod.sp, "run", _fake_run)
+    monkeypatch.setattr(mod.sp, "Popen", _fake_popen_factory(calls, ["ok"]))
 
     mod.install(server)
 
     assert calls, "Expected installer subprocess to run"
-    _argv, kwargs = calls[0]
-    assert kwargs["check"] is True
-    assert kwargs["input"] == "y\n"
-    assert kwargs["text"] is True
-    assert kwargs["env"]["GITHUB_TOKEN"] == "ci-token"
+    process = calls[0]
+    assert process.inputs == ["y\n"]
+    assert process.kwargs["text"] is True
+    assert process.kwargs["stdin"] == mod.sp.PIPE
+    assert process.kwargs["start_new_session"] is True
+    assert process.kwargs["env"]["GITHUB_TOKEN"] == "ci-token"
+    assert process.timeouts == [mod.UT99_INSTALLER_TIMEOUT_SECONDS]
 
 def test_install_installer_updates_exe_name_to_installed_binary(tmp_path, monkeypatch):
     server = DummyServer()
@@ -118,19 +115,164 @@ def test_install_installer_updates_exe_name_to_installed_binary(tmp_path, monkey
     monkeypatch.setattr(mod.downloader, "getpath", lambda *_args: str(installer_root))
     monkeypatch.setattr(mod.os, "chmod", lambda *_args, **_kwargs: None)
 
-    def _fake_run(_argv, **_kwargs):
+    def _install_files():
         installed = tmp_path / "System64" / "ucc-bin-amd64"
         installed.parent.mkdir(parents=True, exist_ok=True)
         installed.write_text("")
         (tmp_path / "System64" / "UnrealTournament.ini").write_text("")
-        return None
 
-    monkeypatch.setattr(mod.sp, "run", _fake_run)
+    monkeypatch.setattr(mod.sp, "Popen", _fake_popen_factory([], ["ok"], on_success=_install_files))
 
     mod.install(server)
 
     assert server.data["exe_name"] == "System64/ucc-bin-amd64"
     assert server.data["configfile"] == "System64/UnrealTournament.ini"
+
+
+def _fake_popen_factory(calls, outcomes, on_success=None):
+    """Build a Popen stand-in whose runs follow outcomes: ok, fail or hang."""
+
+    class _FakePopen:
+        def __init__(self, argv, **kwargs):
+            self.argv, self.kwargs = argv, kwargs
+            self.pid = 4000 + len(calls)
+            self.outcome = outcomes[len(calls)]
+            self.inputs, self.timeouts, self.returncode, self.killed = [], [], None, False
+            calls.append(self)
+
+        def communicate(self, input=None, timeout=None):
+            self.inputs.append(input)
+            self.timeouts.append(timeout)
+            if self.outcome == "hang":
+                raise mod.sp.TimeoutExpired(self.argv, timeout)
+            self.returncode = 0 if self.outcome == "ok" else 2
+            if self.outcome == "ok" and on_success:
+                on_success()
+            return None, None
+
+        def kill(self):
+            self.killed = True
+
+        def wait(self, timeout=None):
+            self.returncode = -9 if self.returncode is None else self.returncode
+            return self.returncode
+
+    return _FakePopen
+
+
+def _installer_server(tmp_path, monkeypatch):
+    server = DummyServer()
+    server.data["dir"] = str(tmp_path) + "/"
+    server.data["exe_name"] = "System/ucc-bin"
+    server.data["url"] = mod.UT99_INSTALLER_URL
+    server.data["download_name"] = mod.UT99_INSTALLER_NAME
+    server.data["download_mode"] = "installer"
+    installer_root = tmp_path / "downloads"
+    installer_root.mkdir()
+    (installer_root / mod.UT99_INSTALLER_NAME).write_text("#!/bin/sh\n")
+    monkeypatch.setattr(mod.shutil, "which", lambda name: "/usr/bin/7z")
+    monkeypatch.setattr(mod.downloader, "getpath", lambda *_args: str(installer_root))
+    monkeypatch.setattr(mod.os, "chmod", lambda *_args, **_kwargs: None)
+    return server
+
+
+def test_install_installer_kills_a_stalled_process_group_and_retries(tmp_path, monkeypatch):
+    server = _installer_server(tmp_path, monkeypatch)
+    calls, killed = [], []
+    monkeypatch.setattr(mod.sp, "Popen", _fake_popen_factory(calls, ["hang", "ok"]))
+    monkeypatch.setattr(mod, "_kill_installer_session", killed.append)
+
+    mod.install(server)
+
+    assert len(calls) == 2
+    assert killed == [calls[0]]
+    assert server.data["current_url"] == mod.UT99_INSTALLER_URL
+
+
+def test_install_installer_reports_repeated_stalls_without_recording_an_install(tmp_path, monkeypatch):
+    server = _installer_server(tmp_path, monkeypatch)
+    calls, killed = [], []
+    monkeypatch.setattr(mod.sp, "Popen", _fake_popen_factory(calls, ["hang"] * mod.UT99_INSTALLER_ATTEMPTS))
+    monkeypatch.setattr(mod, "_kill_installer_session", killed.append)
+
+    with pytest.raises(ServerError, match="did not finish"):
+        mod.install(server)
+
+    assert len(calls) == mod.UT99_INSTALLER_ATTEMPTS
+    assert killed == calls
+    assert "current_url" not in server.data
+
+
+def test_install_installer_failure_is_not_retried(tmp_path, monkeypatch):
+    server = _installer_server(tmp_path, monkeypatch)
+    calls = []
+    monkeypatch.setattr(mod.sp, "Popen", _fake_popen_factory(calls, ["fail", "ok"]))
+
+    with pytest.raises(mod.sp.CalledProcessError):
+        mod.install(server)
+
+    assert len(calls) == 1
+
+
+@pytest.mark.skipif(not hasattr(mod.os, "getsid"), reason="POSIX sessions only")
+def test_installer_session_kill_returns_once_only_unreaped_processes_remain():
+    """A killed installer stays a zombie until it is reaped; it must not hold the kill loop open."""
+    import time
+
+    process = mod.sp.Popen(["sleep", "100"], start_new_session=True)
+    started = time.monotonic()
+    mod._kill_installer_session(process)
+    assert process.returncode is not None
+    assert time.monotonic() - started < 2
+
+
+def test_installer_timeout_kills_step_process_groups_left_in_its_session(tmp_path, monkeypatch):
+    """OldUnreal runs steps under set -m, so a stalled helper is in another group of the session."""
+    import time
+
+    pid_file = tmp_path / "helper.pid"
+    script = tmp_path / "installer.sh"
+    script.write_text(
+        "#!/bin/bash\nset -m\nsleep 1000 &\necho $! > '%s'\nset +m\nwait\n" % pid_file
+    )
+    script.chmod(0o755)
+    monkeypatch.setattr(mod, "UT99_INSTALLER_TIMEOUT_SECONDS", 2)
+    monkeypatch.setattr(mod, "UT99_INSTALLER_ATTEMPTS", 1)
+
+    with pytest.raises(ServerError, match="did not finish"):
+        mod._run_ut99_installer([str(script)], dict(mod.os.environ))
+
+    helper = int(pid_file.read_text())
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        try:
+            mod.os.kill(helper, 0)
+        except ProcessLookupError:
+            break
+        with open("/proc/%d/stat" % helper) if mod.os.path.isdir("/proc") else open(mod.os.devnull) as stat_file:
+            if ") Z " in stat_file.read():
+                break
+        time.sleep(0.1)
+    else:
+        mod.os.kill(helper, mod.signal.SIGKILL)
+        pytest.fail("stalled installer helper survived the timeout")
+
+
+def test_installer_is_killed_when_setup_is_interrupted(tmp_path, monkeypatch):
+    server = _installer_server(tmp_path, monkeypatch)
+    calls, killed = [], []
+
+    class _Interrupted(_fake_popen_factory(calls, ["ok"])):
+        def communicate(self, input=None, timeout=None):
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(mod.sp, "Popen", _Interrupted)
+    monkeypatch.setattr(mod, "_kill_installer_session", killed.append)
+
+    with pytest.raises(KeyboardInterrupt):
+        mod.install(server)
+
+    assert killed == calls
 
 
 def test_get_runtime_requirements_declares_7z_host_dependency_for_installer(tmp_path):

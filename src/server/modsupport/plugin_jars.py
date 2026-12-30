@@ -537,6 +537,7 @@ def build_plugin_jar_mod_support(
             f"Manage {game_label} plugins from the local manifest, direct download URLs, or Mod DB page URLs."
         )
     }
+    mod_command.curated_mod_registry = curated_registry_loader
     return SimpleNamespace(
         commands=("mod",),
         command_args=command_args,

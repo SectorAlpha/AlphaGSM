@@ -287,7 +287,7 @@ def test_docker_runtime_commands_do_not_embed_the_host_install_dir():
                     continue
                 server.data["runtime"] = "docker"
                 try:
-                    command, _cwd = runtime_module._get_module_hook(module, "get_start_command")(server)
+                    spec = runtime_module._get_module_hook(module, "get_container_spec")(server)
                 except ServerError as exc:
                     if str(exc).startswith("ENABLED (BYO):") or str(exc).startswith("ENABLED (AUTH):"):
                         continue
@@ -295,7 +295,7 @@ def test_docker_runtime_commands_do_not_embed_the_host_install_dir():
                 install_dir = server.data.get("dir")
                 if install_dir and any(
                     isinstance(arg, str) and (arg == install_dir or arg.startswith(install_dir))
-                    for arg in command
+                    for arg in spec["command"]
                 ):
                     offenders.append(module_name + ": embedded host install dir in Docker command")
             finally:

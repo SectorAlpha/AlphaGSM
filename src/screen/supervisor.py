@@ -118,7 +118,10 @@ def terminate_tree(process, job=None):
 class ConsoleWriter:
     """Queue bounded input without blocking the authenticated control channel."""
 
-    def __init__(self, pipe):
+    def __init__(self, pipe, input_encoding="utf-8"):
+        if input_encoding not in ("utf-8", "utf-16-le"):
+            raise ValueError("Unsupported process input encoding")
+        self.input_encoding = input_encoding
         self.pipe = pipe
         self.pending = queue.Queue(maxsize=8)
         self.error = None
@@ -130,7 +133,7 @@ class ConsoleWriter:
         if self.error is not None:
             raise OSError(self.error)
         try:
-            self.pending.put_nowait(text.encode("utf-8"))
+            self.pending.put_nowait(text.encode(self.input_encoding))
         except queue.Full as ex:
             raise ValueError("Console input queue is full; server is not reading input.") from ex
 
@@ -177,6 +180,15 @@ def serve(request_path):
             signal.signal(signal.SIGTERM, previous)
 
 
+def _process_command(command, cwd):
+    """Resolve explicit Windows paths before CreateProcess ignores child cwd."""
+    resolved = list(command)
+    if (os.name == "nt" and resolved and not os.path.isabs(resolved[0])
+            and os.path.dirname(resolved[0]) and not os.path.splitdrive(resolved[0])[0]):
+        resolved[0] = os.path.abspath(os.path.join(cwd, resolved[0]))
+    return resolved
+
+
 def _serve(request_path):
     """Start a server and service local commands until that server exits."""
     request_path = Path(request_path)
@@ -187,6 +199,9 @@ def _serve(request_path):
     writer = None
     job = None
     try:
+        input_encoding = request.get("input_encoding", "utf-8")
+        if input_encoding not in ("utf-8", "utf-16-le"):
+            raise ValueError("Unsupported process input encoding")
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
             listener.bind(("127.0.0.1", 0))
             listener.listen(4)
@@ -199,12 +214,12 @@ def _serve(request_path):
             else:
                 options = {"start_new_session": True}
             with open(request["log"], "a", encoding="utf-8") as log:
-                process = subprocess.Popen(request["command"], cwd=request["cwd"],
+                process = subprocess.Popen(_process_command(request["command"], request["cwd"]), cwd=request["cwd"],
                                            stdin=subprocess.PIPE, stdout=log, stderr=log, bufsize=0,
                                            env=external_environment(), **options)
                 if job is not None:
                     job.attach_and_resume(process)
-                writer = ConsoleWriter(process.stdin)
+                writer = ConsoleWriter(process.stdin, input_encoding=input_encoding)
                 write_private_json(endpoint_path, {
                     "port": listener.getsockname()[1], "token": request["token"],
                     "pid": process.pid, "supervisor_pid": os.getpid(),

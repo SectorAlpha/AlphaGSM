@@ -3,8 +3,10 @@
 import os
 from pathlib import Path
 import shutil
+import signal
 import stat
 import subprocess as sp
+import time
 
 import downloader
 from server import ServerError
@@ -33,6 +35,9 @@ UT99_INSTALLER_URL = (
     "https://raw.githubusercontent.com/OldUnreal/FullGameInstallers/master/Linux/install-ut99.sh"
 )
 UT99_INSTALLER_NAME = "install-ut99.sh"
+# A normal install takes minutes; OldUnreal's map decompression has been seen to stall forever.
+UT99_INSTALLER_TIMEOUT_SECONDS = 1800
+UT99_INSTALLER_ATTEMPTS = 2
 UT99_LAYOUT_CANDIDATES = (
     ("System64/ucc-bin-amd64", "System64/UnrealTournament.ini"),
     ("System64/ucc-bin", "System64/UnrealTournament.ini"),
@@ -90,6 +95,98 @@ def _require_ut99_installer_prerequisites():
     raise ServerError(
         "UT99 installer requires a 7z-compatible extractor. "
         "Install p7zip-full or another package that provides 7z/7zz."
+    )
+
+
+def _is_zombie(pid):
+    """Return True for a process that has exited but is not yet reaped (Linux /proc only)."""
+
+    try:
+        with open("/proc/%d/stat" % pid, encoding="ascii", errors="replace") as stat_file:
+            # The state follows the parenthesised command name, which may itself contain ")".
+            return stat_file.read().rsplit(")", 1)[1].split()[0] == "Z"
+    except (OSError, IndexError):
+        return False
+
+
+def _session_members(session_id):
+    """Return live process IDs in a POSIX session, from /proc or ps.
+
+    Exited but unreaped (zombie) processes are skipped: they cannot be killed and
+    would otherwise keep the kill loop waiting until its deadline.
+    """
+
+    if os.path.isdir("/proc"):
+        candidates = [int(name) for name in os.listdir("/proc") if name.isdigit() and not _is_zombie(int(name))]
+    else:
+        listing = sp.run(["ps", "-A", "-o", "pid=,stat="], stdout=sp.PIPE, text=True, check=False).stdout
+        candidates = []
+        for line in listing.splitlines():
+            fields = line.split()
+            if len(fields) >= 2 and fields[0].isdigit() and not fields[1].startswith("Z"):
+                candidates.append(int(fields[0]))
+    members = []
+    for pid in candidates:
+        try:
+            if os.getsid(pid) == session_id:
+                members.append(pid)
+        except OSError:
+            continue
+    return members
+
+
+def _kill_installer_session(process):
+    """Kill every process in the installer's session.
+
+    OldUnreal runs each step under ``set -m``, so a stalled helper such as
+    ``ucc-bin decompress`` sits in its own process group; killing only the
+    installer's group would leave it running.
+    """
+
+    if hasattr(os, "getsid"):
+        for _ in range(50):
+            members = [pid for pid in _session_members(process.pid) if pid != os.getpid()]
+            if not members:
+                break
+            for pid in members:
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except OSError:
+                    continue
+            time.sleep(0.1)
+    else:
+        process.kill()
+    try:
+        process.communicate(timeout=30)
+    except (sp.TimeoutExpired, ValueError, OSError):
+        process.wait()
+
+
+def _run_ut99_installer(argv, env):
+    """Run OldUnreal's installer non-interactively with a deadline and one retry on a stall."""
+
+    for attempt in range(1, UT99_INSTALLER_ATTEMPTS + 1):
+        process = sp.Popen(argv, stdin=sp.PIPE, text=True, env=env, start_new_session=True)
+        try:
+            process.communicate("y\n", timeout=UT99_INSTALLER_TIMEOUT_SECONDS)
+        except sp.TimeoutExpired:
+            _kill_installer_session(process)
+            print(
+                "UT99 installer did not finish within %ss (attempt %s of %s)"
+                % (UT99_INSTALLER_TIMEOUT_SECONDS, attempt, UT99_INSTALLER_ATTEMPTS)
+            )
+            continue
+        except BaseException:
+            # Its own session does not receive the terminal's Ctrl-C.
+            _kill_installer_session(process)
+            raise
+        if process.returncode:
+            raise sp.CalledProcessError(process.returncode, argv)
+        return
+    raise ServerError(
+        "UT99 installer did not finish within %ss after %s attempts; "
+        "retry setup, or check disk space and the OldUnreal download mirrors."
+        % (UT99_INSTALLER_TIMEOUT_SECONDS, UT99_INSTALLER_ATTEMPTS)
     )
 
 
@@ -520,7 +617,7 @@ def install(server):
             server.data.get("current_url") != server.data["url"]
             or not os.path.isfile(os.path.join(server.data["dir"], server.data["exe_name"]))
         ):
-            sp.run(
+            _run_ut99_installer(
                 [
                     installer_path,
                     "--destination",
@@ -532,10 +629,7 @@ def install(server):
                     "--desktop-shortcut",
                     "skip",
                 ],
-                input="y\n",
-                text=True,
-                check=True,
-                env=authenticated_subprocess_env(),
+                authenticated_subprocess_env(),
             )
             _sync_installed_layout(server)
             server.data["current_url"] = server.data["url"]
