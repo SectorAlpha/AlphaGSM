@@ -95,6 +95,9 @@ def get_start_command(server):
             "./" + server.data["exe_name"],
             *dynamic_args,
             "-log",
+            # Epic's documented pair exposes Unreal logs in the managed console.
+            "-stdout",
+            "-FullStdOutLogOutput",
         ],
         server.data["dir"],
     )

@@ -96,6 +96,8 @@ def test_get_start_command(tmp_path):
         "-Port=7777",
         "-QueryPort=27015",
         "-log",
+        "-stdout",
+        "-FullStdOutLogOutput",
     ]
     assert cwd == server.data["dir"]
 

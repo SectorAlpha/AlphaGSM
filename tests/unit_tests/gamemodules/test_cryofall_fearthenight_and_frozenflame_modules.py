@@ -80,7 +80,8 @@ def test_frozenflame_get_start_command_builds_expected_args(tmp_path):
 
     cmd, cwd = frozenflameserver.get_start_command(server)
 
-    assert cmd == ["./FrozenFlameServer.sh", "-Port=7777", "-QueryPort=27015", "-log"]
+    assert cmd == ["./FrozenFlameServer.sh", "-Port=7777", "-QueryPort=27015", "-log",
+                   "-stdout", "-FullStdOutLogOutput"]
     assert cwd == server.data["dir"]
 
 

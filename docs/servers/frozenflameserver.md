@@ -104,3 +104,10 @@ alphagsm myserver set KEY VALUE
 - **Map directory**: Check game documentation
 - **Mod directory**: Check game documentation
 - **Workshop support**: No
+
+### Console logging experiment
+
+The launcher includes `-stdout -FullStdOutLogOutput` alongside `-log`, following
+[Epic's logging guidance](https://dev.epicgames.com/documentation/en-us/unreal-engine/unreal-engine-pixel-streaming-reference).
+This candidate still needs Frozen Flame lifecycle validation in CI. A screen
+session or a TCP fallback response alone does not establish engine readiness.
