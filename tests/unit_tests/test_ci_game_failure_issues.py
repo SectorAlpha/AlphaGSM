@@ -389,3 +389,185 @@ def test_a_secondary_rate_limit_without_headers_waits_a_minute(monkeypatch):
     except gi.urllib.error.HTTPError as exc:
         assert exc.code == 404
     assert waits == [60]
+
+
+def selected_routing(tmp_path, integration_rows):
+    """Describe the actual file/backend selections, not inferred test coverage."""
+    routing = tmp_path / "selected-routing.json"
+    empty = gi.json.dumps({"include": []})
+    routing.write_text(gi.json.dumps({"schema_version": 1, "outputs": {
+        "game_test_mode": "all",
+        "smoke_standard_matrix": empty, "smoke_heavy_matrix": empty,
+        "integration_standard_matrix": gi.json.dumps({"include": integration_rows}),
+        "integration_heavy_matrix": empty,
+    }}), encoding="utf-8")
+    return routing
+
+
+def assert_no_destructive_plan(artifacts, routing, collection):
+    complete, reason = gi.run_is_complete(artifacts, routing, collection)
+    assert not complete, "Incomplete evidence must not authorize issue closure or summary updates"
+    assert reason
+    actions = gi.plan_actions(collection.results, {"warbandserver": 5, "summary": 6},
+                             "RUN", ROOT, max_new=15, complete=complete)
+    assert not any(action.kind == "close" or action.key == "summary" for action in actions)
+
+
+def test_empty_backend_report_cannot_close_a_game_that_passed_in_another_lane(tmp_path):
+    artifacts = tmp_path / "artifacts"
+    write_integration(artifacts, "integration-results-standard-process", [case("warbandserver")])
+    write_integration(artifacts, "integration-results-standard-docker", [])
+    rows = [{"label": backend, "runtime_backend": backend,
+             "files": "tests/integration_tests/test_warbandserver.py"}
+            for backend in ("process", "docker")]
+
+    assert_no_destructive_plan(artifacts, selected_routing(tmp_path, rows), gi.collect_results(artifacts))
+
+
+def test_a_report_missing_a_selected_file_cannot_authorize_closure(tmp_path):
+    artifacts = tmp_path / "artifacts"
+    write_integration(artifacts, "integration-results-standard-a", [case("warbandserver")])
+    rows = [{"label": "a", "files": "tests/integration_tests/test_warbandserver.py "
+             "tests/integration_tests/test_mumbleserver.py"}]
+
+    assert_no_destructive_plan(artifacts, selected_routing(tmp_path, rows), gi.collect_results(artifacts))
+
+
+def test_valid_xml_with_missing_declared_cases_cannot_authorize_closure(tmp_path):
+    artifacts = tmp_path / "artifacts"
+    folder = artifacts / "integration-results-standard-a"
+    folder.mkdir(parents=True)
+    (folder / "results.xml").write_text(
+        f'<testsuites><testsuite tests="2" failures="0" errors="0" skipped="0">'
+        f'{case("warbandserver")}</testsuite></testsuites>', encoding="utf-8")
+    rows = [{"label": "a", "files": "tests/integration_tests/test_warbandserver.py"}]
+
+    assert_no_destructive_plan(artifacts, selected_routing(tmp_path, rows), gi.collect_results(artifacts))
+
+
+def test_missing_matrix_selection_metadata_cannot_authorize_closure(tmp_path):
+    artifacts = tmp_path / "artifacts"
+    write_integration(artifacts, "integration-results-standard-a", [case("warbandserver")])
+
+    assert_no_destructive_plan(artifacts, routing_for(tmp_path, integration_labels=["a"]),
+                               gi.collect_results(artifacts))
+
+
+def test_an_older_manual_replay_does_not_write_over_a_newer_scheduled_run(tmp_path, monkeypatch):
+    artifacts = tmp_path / "artifacts"
+    write_integration(artifacts, "integration-results-standard-a", [case("warbandserver")])
+    routing = routing_for(tmp_path, integration_labels=["a"])
+
+    class RunAwareGitHub(FakeGitHub):
+        def ensure_label(self):
+            self.request("POST", "/labels", {"name": gi.LABEL})
+
+        def request(self, method, path, payload=None):
+            if method == "GET" and "/actions/" in path:
+                self.calls.append((method, path, payload))
+                return {"workflow_runs": [{
+                    "id": 200, "name": "AlphaGSM PR", "path": ".github/workflows/unittest.yaml",
+                    "event": "schedule", "status": "completed", "conclusion": "success",
+                    "head_branch": "master", "head_repository": {"full_name": "SectorAlpha/AlphaGSM"},
+                    "created_at": "2026-12-28T04:00:00Z",
+                }]}
+            return super().request(method, path, payload)
+
+    github = RunAwareGitHub({"warbandserver": 5, "summary": 6})
+    monkeypatch.setattr(gi, "GitHub", lambda *_args, **_kwargs: github)
+    monkeypatch.setenv("GITHUB_TOKEN", "disposable-test-token")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "SectorAlpha/AlphaGSM")
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "workflow_dispatch")
+    monkeypatch.setenv("SOURCE_RUN_ID", "100")
+
+    try:
+        gi.main([str(artifacts), "--routing", str(routing), "--run-url",
+                 "https://github.com/SectorAlpha/AlphaGSM/actions/runs/100"])
+    except SystemExit as exc:
+        assert exc.code != 0  # Refusing a mutating manual replay is also safe.
+
+    assert not [call for call in github.calls if call[0] != "GET"], \
+        "An older run must not create labels/issues/comments, close issues, or overwrite the summary"
+
+
+def test_oversized_xml_report_is_rejected_before_parsing(tmp_path, monkeypatch):
+    monkeypatch.setattr(gi, "MAX_REPORT_BYTES", 1024, raising=False)
+    write_integration(tmp_path, "integration-results-standard-a", [case("warbandserver", name="x" * 2048)])
+
+    collection = gi.collect_results(tmp_path)
+
+    assert collection.problems, "An oversized XML report must mark the source evidence incomplete"
+    assert not collection.results
+
+
+def test_oversized_smoke_report_is_rejected_before_reading(tmp_path, monkeypatch):
+    monkeypatch.setattr(gi, "MAX_REPORT_BYTES", 1024, raising=False)
+    write_smoke(tmp_path, "smoke-results-standard-a",
+                ["PASSED: tests/smoke_tests/run_warbandserver.sh"] * 100)
+
+    collection = gi.collect_results(tmp_path)
+
+    assert collection.problems, "The same byte budget must cover smoke text and JUnit XML"
+    assert not collection.results
+
+
+def test_excessive_xml_case_count_cannot_supply_partial_pass_evidence(tmp_path, monkeypatch):
+    monkeypatch.setattr(gi, "MAX_REPORT_CASES", 2, raising=False)
+    write_integration(tmp_path, "integration-results-standard-a",
+                      [case("warbandserver", name=str(index)) for index in range(3)])
+
+    collection = gi.collect_results(tmp_path)
+
+    assert collection.problems, "A report exceeding the case budget must be rejected as a whole"
+    assert not collection.results
+
+
+def test_excessive_report_count_cannot_authorize_closure(tmp_path, monkeypatch):
+    monkeypatch.setattr(gi, "MAX_REPORT_FILES", 2, raising=False)
+    labels = ["a", "b", "c"]
+    for label in labels:
+        write_integration(tmp_path, f"integration-results-standard-{label}", [case("warbandserver")])
+    rows = [{"label": label, "files": "tests/integration_tests/test_warbandserver.py"} for label in labels]
+
+    collection = gi.collect_results(tmp_path)
+
+    assert collection.problems, "The total number of reports must also be bounded"
+    assert_no_destructive_plan(tmp_path, selected_routing(tmp_path, rows), collection)
+
+
+def test_rejected_report_diagnostics_do_not_publish_raw_paths_or_control_commands(tmp_path, capsys):
+    token = "ghp_" + "a" * 30
+    folder = tmp_path / f"integration-results-{token}\n::error::untrusted"
+    folder.mkdir()
+    (folder / "results.xml").write_text("<testsuites><testsuite>", encoding="utf-8")
+
+    collection = gi.collect_results(tmp_path)
+
+    diagnostics = "\n".join(collection.problems) + capsys.readouterr().out
+    assert collection.problems
+    assert token not in diagnostics
+    assert "::error::" not in diagnostics
+    assert str(tmp_path) not in diagnostics
+
+
+def test_game_issue_body_stays_within_the_github_body_budget():
+    result = gi.GameResult(failures=[
+        gi.Failure("tests/integration_tests/test_warbandserver.py::" + "x" * 200 + str(index),
+                   "docker", QUERY) for index in range(1000)
+    ])
+
+    body = gi.game_issue_body("warbandserver", result, "RUN", ROOT)
+
+    assert len(body) <= 60000
+    assert gi.MARKER.format(key="warbandserver") in body
+    assert "RUN" in body and "warbandserver" in body
+
+
+def test_summary_body_stays_within_the_github_body_budget():
+    results = {f"game_{index:05}": failing("warbandserver") for index in range(3000)}
+
+    body = gi.summary_body(results, len(results), "RUN", {}, ROOT)
+
+    assert len(body) <= 60000
+    assert gi.MARKER.format(key=gi.SUMMARY_KEY) in body
+    assert "3000" in body and "RUN" in body
