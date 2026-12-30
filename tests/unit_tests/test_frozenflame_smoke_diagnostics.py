@@ -4,6 +4,8 @@ from importlib import util
 import json
 import sys
 
+import pytest
+
 from tests.helpers import REPO_ROOT
 
 
@@ -58,7 +60,34 @@ def test_report_redacts_engine_and_cli_credentials(tmp_path, monkeypatch, capsys
     assert "cli-secret" not in output
     assert "LogNet: listening" in output
     report = json.loads(output.splitlines()[-1])
-    assert calls == ["status", "query", "--json"]
-    assert set(report["commands"]) == {"status", "query", "info --json"}
+    assert calls == ["status", "query", "--json", "--json"]
+    assert set(report["commands"]) == {"status", "query", "info --json", "doctor --json"}
     assert report["commands"]["query"]["returncode"] == 1
     assert "exit" in report["process_note"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Linux /proc identity uses symlinks")
+def test_process_identity_does_not_report_running_exit_codes_or_private_arguments(tmp_path):
+    install = tmp_path / "server"
+    install.mkdir()
+    binary = install / "FrozenFlame/Binaries/Linux/FrozenFlameServer-Linux-Shipping"
+    binary.parent.mkdir(parents=True)
+    binary.write_bytes(b"fixture")
+    proc_root = tmp_path / "proc"
+    process = proc_root / "42"
+    process.mkdir(parents=True)
+    (process / "cwd").symlink_to(install, target_is_directory=True)
+    (process / "exe").symlink_to(binary)
+    (process / "comm").write_text("FrozenFlameServ\n")
+    (process / "wchan").write_text("ep_poll\n")
+    (process / "stat").write_text("42 (FrozenFlameServ) " + " ".join(["S", "1"] + ["0"] * 48))
+    (process / "cmdline").write_bytes(b"--password=private-argument")
+    (process / "environ").write_bytes(b"TOKEN=private-environment")
+
+    rows = diagnostics.collect_process_state(install, proc_root)
+
+    assert rows == [{"pid": 42, "state": "S", "parent_pid": 1,
+                     "comm": "FrozenFlameServ",
+                     "executable": "FrozenFlame/Binaries/Linux/FrozenFlameServer-Linux-Shipping",
+                     "wait_channel": "ep_poll", "exit_code": None}]
+    assert "private" not in str(rows)

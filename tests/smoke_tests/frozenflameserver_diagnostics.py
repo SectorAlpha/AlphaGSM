@@ -39,11 +39,11 @@ def collect_engine_logs(install):
     return rows
 
 
-def collect_process_state(install):
-    """Read matching process IDs and numeric exit/wait state; never argv or environment."""
+def collect_process_state(install, proc_root="/proc"):
+    """Read matching executable identity and wait state; never argv or environment."""
     install = Path(install).resolve()
     rows = []
-    for process in sorted(Path("/proc").glob("[0-9]*"))[:512]:
+    for process in sorted(Path(proc_root).glob("[0-9]*"))[:512]:
         if len(rows) >= MAX_PROCESSES:
             break
         try:
@@ -51,9 +51,17 @@ def collect_process_state(install):
                 continue
             with (process / "stat").open(encoding="utf-8", errors="replace") as handle:
                 fields = handle.read(4096).rsplit(")", 1)[-1].split()
+            executable = (process / "exe").resolve()
+            with (process / "comm").open(encoding="utf-8", errors="replace") as handle:
+                comm = handle.read(64).strip()
+            with (process / "wchan").open(encoding="utf-8", errors="replace") as handle:
+                wait_channel = handle.read(128).strip()
             rows.append({"pid": int(process.name), "state": fields[0],
-                         "parent_pid": int(fields[1]),
-                         "exit_code": int(fields[49]) if len(fields) > 49 else None})
+                         "parent_pid": int(fields[1]), "comm": comm,
+                         "executable": str(executable.relative_to(install))
+                         if executable.is_relative_to(install) else executable.name,
+                         "wait_channel": wait_channel,
+                         "exit_code": int(fields[49]) if fields[0] == "Z" and len(fields) > 49 else None})
         except (OSError, ValueError, IndexError):
             continue
     return rows
@@ -87,7 +95,7 @@ def main():
               "processes": collect_process_state(install), "commands": {}}
     if not report["processes"]:
         report["process_note"] = "No matching live process; exited process status is unavailable."
-    for args in (("status",), ("query",), ("info", "--json")):
+    for args in (("status",), ("query",), ("info", "--json"), ("doctor", "--json")):
         report["commands"][" ".join(args)] = collect_command(
             [sys.executable, str(Path(repo) / "alphagsm"), server, *args])
     print("[diagnostic] Frozen Flame readiness failure (bounded and redacted)")
