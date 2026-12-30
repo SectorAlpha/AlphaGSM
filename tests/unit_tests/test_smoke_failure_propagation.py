@@ -45,9 +45,10 @@ def test_make_all_smoke_accepts_deliberate_skip(tmp_path):
     assert result.returncode == 0
 
 
-@pytest.mark.parametrize("ready_rc,diagnostic_rc", [(0, 0), (1, 0), (1, 17)])
+@pytest.mark.parametrize("ready_rc,diagnostic_rc", [(0, 0), (0, 17), (1, 0), (1, 17)])
+@pytest.mark.parametrize("trial_active", ["0", "1"])
 def test_frozenflame_readiness_failure_captures_evidence_without_becoming_success(
-        tmp_path, ready_rc, diagnostic_rc):
+        tmp_path, ready_rc, diagnostic_rc, trial_active):
     script = (REPO_ROOT / "tests/smoke_tests/run_frozenflameserver.sh").read_text()
     lifecycle = script[script.index('run_alphagsm "$SERVER_NAME" start'):]
     calls = tmp_path / "calls"
@@ -68,13 +69,13 @@ diagnostic_python() { echo "diagnostics $*" >> "$CALLS"; return "$DIAGNOSTIC_RC"
     result = subprocess.run(
         ["bash", "-c", prelude + lifecycle], capture_output=True, check=False,
         env=dict(os.environ, CALLS=str(calls), READY_RC=str(ready_rc),
-                 DIAGNOSTIC_RC=str(diagnostic_rc)),
+                 DIAGNOSTIC_RC=str(diagnostic_rc), SDK_TRIAL_ACTIVE=trial_active),
     )
     observed = calls.read_text().splitlines()
     assert "readiness /fixture.log 300" in observed
     assert result.returncode == (0 if ready_rc == 0 else 1)
     diagnostics = [line for line in observed if line.startswith("diagnostics ")]
-    assert bool(diagnostics) == (ready_rc != 0)
+    assert bool(diagnostics) == (ready_rc != 0 or trial_active == "1")
     if ready_rc != 0:
         assert "frozenflameserver_diagnostics.py" in diagnostics[0]
         assert "fixture /fixture.conf /fixture-server" in diagnostics[0]

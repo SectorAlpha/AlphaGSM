@@ -121,11 +121,19 @@ identifies separate game UDP, saved-server-status TCP and Steam-query UDP ports;
 it does not document the TCP status request/response format. User-home log locations
 are tightly scoped Unreal candidates, not evidence that this build writes there.
 
-The isolated SDK-selection trial uses the existing process launch hook to prepend
-the managed SteamCMD `linux64` directory to this Linux game's library search path.
-It keeps the selected executable and working directory, appends the inherited
-library path, and leaves HOME, UserDir, worlds, bundled files and the shared SDK
-untouched. Docker still receives the original command. This remains an experiment:
-only changed library mappings plus valid native query evidence can support a fix.
-The diagnostic client marker is a bounded string-presence observation, not proof
-that an interface can be instantiated.
+### Isolated CI SDK trial
+
+The investigation branch has a test-only trial enabled by both Linux GitHub Actions
+and `ALPHAGSM_FROZENFLAME_SDK_TRIAL=managed-client`. After the normal smoke setup,
+it atomically copies the managed SteamCMD `linux64/steamclient.so` over only
+`FrozenFlame/Binaries/Linux/steamclient.so` inside the fresh temporary install.
+The original, its mode and bounded SHA-256 metadata remain beside it for verified
+rollback during smoke cleanup. Links, escaping installation paths, changed files
+and oversized inputs are refused. Shared SDKs, HOME, UserDir, worlds and config are
+untouched, and the earlier ineffective library-search launch hook is removed.
+
+The trial captures the same bounded mappings, socket ownership and direct A2S
+evidence on readiness success or failure. Neither TCP connectivity nor an SDK
+string marker proves engine readiness. The marker is bounded string-presence
+evidence, not proof an interface can be instantiated. This trial is confined to
+the disposable CI install and is not a production repair or an operator command.

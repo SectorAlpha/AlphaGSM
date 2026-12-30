@@ -11,6 +11,7 @@ START_TIMEOUT_SECONDS="${START_TIMEOUT_SECONDS:-300}"
 STOP_TIMEOUT_SECONDS="${STOP_TIMEOUT_SECONDS:-90}"
 SERVER_NAME="${SERVER_NAME:-itfrozenflam}"
 SERVER_STARTED=0
+SDK_TRIAL_ACTIVE=0
 
 require_cmd() {
   command -v "$1" >/dev/null 2>&1 || {
@@ -29,11 +30,24 @@ run_alphagsm() {
 source "$REPO_ROOT/tests/smoke_tests/steamcmd_helpers.sh"
 
 
+run_sdk_trial() {
+  ALPHAGSM_CONFIG_LOCATION="$CONFIG_PATH" PYTHONPATH="$REPO_ROOT/src" \
+    "$PYTHON_BIN" "$REPO_ROOT/tests/smoke_tests/frozenflame_sdk_trial.py" "$1" "$INSTALL_DIR"
+}
+
 cleanup() {
+  local smoke_status=$?
   set +e
   if [[ "${SERVER_STARTED:-0}" == "1" ]] && [[ -n "${CONFIG_PATH:-}" && -f "${CONFIG_PATH:-}" ]]; then
     ALPHAGSM_CONFIG_LOCATION="$CONFIG_PATH" PYTHONPATH="$REPO_ROOT/src" "$PYTHON_BIN" "$ALPHAGSM_SCRIPT" "$SERVER_NAME" stop
   fi
+  if [[ "${SDK_TRIAL_ACTIVE:-0}" == "1" ]]; then
+    if ! run_sdk_trial restore; then
+      echo '[diagnostic] CI SDK rollback refused or failed; retain the disposable install and inspect its trial state' >&2
+      [[ "$smoke_status" != "0" ]] || smoke_status=1
+    fi
+  fi
+  exit "$smoke_status"
 }
 
 trap cleanup EXIT
@@ -75,12 +89,21 @@ echo "Using port: $PORT"
 run_create_or_skip_disabled "$SERVER_NAME" create frozenflameserver
 run_setup_or_skip_steamcmd "$SERVER_NAME" setup -n "$PORT" "$INSTALL_DIR"
 
+if [[ -n "${ALPHAGSM_FROZENFLAME_SDK_TRIAL:-}" ]]; then
+  SDK_TRIAL_ACTIVE=1
+  run_sdk_trial apply
+fi
+
 run_alphagsm "$SERVER_NAME" start
 SERVER_STARTED=1
 if ! wait_for_ready "$LOG_PATH" "$START_TIMEOUT_SECONDS"; then
   "$PYTHON_BIN" "$REPO_ROOT/tests/smoke_tests/frozenflameserver_diagnostics.py" \
     "$REPO_ROOT" "$SERVER_NAME" "$CONFIG_PATH" "$INSTALL_DIR" >&2 || true
   exit 1
+fi
+if [[ "${SDK_TRIAL_ACTIVE:-0}" == "1" ]]; then
+  "$PYTHON_BIN" "$REPO_ROOT/tests/smoke_tests/frozenflameserver_diagnostics.py" \
+    "$REPO_ROOT" "$SERVER_NAME" "$CONFIG_PATH" "$INSTALL_DIR" >&2 || true
 fi
 run_alphagsm "$SERVER_NAME" status
 run_stop_or_skip "$SERVER_NAME"

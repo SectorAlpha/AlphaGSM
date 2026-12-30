@@ -303,7 +303,7 @@ def main():
     for args in (("status",), ("query",), ("info", "--json"), ("doctor", "--json")):
         report["commands"][" ".join(args)] = collect_command(
             [sys.executable, str(Path(repo) / "alphagsm"), server, *args])
-    print("[diagnostic] Frozen Flame readiness failure (bounded and redacted)")
+    print("[diagnostic] Frozen Flame runtime evidence (bounded and redacted)")
     # Redact text before JSON encoding so escaped quotes cannot conceal key/value pairs.
     def clean(value):
         if isinstance(value, dict):
