@@ -23,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 5a3ea98dd9c6601c552db9ee39ba24b963c89297
+          ref: 62ac0d90dd40dbfc3d5b9c5a4665a627dba461a7
           persist-credentials: false
       - name: Record exact diagnostic source
         run: git rev-parse HEAD
@@ -44,7 +44,8 @@ jobs:
       - name: Verify diagnostic privacy and bounds before running the game
         run: >-
           python -m pytest -v tests/unit_tests/test_frozenflame_smoke_diagnostics.py
-          tests/unit_tests/gamemodules/test_frozenflame_sdk_experiment.py
+          tests/unit_tests/test_frozenflame_sdk_trial.py
+          tests/unit_tests/test_smoke_failure_propagation.py
       - name: Install the same system prerequisites
         run: |
           for apt_source in /etc/apt/sources.list.d/*; do
@@ -60,6 +61,8 @@ jobs:
           distribution: temurin
           java-version: '25'
       - name: Repeat the unchanged Frozen Flame smoke scenario
+        env:
+          ALPHAGSM_FROZENFLAME_SDK_TRIAL: managed-client
         run: |
           set +e
           python3 scripts/run_ci_workshop_tests.py bash ./tests/smoke_tests/run_frozenflameserver.sh
@@ -77,6 +80,6 @@ jobs:
         if: always()
         uses: ./.github/actions/upload-test-artifact
         with:
-          name: frozenflame-diagnostic-5a3ea98d
+          name: frozenflame-diagnostic-62ac0d90
           path: smoke-results.txt
           if-no-files-found: warn
