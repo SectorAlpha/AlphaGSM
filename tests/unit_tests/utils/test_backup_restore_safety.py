@@ -16,7 +16,8 @@ import utils.backups.backups as backups_module
 
 CONFIG = {"profiles": {"snapshot": {"targets": ["world", "server.properties"]}}}
 TARGETS = CONFIG["profiles"]["snapshot"]["targets"]
-OLD_NAME = "snapshot 2024.01.01 00:00:00.000000.zip"
+OLD_NAME = "snapshot 2024.01.01 00-00-00.000000.zip"
+LEGACY_NAME = "snapshot 2024.01.01 00:00:00.000000.zip"
 NEW_NAME = "snapshot 2024.01.02 00-00-00.000000.zip"
 
 
@@ -30,7 +31,7 @@ def _server(tmp_path):
     (root / "world").mkdir(parents=True)
     (root / "world" / "a").write_bytes(b"region a")
     (root / "world" / "b").write_bytes(b"region b")
-    (root / "server.properties").write_text("motd=old\n")
+    (root / "server.properties").write_bytes(b"motd=old\n")
     (root / "outside.txt").write_text("not a target")
     (root / "backup").mkdir()
     return root
@@ -106,7 +107,7 @@ def test_restore_replaces_targets(tmp_path):
     name = _names(root)[0]
     (root / "world" / "new-region").write_bytes(b"made after the backup")
     (root / "world" / "a").write_bytes(b"changed")
-    (root / "server.properties").write_text("motd=changed\n")
+    (root / "server.properties").write_bytes(b"motd=changed\n")
     (root / "outside.txt").write_text("changed outside")
     (root / "later.txt").write_text("not a target either")
 
@@ -231,19 +232,25 @@ def test_backup_names_have_no_colons(tmp_path):
     datetime.datetime.strptime(stamp, "%Y.%m.%d %H-%M-%S.%f")
 
 
+@pytest.mark.parametrize("filename", [LEGACY_NAME, OLD_NAME])
+def test_legacy_and_portable_backup_names_parse_on_every_platform(filename):
+    assert backups_module._parse_name(filename) == ("snapshot", datetime.datetime(2024, 1, 1))
+
+
+@pytest.mark.skipif(os.name == "nt", reason="NTFS cannot store legacy colon filenames")
 def test_old_colon_names_still_list_and_restore(tmp_path):
     root = _server(tmp_path)
-    _write_archive(root / "backup" / OLD_NAME, {"world/a": b"old style"})
+    _write_archive(root / "backup" / LEGACY_NAME, {"world/a": b"old style"})
     _write_archive(root / "backup" / NEW_NAME, {"world/a": b"new style"})
 
     listed = backups_module.list_backups(str(root))
 
-    assert [entry[2] for entry in listed] == [OLD_NAME, NEW_NAME]
+    assert [entry[2] for entry in listed] == [LEGACY_NAME, NEW_NAME]
     assert listed[0][1] == datetime.datetime(2024, 1, 1)
-    backups_module.restore(str(root), OLD_NAME, TARGETS)
+    backups_module.restore(str(root), LEGACY_NAME, TARGETS)
     assert (root / "world" / "a").read_bytes() == b"old style"
     backups_module.backup(str(root), CONFIG, "snapshot")  # old names don't break a new backup
-    assert OLD_NAME in _names(root)
+    assert LEGACY_NAME in _names(root)
 
 
 def test_backup_ignores_safety_copies_when_pruning(tmp_path):
@@ -287,7 +294,7 @@ def test_failed_swap_puts_everything_back(tmp_path, monkeypatch):
     backups_module.backup(str(root), CONFIG, "snapshot")
     name = _names(root)[0]
     (root / "world" / "a").write_bytes(b"current")
-    (root / "server.properties").write_text("motd=current\n")
+    (root / "server.properties").write_bytes(b"motd=current\n")
     before = _snapshot(root)
     real_rename = os.rename
     moved = []

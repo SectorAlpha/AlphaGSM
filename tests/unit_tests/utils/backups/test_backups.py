@@ -65,7 +65,7 @@ def test_backup_writes_zip_and_prunes_old_files(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(backups_module, "_utcnow", lambda: now)
     backup_dir = tmp_path / "backup"
     backup_dir.mkdir()
-    old_name = "child 2024.01.08 12:00:00.000000.zip"
+    old_name = "child 2024.01.08 12-00-00.000000.zip"
     keep_name = "child 2024.01.10 11-00-00.000000.zip"
     (backup_dir / old_name).write_text("old")
     (backup_dir / keep_name).write_text("keep")
@@ -99,7 +99,7 @@ def test_backup_failure_does_not_publish_or_prune(tmp_path, monkeypatch, failure
     monkeypatch.setattr(backups_module, "BACKUPDIR", "backup")
     archive_dir = tmp_path / "backup"
     archive_dir.mkdir()
-    old = archive_dir / "child 2024.01.01 00:00:00.000000.zip"
+    old = archive_dir / "child 2024.01.01 00-00-00.000000.zip"
     old.write_bytes(b"previous recovery")
     (tmp_path / "world").mkdir()
     (tmp_path / "world" / "region").write_bytes(b"region")
@@ -215,8 +215,8 @@ def test_list_backups_parses_and_sorts_entries(tmp_path, monkeypatch):
     backup_dir = tmp_path / "backup"
     backup_dir.mkdir()
     names = [
-        "default 2024.06.15 12:00:00.000000.zip",
-        "default 2024.01.01 00:00:00.000000.zip",
+        "default 2024.06.15 12-00-00.000000.zip",
+        "default 2024.01.01 00-00-00.000000.zip",
     ]
     for n in names:
         (backup_dir / n).write_text("")
@@ -225,8 +225,8 @@ def test_list_backups_parses_and_sorts_entries(tmp_path, monkeypatch):
 
     assert len(result) == 2
     # sorted ascending by date
-    assert result[0][2] == "default 2024.01.01 00:00:00.000000.zip"
-    assert result[1][2] == "default 2024.06.15 12:00:00.000000.zip"
+    assert result[0][2] == "default 2024.01.01 00-00-00.000000.zip"
+    assert result[1][2] == "default 2024.06.15 12-00-00.000000.zip"
 
 
 def test_list_backups_skips_malformed_files(tmp_path, monkeypatch):
@@ -235,7 +235,7 @@ def test_list_backups_skips_malformed_files(tmp_path, monkeypatch):
     backup_dir = tmp_path / "backup"
     backup_dir.mkdir()
     (backup_dir / "corrupt.zip").write_text("")
-    (backup_dir / "default 2024.01.01 00:00:00.000000.zip").write_text("")
+    (backup_dir / "default 2024.01.01 00-00-00.000000.zip").write_text("")
 
     result = backups_module.list_backups(str(tmp_path))
 
@@ -250,7 +250,7 @@ def test_restore_extracts_zip_to_dir(tmp_path, monkeypatch):
     monkeypatch.setattr(backups_module, "BACKUPDIR", "backup")
     backup_dir = tmp_path / "backup"
     backup_dir.mkdir()
-    zip_name = "default 2024.01.01 00:00:00.000000.zip"
+    zip_name = "default 2024.01.01 00-00-00.000000.zip"
     with zipfile.ZipFile(backup_dir / zip_name, "w") as archive:
         archive.writestr("world/region", b"restored")
 

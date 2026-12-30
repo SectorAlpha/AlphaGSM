@@ -117,6 +117,13 @@ HINT = "Hint: Install cron or allow your user to use crontab, then try again."
 NO_CRONTAB = "Can't read crontab; No crontab program 'crontab'"
 
 
+def expected_crontab_hint(action):
+    if errors_module._on_windows():
+        return ("Hint: {} isn't supported on Windows; use Task Scheduler to start the "
+                "server at boot, or start it manually.".format(action))
+    return HINT
+
+
 def run_activate(monkeypatch, tmp_path, server, *args, command="activate"):
     """Run `alphagsm mc activate` through the CLI entry point.
 
@@ -146,7 +153,7 @@ def test_activate_without_a_usable_crontab_does_not_start(cron, monkeypatch, tmp
 
     assert code == 4
     assert started == []
-    assert errors == ["Error: Can't activate mc: " + NO_CRONTAB, HINT]
+    assert errors == ["Error: Can't activate mc: " + NO_CRONTAB, expected_crontab_hint("activate")]
 
 
 @pytest.mark.parametrize("failing", ["read", "write"])
@@ -172,7 +179,7 @@ def test_activate_failing_after_start_says_server_is_running(
     assert errors == [
         "Error: Can't activate mc: crontab: permission denied. "
         "The server is running but won't restart automatically.",
-        HINT,
+        expected_crontab_hint("activate"),
     ]
 
 
@@ -205,7 +212,7 @@ def test_deactivate_without_a_usable_crontab_does_not_stop(cron, monkeypatch, tm
 
     assert code == 4
     assert stopped == []
-    assert errors == ["Error: Can't deactivate mc: " + NO_CRONTAB, HINT]
+    assert errors == ["Error: Can't deactivate mc: " + NO_CRONTAB, expected_crontab_hint("deactivate")]
 
 
 @pytest.mark.parametrize("command", ["activate", "deactivate"])
@@ -250,4 +257,4 @@ def test_deactivate_failing_to_write_crontab_is_a_crontab_error(cron):
         make_server().deactivate()
 
     assert error.value.reason == "Can't deactivate mc: crontab: permission denied"
-    assert error.value.hint == HINT
+    assert error.value.hint == expected_crontab_hint("deactivate")
