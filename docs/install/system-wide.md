@@ -9,7 +9,7 @@ logs, and backups stay in that person's home directory, normally
 account.
 
 Windows and macOS are not covered here. The scripts require GNU tar, GNU
-coreutils, Python 3 and sudo (including `visudo`). The shared downloader
+coreutils, Python 3, `runuser` and sudo (including `visudo`). The shared downloader
 account must have a nonzero UID.
 
 ## What the installer prepares
@@ -31,7 +31,10 @@ On a new machine it does all of the following.
 - Turns on the shared download cache in a new config file.
 - Requires `visudo` and validates a temporary downloader sudoers file before
   replacing `/etc/sudoers.d/gameservers`.
-- Creates `/home/alphagsm/downloads` and `/home/alphagsm/gitlive`.
+- Creates `/home/alphagsm/downloads` and `/home/alphagsm/gitlive` as the
+  downloader account, without root writes inside its home. Symlinked cache
+  directories or index files are refused. Existing cache objects must belong
+  to that account; the installer does not recursively change home ownership.
 
 The copy leaves out version-control metadata, Git-ignored local state,
 `.codex`, `.agents`, `.env`, secret JSON files and `docs/superpowers/`, plus

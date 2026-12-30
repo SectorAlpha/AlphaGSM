@@ -7,6 +7,7 @@ Historical detail lives in git history. Keep this file focused on release-facing
  high-level milestones.
 
 2026-12-30
+- Security: initialize shared install caches as the downloader account through no-follow descriptors; refuse linked cache paths without root writes or recursive home ownership changes.
 - Install: add Linux local-user and system-wide source installers, preserve existing config and shared downloads, and validate sudoers before publication. Installed copies omit checkout metadata and private local state; refresh them from a trusted checkout.
 - CI: require the containerized Linux install-layout check in the final PR gate.
 - Dependencies: configure weekly grouped pip, Actions and runtime Dockerfile updates.

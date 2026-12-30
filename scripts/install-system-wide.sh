@@ -38,6 +38,11 @@ if ! command -v visudo >/dev/null 2>&1; then
   exit 1
 fi
 
+if ! command -v runuser >/dev/null 2>&1; then
+  echo "runuser is required to initialize the shared cache without root privileges." >&2
+  exit 1
+fi
+
 if ! command -v python3 >/dev/null 2>&1; then
   echo "python3 is required to write /etc/alphagsm.conf." >&2
   exit 1
@@ -70,11 +75,52 @@ if [[ -z "$ALPHAGSM_HOME" || "$ALPHAGSM_HOME" == "/" ]]; then
   exit 1
 fi
 
-mkdir -p \
-  "$INSTALL_ROOT" \
-  "$BIN_DIR" \
-  "$ALPHAGSM_HOME/gitlive" \
-  "$ALPHAGSM_HOME/downloads/downloads"
+# Never perform privileged writes inside the service account's writable home.
+# Pin each directory and the index with no-follow descriptors, then change only
+# those service-owned objects. A concurrent rename cannot redirect these writes.
+runuser -u "$ALPHAGSM_USER" -- python3 -I - "$ALPHAGSM_HOME" <<'PY_CACHE'
+import contextlib
+import os
+import stat
+import sys
+
+uid = os.getuid()
+os.umask(0o022)
+directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+
+with contextlib.ExitStack() as handles:
+    def owned_descriptor(path, flags, *, parent=None, mode=0o755):
+        descriptor = os.open(path, flags, mode, dir_fd=parent)
+        handles.callback(os.close, descriptor)
+        metadata = os.fstat(descriptor)
+        if metadata.st_uid != uid:
+            raise SystemExit("Shared cache objects must belong to the downloader account")
+        return descriptor
+
+    def directory(name, parent):
+        try:
+            os.mkdir(name, mode=0o755, dir_fd=parent)
+        except FileExistsError:
+            pass
+        return owned_descriptor(name, directory_flags, parent=parent)
+
+    home = owned_descriptor(sys.argv[1], directory_flags)
+    directory("gitlive", home)
+    cache = directory("downloads", home)
+    directory("downloads", cache)
+    index = owned_descriptor(
+        "downloads.txt", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK,
+        parent=cache, mode=0o644,
+    )
+    metadata = os.fstat(index)
+    if not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink != 1:
+        raise SystemExit("Shared cache index must be a regular file without hard links")
+    os.fchmod(home, stat.S_IMODE(os.fstat(home).st_mode) | 0o011)
+    os.fchmod(cache, 0o755)
+    os.fchmod(index, 0o644)
+PY_CACHE
+
+mkdir -p "$INSTALL_ROOT" "$BIN_DIR"
 
 tar -C "$REPO_ROOT" \
   --exclude-vcs \
@@ -132,13 +178,6 @@ chmod 0440 "$SUDOERS_TEMP"
 visudo -cf "$SUDOERS_TEMP"
 mv -f -- "$SUDOERS_TEMP" "$SUDOERS_PATH"
 trap - EXIT
-
-# Initialize the index without truncating an existing shared cache.
-touch "$ALPHAGSM_HOME/downloads/downloads.txt"
-chown -R "$ALPHAGSM_USER:$ALPHAGSM_GROUP" "$ALPHAGSM_HOME"
-chmod go+x "$ALPHAGSM_HOME"
-chmod 0755 "$ALPHAGSM_HOME/downloads"
-chmod 0644 "$ALPHAGSM_HOME/downloads/downloads.txt"
 
 cat <<EOF
 AlphaGSM system-wide install complete.
