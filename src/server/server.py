@@ -2371,6 +2371,11 @@ class Server(object):
         has succeeded, so a server that fails to start is not registered to
         start at boot.
         """
+        if not _CRON_SAFE_NAME.fullmatch(self.name):
+            raise ServerError(
+                "Cannot activate a server whose name has characters other than "
+                "letters, digits, '.', '_' and '-': cron would run them as shell code"
+            )
         try:
             crontab.CronTab(user=True)
         except OSError as ex:
@@ -2388,11 +2393,6 @@ class Server(object):
         from core import program
 
         programpath = program.PATH
-        if not _CRON_SAFE_NAME.fullmatch(self.name):
-            raise ServerError(
-                "Cannot activate a server whose name has characters other than "
-                "letters, digits, '.', '_' and '-': cron would run them as shell code"
-            )
         ct = crontab.CronTab(user=True)
         jobs = (
             (job, _parsecmd(job.command.split()))
