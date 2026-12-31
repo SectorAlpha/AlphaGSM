@@ -1,0 +1,95 @@
+name: NS2 unchanged Workshop smoke reproduction
+on:
+  push:
+    branches: [codex/merge-verify-ns2-smoke-20261231]
+permissions:
+  contents: read
+  packages: read
+jobs:
+  ns2-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      ALPHAGSM_BACKEND_DOCKER_IMAGE_QUAKE_LINUX: ghcr.io/sectoralpha/alphagsm-quake-linux-runtime:a46cce1d7bdf
+      ALPHAGSM_BACKEND_DOCKER_IMAGE_SIMPLE_TCP: ghcr.io/sectoralpha/alphagsm-simple-tcp-runtime:bf3d204912d2
+      ALPHAGSM_BACKEND_DOCKER_IMAGE_STEAMCMD_LINUX: ghcr.io/sectoralpha/alphagsm-steamcmd-linux-runtime:71ebd84ab53a
+      ALPHAGSM_BACKEND_DOCKER_IMAGE_WINE_PROTON: ghcr.io/sectoralpha/alphagsm-wine-proton-runtime:dd54a6c1de50
+      ALPHAGSM_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      PYTHONPATH: .:src
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ad31db8457185c20bdd8ee3a6a69084bda048c6c
+          persist-credentials: false
+      - name: Record immutable source provenance
+        run: |
+          test "$(git rev-parse HEAD)" = ad31db8457185c20bdd8ee3a6a69084bda048c6c
+          git rev-parse HEAD HEAD^{tree}
+          git hash-object tests/smoke_tests/run_ns2server.sh tests/smoke_tests/ns2_workshop.py scripts/run_ci_workshop_tests.py src/gamemodules/ns2server/main.py
+      - name: Free hosted runner disk as in original smoke lane
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/share/swift
+          sudo docker system prune -af || true
+          df -h /
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+          cache: pip
+      - name: Install pinned repository dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Match original smoke system dependencies
+        run: |
+          for apt_source in /etc/apt/sources.list.d/*; do
+            if sudo test -f "$apt_source" && sudo grep -qE 'packages\.microsoft\.com|azure-cli|microsoft-prod|dl\.google\.com|google-chrome' "$apt_source"; then
+              sudo rm -f "$apt_source"
+            fi
+          done
+          sudo dpkg --add-architecture i386
+          sudo apt-get update
+          sudo apt-get install -y screen lib32gcc-s1 lib32stdc++6 p7zip-full
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Run exact unchanged NS2 Workshop smoke
+        run: |
+          set -o pipefail
+          python3 scripts/run_ci_workshop_tests.py bash ./tests/smoke_tests/run_ns2server.sh 2>&1 | tee ns2-smoke.log
+          echo 'PASSED: tests/smoke_tests/run_ns2server.sh' > ns2-result.txt
+      - name: Capture bounded redacted logs after failure
+        if: failure()
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          roots=sorted(Path('/tmp').glob('ns2server-smoke-*'),key=lambda p:p.stat().st_mtime,reverse=True)[:1]
+          remaining=4*1024*1024
+          output=[]
+          for root in roots:
+              candidates=sorted({*root.glob('alphagsm-home/logs/*.log'),*root.glob('ns2server-server/logs/*'),*root.glob('ns2server-server/itns2server/*.log')})
+              for path in candidates[:20]:
+                  if not path.is_file() or path.suffix.lower() not in ('.log','.txt'): continue
+                  text=path.read_bytes()[-256*1024:].decode('utf-8','replace')
+                  text='\n'.join(text.splitlines()[-250:])
+                  text=text.replace('CHANGE_ME','[fixture-password-redacted]')
+                  text=re.sub(r'(?i)((?:password|passwd|token|secret|authorization)[\w -]*[=:]\s*)("[^"]*"|\S+)',r'\1[redacted]',text)
+                  block=f'\n=== {path.relative_to(root)} ===\n{text}\n'
+                  block=block[:remaining]; remaining-=len(block)
+                  output.append(block)
+                  if remaining<=0: break
+          body=''.join(output) or 'No matching application/runtime logs were left by the unchanged smoke.'
+          Path('ns2-failure-diagnostics.txt').write_text(body)
+          print(body)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ns2-unchanged-smoke-ad31
+          if-no-files-found: error
+          path: |
+            ns2-smoke.log
+            ns2-result.txt
+            ns2-failure-diagnostics.txt
