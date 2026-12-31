@@ -9,6 +9,8 @@ from types import SimpleNamespace
 
 import pytest
 
+pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="Frozen Flame lifecycle validation uses its Linux dedicated runtime")
+
 ROOT = Path(__file__).resolve().parents[2]
 PATH = ROOT / "tests/frozenflame_readiness.py"
 CUTOFF = 1_000_000_000_000
