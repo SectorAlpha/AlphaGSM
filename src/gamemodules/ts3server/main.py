@@ -178,7 +178,9 @@ def get_start_command(server):
         write_mariadb_parameter_file(server, mariadb_endpoint_host(server))
         command.extend(mariadb_command_arguments(server))
     migration_script = "ts3server_migrate.sh"
-    if os.path.isfile(os.path.join(server.data["dir"], migration_script)):
+    if server.data["exe_name"] == "ts3server" and os.path.isfile(
+        os.path.join(server.data["dir"], migration_script)
+    ):
         # TeamSpeak 3.15 ships this adapter for its new CLI and query defaults.
         command[:1] = ["./" + migration_script, "--run"]
     return command, server.data["dir"]

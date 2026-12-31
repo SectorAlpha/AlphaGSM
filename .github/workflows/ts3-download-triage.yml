@@ -84,3 +84,25 @@ jobs:
         with:
           name: ts3-lifecycle-${{ matrix.runtime }}
           path: ts3-lifecycle.xml
+  mariadb-lifecycle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      PYTHONPATH: .:src
+      ALPHAGSM_RUN_INTEGRATION: '1'
+      ALPHAGSM_WORK_DIR: /tmp/alphagsm-ts3-mariadb-work
+      ALPHAGSM_BACKEND_DOCKER_IMAGE_SERVICE_CONSOLE: alphagsm-service-console-runtime:ts3-candidate
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - run: pip install -r requirements.txt
+      - run: docker build --tag alphagsm-service-console-runtime:ts3-candidate docker/service-console
+      - name: Real managed MariaDB AlphaGSM lifecycle
+        run: pytest -v -s tests/integration_tests/test_ts3server_mariadb_acceptance.py --junit-xml=ts3-mariadb.xml -o junit_logging=all
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ts3-mariadb-lifecycle
+          path: ts3-mariadb.xml

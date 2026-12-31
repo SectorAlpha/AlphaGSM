@@ -1,3 +1,5 @@
+import pytest
+
 import gamemodules.ts3server as ts3server
 
 
@@ -125,8 +127,11 @@ def test_ts3_runtime_requirements_include_udp_and_tcp_ports(tmp_path):
     assert "network_mode" not in spec
 
 
-def test_mariadb_command_keeps_password_out_of_argv_and_joins_private_network(tmp_path):
+@pytest.mark.parametrize("modern", [False, True])
+def test_mariadb_command_keeps_password_out_of_argv_and_joins_private_network(tmp_path, modern):
     server = DummyServer("Voice One")
+    if modern:
+        (tmp_path / "ts3server_migrate.sh").write_text("")
     exe = tmp_path / "ts3server"
     exe.write_text("")
     server.data.update(
@@ -150,6 +155,9 @@ def test_mariadb_command_keeps_password_out_of_argv_and_joins_private_network(tm
     spec = ts3server.get_container_spec(server)
     parameter = (tmp_path / "ts3db_mariadb.ini").read_text()
 
+    assert cmd[:2] == (["./ts3server_migrate.sh", "--run"] if modern else ["./ts3server", "default_voice_port=9987"])
+    assert "dbsqlpath=sql/" in cmd
+    assert "dbsqlcreatepath=create_mariadb/" in cmd
     assert "dbplugin=ts3db_mariadb" in cmd
     assert "dbpluginparameter=ts3db_mariadb.ini" in cmd
     assert "licensepath=/srv/server" in cmd
