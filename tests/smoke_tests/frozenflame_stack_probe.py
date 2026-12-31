@@ -48,6 +48,21 @@ def symbol_identifier(symbol):
     return identifier if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_:.$~]{0,159}", identifier, re.ASCII) else None
 
 
+def module_tag(module_path, fixture):
+    """Release fixture identifiers only for the canonical executable file."""
+    path = Path(module_path)
+    try:
+        if path.is_absolute() and path.resolve(strict=True) == Path(fixture).resolve(strict=True) and path.is_file():
+            return "fixture"
+    except (OSError, RuntimeError):
+        pass
+    if path.name in {"steamclient.so", "libsteam_api.so"}:
+        return "steam"
+    if path.name in {"libc.so.6", "libpthread.so.0", "libstdc++.so.6", "libgcc_s.so.1", "ld-linux-x86-64.so.2"}:
+        return "system"
+    return "other"
+
+
 def save_inventory(install):
     """Count bounded local save metadata and known header only; omit names/content."""
     install = Path(install).resolve(strict=True)
@@ -152,12 +167,9 @@ def worker(debugger, lldb, control_path):
                 for index in range(min(thread.GetNumFrames(), 12)):
                     frame = thread.GetFrameAtIndex(index)
                     name = frame.GetFunctionName() or frame.GetSymbol().GetName()
-                    filename = frame.GetModule().GetFileSpec().GetFilename()
-                    tag = ("fixture" if filename == Path(config["exe"]).name
-                           else "steam" if filename in {"steamclient.so", "libsteam_api.so"}
-                           else "system" if filename in {"libc.so.6", "libpthread.so.0", "libstdc++.so.6",
-                                                         "libgcc_s.so.1", "ld-linux-x86-64.so.2"}
-                           else "other")
+                    file_spec = frame.GetModule().GetFileSpec()
+                    module_path = Path(file_spec.GetDirectory() or "") / (file_spec.GetFilename() or "")
+                    tag = module_tag(module_path, config["exe"])
                     categories.append(classify_symbol(name))
                     identifiers.append(symbol_identifier(name) if tag == "fixture" else None)
                     modules.append(tag)
