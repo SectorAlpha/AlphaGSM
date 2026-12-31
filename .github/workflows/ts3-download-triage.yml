@@ -38,3 +38,18 @@ jobs:
         with:
           name: official-teamspeak-html
           path: teamspeak-downloads.html
+  regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - run: pip install -r requirements.txt
+      - run: PYTHONPATH=.:src pytest -q tests/unit_tests/gamemodules/test_ts3server_module.py tests/unit_tests/gamemodules/test_ts3server_cov.py --junit-xml=ts3-unit.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ts3-regression
+          path: ts3-unit.xml

@@ -166,3 +166,40 @@ def test_mariadb_command_keeps_password_out_of_argv_and_joins_private_network(tm
     assert not any(argument == "-p" or argument.startswith("127.0.0.1:") or argument.startswith("0.0.0.0:") for argument in created)
     fresh = ts3server.managed_database_run_args(server, initialize=True)
     assert not any(argument.startswith("MYSQL_USER=") for argument in fresh)
+
+
+def test_resolve_teamspeak_download_preserves_advertised_archive(monkeypatch):
+    url = ('https://files.teamspeak-services.com/releases/server/3.15.0/'
+           'teamspeak3-server_linux_amd64-3.15.0.tar.gz')
+    monkeypatch.setattr(ts3server, '_read_download_page', lambda: f'<a href="{url}">Download</a>')
+
+    assert ts3server.resolve_teamspeak_download() == ('3.15.0', url)
+
+
+def test_ts3_configure_keeps_gzip_archive_name(tmp_path, monkeypatch):
+    server = DummyServer('tsalpha')
+    url = ('https://files.teamspeak-services.com/releases/server/3.15.0/'
+           'teamspeak3-server_linux_amd64-3.15.0.tar.gz')
+    monkeypatch.setattr(ts3server, 'resolve_teamspeak_download', lambda **_kw: ('3.15.0', url))
+
+    ts3server.configure(server, ask=False, dir=str(tmp_path))
+
+    assert server.data['download_name'] == 'teamspeak3-server_linux_amd64-3.15.0.tar.gz'
+
+
+def test_ts3_install_uses_gzip_extraction(tmp_path, monkeypatch):
+    server = DummyServer('tsalpha')
+    server.data.update({'dir': str(tmp_path / 'installed'), 'exe_name': 'ts3server',
+                        'url': 'https://example.com/ts3.tar.gz', 'download_name': 'ts3.tar.gz'})
+    extracted = tmp_path / 'download' / 'teamspeak3-server_linux_amd64'
+    extracted.mkdir(parents=True)
+    (extracted / 'ts3server').write_text('')
+    requests = []
+    def getpath(module, args):
+        requests.append((module, args))
+        return str(extracted.parent)
+    monkeypatch.setattr(ts3server.downloader, 'getpath', getpath)
+
+    ts3server.install(server)
+
+    assert requests == [('url', (server.data['url'], 'ts3.tar.gz', 'tar.gz'))]
