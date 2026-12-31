@@ -113,7 +113,7 @@ jobs:
           --no-binary=${{ matrix.os == 'windows-11-arm' && 'rfc3161-client' || matrix.os == 'macos-15-intel' && 'cryptography' || ':none:' }}
           -r requirements-release-trust.lock
       - name: Install pinned build dependencies
-        run: python -m pip install -r requirements-build.txt pytest==9.0.2 pytest-timeout==2.4.0
+        run: python -m pip install -r requirements-build.txt pytest==9.0.3 pytest-timeout==2.4.0
       - name: Verify platform process supervision and update transactions
         env:
           PYTHONPATH: .:src
