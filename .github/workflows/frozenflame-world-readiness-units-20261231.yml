@@ -8,7 +8,7 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 15
     env:
       PYTHONPATH: .:src
     steps:
@@ -23,13 +23,10 @@ jobs:
           python-version: '3.10'
       - name: Install the pinned test dependencies
         run: python -m pip install -r requirements.txt
-      - name: Verify fresh world readiness and existing lifecycle contracts
-        run: >-
-          python -m pytest -q tests/unit_tests/test_frozenflame_world_readiness.py
-          tests/unit_tests/gamemodules/test_frozenflameserver_cov.py
-          tests/unit_tests/test_ci_smoke_readiness.py
-          tests/unit_tests/test_integration_readiness_exit.py
-          --junitxml=frozen-world-unit-results.xml
+      - name: Retain the 10.00 lint gate
+        run: bash ./lint.sh
+      - name: Verify all unit tests including static lifecycle contracts
+        run: python -m pytest tests/unit_tests -n auto -m 'not native_windows' -q --junitxml=frozen-world-unit-results.xml
       - name: Retain readiness unit results
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
