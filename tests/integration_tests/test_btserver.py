@@ -54,7 +54,7 @@ def test_btserver_lifecycle(tmp_path, runtime_backend=None, workshop_fixture=Fal
     home_dir.mkdir()
     install_dir = tmp_path / "server"
     config_path = tmp_path / "alphagsm.conf"
-    server_name = ("itbt" + tmp_path.name.replace("_", "")[-8:])[:15]
+    server_name = ("itbt" + tmp_path.name[-8:])[:15]
     image = resolve_steamcmd_linux_runtime_image()
 
     write_config(

@@ -70,7 +70,7 @@ def test_stationeersserver_lifecycle(tmp_path, runtime_backend=None, workshop_fi
         assert (install_dir / "rocketstation_DedicatedServer.x86_64").is_file()
         (install_dir / "server.log").unlink(missing_ok=True)
     config_path = tmp_path / "alphagsm.conf"
-    server_name = ("itstation" + tmp_path.name.replace("_", "")[-7:])[:15]
+    server_name = ("itstation" + tmp_path.name[-7:])[:15]
 
     write_config(
         config_path,

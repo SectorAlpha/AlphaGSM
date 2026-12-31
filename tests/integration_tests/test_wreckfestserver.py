@@ -104,7 +104,7 @@ def _run_wreckfestserver_lifecycle(tmp_path, *, runtime_backend, workshop_fixtur
         assert install_dir.is_relative_to(work_root), "Reusable test install must be owned by this work root"
         assert (install_dir / "Wreckfest_x64.exe").is_file()
     config_path = tmp_path / "alphagsm.conf"
-    server_name = ("itwreck" + tmp_path.name.replace("_", "")[-8:])[:15]
+    server_name = ("itwreck" + tmp_path.name[-8:])[:15]
 
     write_config(
         config_path,
