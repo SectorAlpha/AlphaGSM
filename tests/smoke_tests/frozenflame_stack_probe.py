@@ -151,7 +151,7 @@ def save_inventory(install, *, include_classes=False):
                         pending.append((path, depth + 1))
                     continue
                 descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-                with os.fdopen(descriptor, "rb") as stream:
+                with os.fdopen(descriptor, "rb", buffering=0) as stream:
                     metadata = os.fstat(stream.fileno())
                     if not stat.S_ISREG(metadata.st_mode):
                         continue
