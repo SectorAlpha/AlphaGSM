@@ -33,8 +33,9 @@ def test_ts3server_mariadb_lifecycle(tmp_path):
     run_and_assert_ok(env, server_name, 'set', 'filetransferport', str(transfer))
     run_and_assert_ok(env, server_name, 'setup', '-n', str(voice), str(install))
     assert (install / 'ts3server_migrate.sh').is_file()
+    db_password = secrets.token_hex(24)
     for key, value in [('db_mode', 'mariadb'), ('db_name', 'ts3'),
-                       ('db_user', 'ts3'), ('db_password', secrets.token_hex(24))]:
+                       ('db_user', 'ts3'), ('db_password', db_password)]:
         run_and_assert_ok(env, server_name, 'set', key, value)
     try:
         run_and_assert_ok(env, server_name, 'start')
@@ -54,6 +55,17 @@ def test_ts3server_mariadb_lifecycle(tmp_path):
                                   'alphagsm-ts3-db-' + server_name],
                                  capture_output=True, text=True, check=True)
         assert running.stdout.strip() == 'true'
+        # Feed the fresh test password over stdin, never argv or logs.
+        database = subprocess.run(
+            ['docker', 'exec', '-i', 'alphagsm-ts3-db-' + server_name,
+             'sh', '-c', 'IFS= read -r MYSQL_PWD; export MYSQL_PWD; '
+             'exec mariadb --user=ts3 --database=ts3 --batch --skip-column-names '
+             '--execute="SELECT COUNT(*) FROM servers;"'],
+            input=db_password + '\n', capture_output=True, text=True, check=True,
+        )
+        count = int(database.stdout.strip())
+        print('Fresh managed MariaDB TeamSpeak servers rows:', count)
+        assert count > 0
         assert (install / 'ts3db_mariadb.ini').stat().st_mode & 0o777 == 0o600
         run_and_assert_ok(env, server_name, 'stop')
         wait_for_udp_closed('127.0.0.1', voice, 90)
