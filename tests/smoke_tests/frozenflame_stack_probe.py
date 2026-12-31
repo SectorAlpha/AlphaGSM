@@ -8,8 +8,10 @@ import json
 from itertools import islice
 import os
 from pathlib import Path
+import re
 import select
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -36,6 +38,52 @@ def classify_symbol(symbol):
         if any(needle in symbol for needle in needles):
             return category
     return "unknown"
+
+
+def symbol_identifier(symbol):
+    """Allow a bounded compiletime identifier, never parameters/addresses/paths."""
+    if not isinstance(symbol, str):
+        return None
+    identifier = symbol.partition("(")[0]
+    return identifier if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_:.$~]{0,159}", identifier, re.ASCII) else None
+
+
+def save_inventory(install):
+    """Count bounded local save metadata and known header only; omit names/content."""
+    install = Path(install).resolve(strict=True)
+    root = install / "FrozenFlame/Saved/SaveGames"
+    result = {"files": 0, "bytes": 0, "unreal_headers": 0}
+    if root.is_symlink() or not root.resolve().is_relative_to(install) or not root.is_dir():
+        return result
+    pending, examined = [(root, 0)], 0
+    while pending and examined < 256 and result["files"] < 64:
+        directory, depth = pending.pop()
+        try:
+            entries = list(islice(directory.iterdir(), 256 - examined))
+        except OSError:
+            continue
+        for path in entries:
+            examined += 1
+            try:
+                if path.is_symlink() or not path.resolve().is_relative_to(root):
+                    continue
+                if path.is_dir():
+                    if depth < 2:
+                        pending.append((path, depth + 1))
+                    continue
+                descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+                with os.fdopen(descriptor, "rb") as stream:
+                    metadata = os.fstat(stream.fileno())
+                    if not stat.S_ISREG(metadata.st_mode):
+                        continue
+                    result["files"] += 1
+                    result["bytes"] += metadata.st_size
+                    result["unreal_headers"] += stream.read(4) == b"GVAS"
+                if result["files"] >= 64:
+                    return result
+            except OSError:
+                continue
+    return result
 
 
 def read_record(path):
@@ -100,9 +148,21 @@ def worker(debugger, lldb, control_path):
                 break
         for role, thread in selected:
             if thread.IsValid():
-                categories = [classify_symbol(thread.GetFrameAtIndex(index).GetFunctionName())
-                              for index in range(min(thread.GetNumFrames(), 12))]
-                result["frames"].append({"role": role, "categories": categories})
+                categories, identifiers, modules = [], [], []
+                for index in range(min(thread.GetNumFrames(), 12)):
+                    frame = thread.GetFrameAtIndex(index)
+                    name = frame.GetFunctionName() or frame.GetSymbol().GetName()
+                    filename = frame.GetModule().GetFileSpec().GetFilename()
+                    tag = ("fixture" if filename == Path(config["exe"]).name
+                           else "steam" if filename in {"steamclient.so", "libsteam_api.so"}
+                           else "system" if filename in {"libc.so.6", "libpthread.so.0", "libstdc++.so.6",
+                                                         "libgcc_s.so.1", "ld-linux-x86-64.so.2"}
+                           else "other")
+                    categories.append(classify_symbol(name))
+                    identifiers.append(symbol_identifier(name) if tag == "fixture" else None)
+                    modules.append(tag)
+                result["frames"].append({"role": role, "categories": categories,
+                                         "identifiers": identifiers, "modules": modules})
         result["status"] = "observed"
     except Exception:
         result["status"] = "unavailable"
@@ -160,7 +220,10 @@ def run_probe(pid, executable, uid, timeout=10, stall=False):
                         if row.get("role") in {"main", "game"}:
                             result["frames"].append({"role": row["role"], "categories":
                                 [category if category in CATEGORIES else "unknown"
-                                 for category in row.get("categories", [])[:12]]})
+                                 for category in row.get("categories", [])[:12]],
+                                "identifiers": [symbol_identifier(name) for name in row.get("identifiers", [])[:12]],
+                                "modules": [tag if tag in {"fixture", "steam", "system"} else "other"
+                                            for tag in row.get("modules", [])[:12]]})
             except (OSError, ValueError, KeyError, TypeError):
                 pass
     finally:
@@ -203,7 +266,9 @@ def main():
     if len(candidates) != 1:
         print(json.dumps({"status": "no-unique-owned-fixture"}), flush=True)
         return
-    print(json.dumps(run_probe(candidates[0], expected, uid)), flush=True)
+    result = run_probe(candidates[0], expected, uid)
+    result["save_inventory"] = save_inventory(install)
+    print(json.dumps(result), flush=True)
 
 
 if __name__ == "__main__":

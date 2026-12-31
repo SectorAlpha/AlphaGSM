@@ -47,6 +47,7 @@ int main(int argc, char **argv) {
                 assert result["timed_out"] is forced_timeout
                 if not forced_timeout:
                     assert any(frame == "timer-wait" for row in result["frames"] for frame in row["categories"])
+                    assert "main" in result["frames"][0]["identifiers"], "Owned fixture symbols were not observed"
                 before = int(counter.read_text())
                 time.sleep(.2)
                 assert int(counter.read_text()) > before, "Fixture did not continue after detach"
@@ -60,6 +61,7 @@ int main(int argc, char **argv) {
             print(json.dumps({"exact_install_cli": result}), flush=True)
             assert result["attached"] and result["resume_verified"]
             assert not result["timed_out"]
+            assert result["save_inventory"] == {"files": 0, "bytes": 0, "unreal_headers": 0}
             environment["SUDO_UID"] = str(os.getuid() + 1)
             rejected = subprocess.run([sys.executable, str(probe_path), str(root)],
                                       env=environment, check=True, capture_output=True, text=True, timeout=5)
