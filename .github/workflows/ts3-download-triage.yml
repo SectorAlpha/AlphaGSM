@@ -34,10 +34,32 @@ jobs:
           match=re.search(r'releases/server/([0-9]+(?:\.[0-9]+)+)/teamspeak3-server_linux_amd64',page)
           print('CURRENT_RESOLVER_VERSION',match.group(1) if match else None)
           PY
+      - name: Inspect vendor migration defaults from advertised archive
+        run: |
+          python3 - <<'PY_VENDOR'
+          import io, pathlib, re, tarfile, urllib.request
+          page = pathlib.Path('teamspeak-downloads.html').read_text()
+          url = re.search(r'(https://files\.teamspeak-services\.com/releases/server/([0-9]+(?:\.[0-9]+)+)/teamspeak3-server_linux_amd64-\2\.tar\.(?:gz|bz2))', page).group(1)
+          with urllib.request.urlopen(url, timeout=60) as response:
+              payload = response.read()
+          with tarfile.open(fileobj=io.BytesIO(payload), mode='r:*') as archive:
+              for member in archive.getmembers():
+                  if member.name.endswith(('ts3server_migrate.py', 'ts3server_migrate.sh')):
+                      text = archive.extractfile(member).read().decode('utf-8')
+                      pathlib.Path(member.name.rsplit('/',1)[-1]).write_text(text)
+                      lines = text.splitlines()
+                      matching = {i for i,line in enumerate(lines) if any(key in line.lower() for key in ('query', 'dbsqlcreatepath', 'legacy', 'ts3server', 'execv'))}
+                      context = sorted({j for i in matching for j in range(max(0,i-2),min(len(lines),i+3))})
+                      print('VENDOR_SOURCE', member.name)
+                      for i in context: print(f'{i+1}: {lines[i]}')
+          PY_VENDOR
       - uses: actions/upload-artifact@v4
         with:
           name: official-teamspeak-html
-          path: teamspeak-downloads.html
+          path: |
+            teamspeak-downloads.html
+            ts3server_migrate.py
+            ts3server_migrate.sh
   regression:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
