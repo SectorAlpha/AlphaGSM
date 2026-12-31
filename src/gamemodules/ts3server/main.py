@@ -6,6 +6,7 @@ import re
 import shutil
 import subprocess
 import time
+import urllib.parse
 import urllib.request
 
 import downloader
@@ -20,7 +21,7 @@ from utils.gamemodules import common as gamemodule_common
 TEAMSPEAK_DOWNLOADS_PAGE = "https://teamspeak.com/en/downloads"
 TEAMSPEAK_URL_TEMPLATE = (
     "https://files.teamspeak-services.com/releases/server/%s/"
-    "teamspeak3-server_linux_amd64-%s.tar.bz2"
+    "teamspeak3-server_linux_amd64-%s.%s"
 )
 TEAMSPEAK_USER_AGENT = "AlphaGSM/1.0 (+https://github.com/SectorAlpha/AlphaGSM)"
 MANAGED_DB_IMAGE = "mariadb:11.5"
@@ -58,13 +59,19 @@ def resolve_teamspeak_download(version=None):
     """Resolve the TeamSpeak 3 Linux server tarball URL."""
 
     if version not in (None, "", "latest"):
-        return version, TEAMSPEAK_URL_TEMPLATE % (version, version)
+        release = re.match(r"([0-9]+)\.([0-9]+)", str(version))
+        modern = release is not None and tuple(map(int, release.groups())) >= (3, 15)
+        archive_type = "tar.gz" if modern else "tar.bz2"
+        return version, TEAMSPEAK_URL_TEMPLATE % (version, version, archive_type)
     page = _read_download_page()
-    match = re.search(r"releases/server/([0-9]+(?:\.[0-9]+)+)/teamspeak3-server_linux_amd64", page)
+    match = re.search(
+        r"(https://files\.teamspeak-services\.com/releases/server/"
+        r"([0-9]+(?:\.[0-9]+)+)/teamspeak3-server_linux_amd64-\2\.tar\.(?:bz2|gz))",
+        page,
+    )
     if match is None:
         raise ServerError("Unable to locate the latest TeamSpeak 3 server version")
-    version = match.group(1)
-    return version, TEAMSPEAK_URL_TEMPLATE % (version, version)
+    return match.group(2), match.group(1)
 
 
 def _sync_tree(source, target):
@@ -105,7 +112,8 @@ def configure(server, ask, port=None, dir=None, *, version=None, url=None, exe_n
         version, url = resolve_teamspeak_download(version=version)
     server.data["version"] = version
     server.data["url"] = url
-    server.data["download_name"] = "teamspeak3-server_linux_amd64-%s.tar.bz2" % (version,)
+    archive_name = os.path.basename(urllib.parse.urlsplit(url).path)
+    server.data["download_name"] = archive_name
     server.data.setdefault("queryport", "10011")
     server.data.setdefault("filetransferport", "30033")
     server.data.setdefault("license_accepted", True)
@@ -144,8 +152,9 @@ def install(server):
         or server.data["current_url"] != server.data["url"]
         or not os.path.isfile(exe_path)
     ):
+        archive_type = "tar.gz" if server.data["download_name"].endswith(".tar.gz") else "tar.bz2"
         downloadpath = downloader.getpath(
-            "url", (server.data["url"], server.data["download_name"], "tar.bz2")
+            "url", (server.data["url"], server.data["download_name"], archive_type)
         )
         _sync_tree(_resolve_archive_root(downloadpath), server.data["dir"])
         server.data["current_url"] = server.data["url"]
@@ -168,6 +177,10 @@ def get_start_command(server):
     if _uses_mariadb(server):
         write_mariadb_parameter_file(server, mariadb_endpoint_host(server))
         command.extend(mariadb_command_arguments(server))
+    migration_script = "ts3server_migrate.sh"
+    if os.path.isfile(os.path.join(server.data["dir"], migration_script)):
+        # TeamSpeak 3.15 ships this adapter for its new CLI and query defaults.
+        command[:1] = ["./" + migration_script, "--run"]
     return command, server.data["dir"]
 
 
