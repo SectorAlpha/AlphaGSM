@@ -1,4 +1,4 @@
-name: Frozen Flame documented launch comparison
+name: Frozen Flame save-class baseline comparison
 on:
   push:
     branches: [codex/merge-verifier-20261230]
@@ -16,10 +16,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - label: url-default
-            revision: c148907517413cedbefe1e22315e88b98b728c22
-          - label: named-url
-            revision: 7379245b8aa6a380d72bee90dede93b138947def
+          - label: stock-client
+            revision: 66d89d8da4ea752ee3bbce5c37c96678b8b17704
+            sdk: ''
+          - label: managed-client
+            revision: 66d89d8da4ea752ee3bbce5c37c96678b8b17704
+            sdk: managed-client
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
@@ -57,7 +59,10 @@ jobs:
           tests/unit_tests/test_frozenflame_query_wire_diagnostics.py
           tests/unit_tests/test_frozenflame_passive_greeting.py
           tests/unit_tests/test_frozenflame_native_profile.py
+          tests/unit_tests/test_frozenflame_stack_probe.py
           tests/unit_tests/test_smoke_failure_propagation.py
+      - name: Prove the owned-fixture CLI before the game
+        run: sudo -n /usr/bin/python3 tests/unit_tests/test_frozenflame_stack_runtime.py
       - name: Install the same system prerequisites
         run: |
           for apt_source in /etc/apt/sources.list.d/*; do
@@ -74,7 +79,8 @@ jobs:
           java-version: '25'
       - name: Repeat the unchanged Frozen Flame smoke scenario
         env:
-          ALPHAGSM_FROZENFLAME_SDK_TRIAL: managed-client
+          ALPHAGSM_FROZENFLAME_SDK_TRIAL: ${{ matrix.sdk }}
+          ALPHAGSM_FROZENFLAME_SAVE_TRIAL: '1'
         run: |
           set +e
           python3 scripts/run_ci_workshop_tests.py bash ./tests/smoke_tests/run_frozenflameserver.sh
