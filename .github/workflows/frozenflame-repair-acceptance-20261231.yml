@@ -50,7 +50,6 @@ jobs:
       ALPHAGSM_RUN_INTEGRATION: '1'
       ALPHAGSM_RUN_STEAMCMD: '1'
       ALPHAGSM_TEST_RUNTIME_BACKEND: ${{ matrix.backend }}
-      ALPHAGSM_WORK_DIR: ${{ runner.temp }}/alphagsm-frozen-work
       ALPHAGSM_BACKEND_DOCKER_IMAGE_STEAMCMD_LINUX: ghcr.io/sectoralpha/alphagsm-steamcmd-linux-runtime:71ebd84ab53a
       ALPHAGSM_GITHUB_TOKEN: ${{ github.token }}
     steps:
@@ -89,6 +88,8 @@ jobs:
           docker pull "$ALPHAGSM_BACKEND_DOCKER_IMAGE_STEAMCMD_LINUX"
           docker image inspect "$ALPHAGSM_BACKEND_DOCKER_IMAGE_STEAMCMD_LINUX" --format '{{json .RepoDigests}}'
       - name: Run real create setup start readiness status query info and stop
+        env:
+          ALPHAGSM_WORK_DIR: ${{ runner.temp }}/alphagsm-frozen-work
         run: >-
           python scripts/run_ci_workshop_tests.py python -m pytest -v
           tests/integration_tests/test_frozenflameserver.py
