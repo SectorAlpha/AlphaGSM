@@ -7,9 +7,11 @@ import json
 import os
 import re
 from pathlib import Path
+import socket
 import subprocess
 import sys
 import tempfile
+import time
 
 
 MAX_BYTES = 8192
@@ -27,6 +29,18 @@ PORT_SWITCHES = {"-port", "-queryport"}
 STEAM_LIBRARIES = {"steamclient.so", "libsteam_api.so"}
 STEAMCLIENT_MARKER = b"SteamClient023"
 CANONICAL_A2S_INFO = b"\xff\xff\xff\xffTSource Engine Query\x00"
+NATIVE_GAME_EXECUTABLE = "FrozenFlame/Binaries/Linux/FrozenFlameServer-Linux-Shipping"
+PASSIVE_GREETING_SECONDS = 2.0
+MAX_GREETING_BYTES = 4096
+GREETING_TEXT_FIELDS = {
+    "name": "server_name", "ServerName": "server_name", "server_name": "server_name",
+    "MetaGameServerName": "server_name", "map": "map", "MapName": "map",
+    "world": "world", "WorldName": "world", "version": "version", "Version": "version",
+}
+GREETING_COUNT_FIELDS = {
+    "players": "players", "PlayerCount": "players",
+    "max_players": "max_players", "MaxPlayers": "max_players",
+}
 
 
 def ci_game_home():
@@ -360,6 +374,139 @@ def collect_a2s_evidence(processes, proc_root="/proc"):
     return rows
 
 
+def passive_game_port(processes, install, proc_root, deadline):
+    """Recheck exact executable, net namespace, argv and an already-owned listening inode."""
+    try:
+        install = Path(install).resolve(strict=True)
+        expected = (install / NATIVE_GAME_EXECUTABLE).resolve(strict=True)
+        if not expected.is_relative_to(install) or not expected.is_file():
+            return None
+        local_namespace = (Path(proc_root) / "self/ns/net").stat()
+    except (OSError, RuntimeError):
+        return None
+    for row in processes[:MAX_PROCESSES]:
+        if time.monotonic() >= deadline:
+            break
+        port = row.get("arguments", {}).get("ports", {}).get("-port")
+        pid = row.get("pid")
+        if (row.get("executable") != NATIVE_GAME_EXECUTABLE or type(pid) is not int or pid <= 0
+                or type(port) is not int or not 0 < port <= 65535):
+            continue
+        def matching_listener(sock):
+            return (sock.get("protocol") == "tcp" and sock.get("local_port") == port
+                    and sock.get("state") == "0A" and sock.get("family") == "ipv4"
+                    and sock.get("bind_category") in {"any", "loopback"})
+        inodes = {sock.get("inode") for sock in row.get("sockets", [])[:MAX_SOCKETS]
+                  if matching_listener(sock) and type(sock.get("inode")) is int and sock["inode"] > 0}
+        if not inodes:
+            continue
+        process = Path(proc_root) / str(pid)
+        try:
+            if (process / "exe").resolve(strict=True) != expected:
+                continue
+            namespace = (process / "ns/net").stat()
+            if (namespace.st_dev, namespace.st_ino) != (local_namespace.st_dev, local_namespace.st_ino):
+                continue
+            if collect_safe_arguments(process).get("ports", {}).get("-port") != port:
+                continue
+            if any(matching_listener(sock) and sock["inode"] in inodes
+                   for sock in collect_owned_sockets(process)):
+                return port
+        except (OSError, RuntimeError):
+            continue
+    return None
+
+
+def unique_greeting_object(pairs):
+    """Ambiguous duplicate JSON fields must never become diagnostic metadata."""
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate field")
+        result[key] = value
+    return result
+
+
+def reject_greeting_constant(_value):
+    """Reject non-JSON NaN/Infinity extensions without preserving their input."""
+    raise ValueError("non-JSON constant")
+
+
+def classify_passive_greeting(data):
+    """Recognize only complete plain JSON; never infer a request or a length-prefix protocol."""
+    result = {"byte_count": len(data), "framing": "unrecognized", "type": "unknown"}
+    if len(data) >= MAX_GREETING_BYTES:
+        return {**result, "type": "byte-limit"}
+    if data.lstrip()[:1] not in {b"{", b"["}:
+        return result
+    try:
+        decoded = json.loads(data.decode("utf-8"), object_pairs_hook=unique_greeting_object,
+                             parse_constant=reject_greeting_constant)
+    except (UnicodeError, ValueError, RecursionError):
+        return result
+    result.update(framing="plain-json", type="json-object" if isinstance(decoded, dict) else "json-array")
+    if not isinstance(decoded, dict):
+        return result
+    metadata = {}
+    for key, field in GREETING_TEXT_FIELDS.items():
+        value = decoded.get(key)
+        if (not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}", value)
+                or ".." in value or re.search(r"password|passwd|secret|token|authorization|credential|cookie|bearer|api.?key",
+                                             value, re.IGNORECASE)
+                or re.search(r"\b\d{1,3}(?:\.\d{1,3}){3}\b", value)):
+            continue
+        if field == "version" and not re.fullmatch(r"\d{1,4}(?:\.\d{1,4}){1,3}(?:[-+][A-Za-z0-9._-]{1,24})?", value):
+            continue
+        metadata[field] = value
+    for key, field in GREETING_COUNT_FIELDS.items():
+        value = decoded.get(key)
+        if type(value) is int and 0 <= value <= 65535:
+            metadata[field] = value
+    if metadata:
+        result["metadata"] = metadata
+    return result
+
+
+def collect_passive_game_greeting(processes, install, proc_root="/proc"):
+    """One localhost connection, no application writes, <=2 seconds and <=4096 received bytes.
+
+    A greeting, absent greeting, or JSON metadata is evidence only, never a health assertion.
+    """
+    deadline = time.monotonic() + PASSIVE_GREETING_SECONDS
+    empty = {"byte_count": 0, "framing": "none", "type": "not-attempted"}
+    port = passive_game_port(processes, install, proc_root, deadline)
+    remaining = deadline - time.monotonic()
+    if port is None or remaining <= 0:
+        return empty
+    data = bytearray()
+    stage = "connection-unavailable"
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as connection:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return empty
+            connection.settimeout(remaining)
+            connection.connect(("127.0.0.1", port))
+            stage = "receive-unavailable"
+            while len(data) < MAX_GREETING_BYTES:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                connection.settimeout(remaining)
+                packet = connection.recv(MAX_GREETING_BYTES - len(data))
+                if not packet:
+                    break
+                data.extend(packet)
+    except TimeoutError:
+        if stage == "connection-unavailable":
+            return {**empty, "type": stage}
+    except OSError:
+        return {"byte_count": len(data), "framing": "unrecognized" if data else "none", "type": stage}
+    if not data:
+        return {**empty, "type": "no-passive-greeting"}
+    return classify_passive_greeting(bytes(data))
+
+
 def collect_process_state(install, proc_root="/proc", game_home=None):
     """Read matching child identity and allowlisted evidence; never arbitrary argv or environment."""
     install = Path(install).resolve()
@@ -408,7 +555,9 @@ def collect_command(command):
 
 
 def main():
-    repo, server, config, install = sys.argv[1:]
+    arguments = sys.argv[1:]
+    passive_greeting = arguments[-1:] == ["--passive-game-greeting"]
+    repo, server, config, install = arguments[:-1] if passive_greeting else arguments
     sys.path.insert(0, repo)
     sys.path.insert(0, str(Path(repo) / "src"))
     os.environ["ALPHAGSM_CONFIG_LOCATION"] = config
@@ -419,6 +568,8 @@ def main():
     report = {"engine_logs": collect_engine_logs(install, game_home=game_home),
               "processes": collect_process_state(install, game_home=game_home), "commands": {}}
     report["direct_steam_queries"] = collect_a2s_evidence(report["processes"])
+    if passive_greeting:
+        report["passive_game_greeting"] = collect_passive_game_greeting(report["processes"], install)
     candidates = [("bundled/" + name, Path(install) / "FrozenFlame/Binaries/Linux" / name)
                   for name in sorted(STEAM_LIBRARIES)]
     if game_home is not None:

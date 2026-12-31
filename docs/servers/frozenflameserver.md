@@ -148,3 +148,13 @@ consumed a request. When an owned query socket has no observed IPv4 bind compati
 with loopback, the diagnostic records that fact and skips the localhost probe;
 it does not guess or query a different address. Readiness and its deadline remain
 unchanged.
+
+After the smoke readiness check has failed, its diagnostic invocation opts into
+`--passive-game-greeting`. It rechecks the native executable, configured game port,
+network namespace and owned IPv4 listener before opening one localhost connection.
+It sends no application bytes and shares a two-second deadline across connection
+and receive, capped at 4096 bytes. Output contains only byte count, framing/type
+and narrowly allowlisted plain-JSON game metadata; unknown payloads and errors are
+not echoed. No request or length-prefix protocol is assumed. No greeting means
+only that no passive greeting arrived; any response remains diagnostic evidence.
+The smoke result stays failed regardless of this diagnostic's outcome.
