@@ -166,3 +166,42 @@ def test_save_class_inventory_is_header_only_and_has_no_filenames(tmp_path):
     (root / "private-world.sav").write_bytes(data)
     result = probe.save_inventory(tmp_path, include_classes=True)
     assert result == {"files": 1, "bytes": len(data), "unreal_headers": 1, "classes": {"FSaveGameWorld": 1}}
+
+
+def test_inventory_does_not_prefetch_save_properties_at_the_file_descriptor(tmp_path, monkeypatch):
+    import io
+    probe = load_probe()
+    root = tmp_path / "FrozenFlame/Saved/SaveGames"
+    root.mkdir(parents=True)
+    header = synthetic_save_header()
+    (root / "world.sav").write_bytes(header + b"PRIVATE-WORLD-PROPERTY-CONTENTS")
+    physical_positions = []
+
+    class RecordingRaw(io.RawIOBase):
+        def __init__(self, descriptor, mode):
+            self.raw = io.FileIO(descriptor, mode=mode, closefd=True)
+        def readable(self):
+            return True
+        def seekable(self):
+            return True
+        def fileno(self):
+            return self.raw.fileno()
+        def seek(self, *args):
+            return self.raw.seek(*args)
+        def tell(self):
+            return self.raw.tell()
+        def readinto(self, buffer):
+            count = self.raw.readinto(buffer)
+            physical_positions.append(self.raw.tell())
+            return count
+        def close(self):
+            self.raw.close()
+            super().close()
+
+    def recording_open(descriptor, mode="rb", buffering=-1):
+        raw = RecordingRaw(descriptor, mode)
+        return raw if buffering == 0 else io.BufferedReader(raw)
+
+    monkeypatch.setattr(probe.os, "fdopen", recording_open)
+    assert probe.save_inventory(tmp_path, include_classes=True)["classes"] == {"FSaveGameWorld": 1}
+    assert physical_positions and max(physical_positions) == len(header)
