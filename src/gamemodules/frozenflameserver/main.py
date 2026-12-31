@@ -93,6 +93,8 @@ def get_start_command(server):
     return (
         [
             "./" + server.data["exe_name"],
+            # Isolated comparison with the documented default URL option.
+            "?MaxPlayers=10",
             *dynamic_args,
             "-log",
             # Epic's documented pair exposes Unreal logs in the managed console.
