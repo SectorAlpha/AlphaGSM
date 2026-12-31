@@ -7,6 +7,7 @@ Historical detail lives in git history. Keep this file focused on release-facing
  high-level milestones.
 
 2026-12-31
+- CI: preserve complete random suffixes in Conan lifecycle server names so parametrized Docker checks use valid, distinct names.
 - TeamSpeak 3: follow the published archive format and launch 3.15 through its bundled argument adapter, while preserving custom executable overrides.
 - CI: wait for Frozen Flame's fresh, stable world save when startup logs are silent, retaining lifecycle status, query, info and shutdown checks.
 - CI: allow up to 20 minutes for progressing hosted Ubuntu TF2 runner preparation downloads, while keeping the 60-minute job budget and real built-executable game acceptance required.
