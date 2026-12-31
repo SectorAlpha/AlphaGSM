@@ -125,3 +125,43 @@ def test_module_identifiers_require_exact_file_not_same_basename(tmp_path):
     assert probe.module_tag(expected, expected) == "fixture"
     assert probe.module_tag(other, expected) == "other"
     assert probe.module_tag(tmp_path / "missing/fixture", expected) == "other"
+
+
+def synthetic_save_header(class_name="/Script/FrozenFlame.FSaveGameWorld", *, version=3, wide=False, count=1):
+    import struct
+    def string(value, utf16=False):
+        raw = value.encode("utf-16-le" if utf16 else "ascii")
+        units = len(raw) // 2 if utf16 else len(raw)
+        return struct.pack("<i", -(units + 1) if utf16 else units + 1) + raw + (b"\0\0" if utf16 else b"\0")
+    package = struct.pack("<I", 522) + (struct.pack("<I", 1008) if version == 3 else b"")
+    return (b"GVAS" + struct.pack("<I", version) + package + struct.pack("<HHHI", 5, 4, 0, 0)
+            + string("++UE5+Release-5.4") + struct.pack("<II", 3, count)
+            + b"\0" * (20 * min(count, 256)) + string(class_name, wide))
+
+
+@pytest.mark.parametrize("version,wide", [(2, False), (3, False), (3, True)])
+def test_only_compiled_frozen_save_class_is_read_without_property_payload(version, wide):
+    import io
+    probe = load_probe()
+    header = synthetic_save_header(version=version, wide=wide)
+    stream = io.BytesIO(header + b"PRIVATE-WORLD-PROPERTY-CONTENTS")
+    assert probe.read_save_class(stream) == "FSaveGameWorld"
+    assert stream.tell() == len(header), "Property payload must not be read"
+
+
+@pytest.mark.parametrize("data", [b"", b"GVAS", b"not a save", synthetic_save_header(version=9),
+    synthetic_save_header(count=257), synthetic_save_header(class_name="/Script/Private.UserName"),
+    synthetic_save_header(class_name="/Script/FrozenFlame." + "x" * 200), synthetic_save_header()[:-3]])
+def test_invalid_or_unrelated_save_header_has_no_class_output(data):
+    import io
+    assert load_probe().read_save_class(io.BytesIO(data)) is None
+
+
+def test_save_class_inventory_is_header_only_and_has_no_filenames(tmp_path):
+    probe = load_probe()
+    root = tmp_path / "FrozenFlame/Saved/SaveGames"
+    root.mkdir(parents=True)
+    data = synthetic_save_header() + b"PRIVATE-WORLD-PROPERTY-CONTENTS"
+    (root / "private-world.sav").write_bytes(data)
+    result = probe.save_inventory(tmp_path, include_classes=True)
+    assert result == {"files": 1, "bytes": len(data), "unreal_headers": 1, "classes": {"FSaveGameWorld": 1}}
