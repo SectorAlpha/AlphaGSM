@@ -1,6 +1,7 @@
 """Bounded, redacted evidence for a Frozen Flame smoke readiness failure."""
 
 import hashlib
+import ipaddress
 from itertools import islice
 import json
 import os
@@ -16,6 +17,7 @@ MAX_LOGS = 4
 MAX_PROCESSES = 32
 COMMAND_TIMEOUT = 10
 MAX_A2S_TARGETS = 2
+MAX_WIRE_EVENTS = 8
 DEFAULT_QUERY_PORT = 27015
 MAX_SOCKETS = 32
 MAX_LIBRARIES = 4
@@ -24,6 +26,7 @@ LOGGING_SWITCHES = {"-log", "-stdout", "-fullstdoutlogoutput"}
 PORT_SWITCHES = {"-port", "-queryport"}
 STEAM_LIBRARIES = {"steamclient.so", "libsteam_api.so"}
 STEAMCLIENT_MARKER = b"SteamClient023"
+CANONICAL_A2S_INFO = b"\xff\xff\xff\xffTSource Engine Query\x00"
 
 
 def ci_game_home():
@@ -98,6 +101,19 @@ def collect_safe_arguments(process):
     return result
 
 
+def bind_identity(address, protocol):
+    """Reduce a Linux local address to family/scope without publishing the address."""
+    family = "ipv6" if protocol.endswith("6") else "ipv4"
+    expected = 32 if family == "ipv6" else 8
+    if not re.fullmatch(r"[0-9a-fA-F]{" + str(expected) + "}", address):
+        return {"family": family, "bind_category": "unknown"}
+    packed = b"".join(int(address[index:index + 8], 16).to_bytes(4, sys.byteorder)
+                      for index in range(0, expected, 8))
+    parsed = ipaddress.ip_address(packed)
+    category = "any" if parsed.is_unspecified else "loopback" if parsed.is_loopback else "other"
+    return {"family": family, "bind_category": category}
+
+
 def collect_owned_sockets(process):
     """Join this child's socket FDs to its network namespace; omit remote endpoints."""
     inodes = set()
@@ -124,11 +140,18 @@ def collect_owned_sockets(process):
             fields = line.split()
             if len(fields) < 10 or fields[9] not in inodes or not re.fullmatch(r"[0-9a-fA-F]{2}", fields[3]):
                 continue
-            port = fields[1].rsplit(":", 1)[-1]
+            address, _, port = fields[1].rpartition(":")
             if not re.fullmatch(r"[0-9a-fA-F]{1,4}", port):
                 continue
-            rows.append({"protocol": protocol, "inode": int(fields[9]),
-                         "local_port": int(port, 16), "state": fields[3].upper()})
+            row = {"protocol": protocol, "inode": int(fields[9]),
+                   "local_port": int(port, 16), "state": fields[3].upper(),
+                   **bind_identity(address, protocol)}
+            if re.fullmatch(r"[0-9a-fA-F]{1,16}:[0-9a-fA-F]{1,16}", fields[4]):
+                tx_queue, rx_queue = fields[4].split(":")
+                row.update(tx_queue_bytes=int(tx_queue, 16), rx_queue_bytes=int(rx_queue, 16))
+            if protocol.startswith("udp") and len(fields) > 12 and re.fullmatch(r"[0-9]{1,20}", fields[12]):
+                row["drops"] = int(fields[12])
+            rows.append(row)
             if len(rows) >= MAX_SOCKETS:
                 return rows
     return rows
@@ -203,9 +226,91 @@ def collect_mapped_libraries(process, install, game_home=None):
     return [library_identity(path, install, game_home) for path in sorted(paths)]
 
 
-def collect_a2s_evidence(processes):
+class WireSocket:
+    """Observe bounded framing metadata while forwarding the original socket operations."""
+
+    def __init__(self, native, trace):
+        self.native, self.trace = native, trace
+
+    def __getattr__(self, name):
+        return getattr(self.native, name)
+
+    def __enter__(self):
+        self.native.__enter__()
+        return self
+
+    def __exit__(self, *args):
+        return self.native.__exit__(*args)
+
+    def event(self, direction, packet, kind):
+        events = self.trace["events"]
+        if len(events) < MAX_WIRE_EVENTS:
+            events.append({"direction": direction, "length": min(len(packet), 65535), "kind": kind})
+        else:
+            self.trace["events_omitted"] = min(self.trace.get("events_omitted", 0) + 1, 65535)
+
+    def sendto(self, packet, address):
+        if packet == CANONICAL_A2S_INFO:
+            kind, stage = "canonical-info-request", "initial-reply"
+        elif len(packet) == len(CANONICAL_A2S_INFO) + 4 and packet.startswith(CANONICAL_A2S_INFO):
+            kind, stage = "canonical-challenge-request", "challenge-reply"
+        else:
+            kind, stage = "noncanonical-request", "unknown-reply"
+        self.trace["stage"] = stage
+        result = self.native.sendto(packet, address)
+        self.event("send", packet, kind)
+        return result
+
+    def recv(self, size):
+        try:
+            packet = self.native.recv(size)
+        except TimeoutError:
+            self.trace["timeout_stage"] = self.trace["stage"]
+            raise
+        if packet[:4] == b"\xff\xff\xff\xff":
+            kind = {b"A": "challenge", b"I": "info"}.get(packet[4:5], "simple-other")
+        else:
+            kind = "split" if packet[:4] == b"\xfe\xff\xff\xff" else "unknown"
+        self.event("receive", packet, kind)
+        return packet
+
+
+class WireSocketModule:
+    """Replace only the diagnostic query module's socket binding, never the global socket API."""
+
+    def __init__(self, native, trace):
+        self.native, self.trace = native, trace
+
+    def __getattr__(self, name):
+        return getattr(self.native, name)
+
+    def socket(self, *args, **kwargs):
+        return WireSocket(self.native.socket(*args, **kwargs), self.trace)
+
+
+def query_socket_snapshot(processes, port, proc_root):
+    """Recheck only known native-child UDP inodes; queue bytes are not packet totals."""
+    rows = []
+    for process in processes[:MAX_PROCESSES]:
+        if (process.get("executable") != "FrozenFlame/Binaries/Linux/FrozenFlameServer-Linux-Shipping"
+                or type(process.get("pid")) is not int or process["pid"] <= 0):
+            continue
+        expected = {sock.get("inode") for sock in process.get("sockets", [])
+                    if sock.get("protocol") in {"udp", "udp6"} and sock.get("local_port") == port}
+        if not expected:
+            continue
+        for sock in collect_owned_sockets(Path(proc_root) / str(process["pid"])):
+            if (sock["inode"] in expected and sock["protocol"] in {"udp", "udp6"}
+                    and sock["local_port"] == port):
+                rows.append({"pid": process["pid"], **sock})
+                if len(rows) >= MAX_SOCKETS:
+                    return rows
+    return rows
+
+
+def collect_a2s_evidence(processes, proc_root="/proc"):
     """Try the documented Steam query port directly, without TCP fallback or raw packet output."""
-    from utils.query import QueryError, a2s_info, parse_a2s_info  # pylint: disable=import-outside-toplevel
+    import utils.query as query  # pylint: disable=import-outside-toplevel
 
     ports = sorted({row.get("arguments", {}).get("ports", {}).get("-queryport")
                     for row in processes} - {None})[:MAX_A2S_TARGETS]
@@ -218,18 +323,40 @@ def collect_a2s_evidence(processes):
         ports = ports[:MAX_A2S_TARGETS - 1] + [DEFAULT_QUERY_PORT]
     rows = []
     for port in ports:
+        before = query_socket_snapshot(processes, port, proc_root)
+        row = {"port": port, "query_sockets_before": before}
+        trace = {"events": [], "stage": "not-started"}
+        row["wire"] = trace
+        native_socket_module = query.socket
         try:
-            packet = a2s_info("127.0.0.1", port, timeout=2.0)
-            parsed = parse_a2s_info(packet)
-            if parsed is None:
-                rows.append({"port": port, "error": "Malformed A2S_INFO response"})
+            observed = before or [sock for process in processes[:MAX_PROCESSES]
+                                  if process.get("executable") ==
+                                  "FrozenFlame/Binaries/Linux/FrozenFlameServer-Linux-Shipping"
+                                  for sock in process.get("sockets", [])[:MAX_SOCKETS]
+                                  if sock.get("protocol") in {"udp", "udp6"} and sock.get("local_port") == port
+                                  and sock.get("family") in {"ipv4", "ipv6"}]
+            if observed and not any(sock["family"] == "ipv4" and sock["bind_category"] in {"any", "loopback"}
+                                    for sock in observed):
+                row["probe_skipped"] = "owned query bind is not observed IPv4 loopback-compatible"
                 continue
-            rows.append({"port": port, "protocol": "a2s", "response": {
+            query.socket = WireSocketModule(native_socket_module, trace)
+            packet = query.a2s_info("127.0.0.1", port, timeout=2.0)
+            parsed = query.parse_a2s_info(packet)
+            if parsed is None:
+                row["error"] = "Malformed A2S_INFO response"
+                continue
+            row.update(protocol="a2s", response={
                 key: value[:128] if isinstance(value, str) else value
                 for key, value in parsed.items()
-                if key in {"name", "map", "folder", "appid", "players", "max_players", "bots"}}})
-        except QueryError as exc:
-            rows.append({"port": port, "error": str(exc)[:256]})
+                if key in {"name", "map", "folder", "appid", "players", "max_players", "bots"}})
+        except query.QueryError as exc:
+            row["error"] = str(exc)[:256]
+            if "deadline" in str(exc).lower() or isinstance(exc.__cause__, TimeoutError):
+                trace.setdefault("timeout_stage", trace["stage"])
+        finally:
+            query.socket = native_socket_module
+            row["query_sockets_after"] = query_socket_snapshot(processes, port, proc_root)
+            rows.append(row)
     return rows
 
 

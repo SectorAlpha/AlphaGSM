@@ -7,6 +7,7 @@ Historical detail lives in git history. Keep this file focused on release-facing
  high-level milestones.
 
 2026-12-30
+- CI investigation: Frozen Flame direct Steam queries report bounded request/framing stages and child-owned bind scope plus socket queue/drop snapshots, without exposing addresses, challenge tokens or payloads.
 - CI investigation: add an explicit opt-in, reversible Frozen Flame game-local SDK trial in a disposable Linux Actions install, retaining bounded mapping/query evidence and the original library; it does not change production SDK selection or readiness.
 - CI diagnostics: Frozen Flame failures report only allowlisted launch flags/ports, child-owned socket states, scoped game log tails and Steam SDK library identities, with a direct Steam query that never falls back to TCP.
 - Frozen Flame: candidate Unreal stdout logging flags expose engine output to the managed console; live compatibility remains under CI investigation. Failure diagnostics also identify executables, wait state and the selected backend.

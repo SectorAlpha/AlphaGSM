@@ -137,3 +137,14 @@ evidence on readiness success or failure. Neither TCP connectivity nor an SDK
 string marker proves engine readiness. The marker is bounded string-presence
 evidence, not proof an interface can be instantiated. This trial is confined to
 the disposable CI install and is not a production repair or an operator command.
+
+The direct-query observation records only canonical request classification/length,
+response framing classification/length, and which response stage timed out. It
+forwards the existing A2S exchange and challenge handling unchanged; no challenge
+token or datagram payload is published. Child-owned query sockets are sampled
+before and after for IPv4/IPv6 family, any/loopback/other bind category, queue byte
+counts and drops. Queue snapshots are not packet totals and do not prove a game
+consumed a request. When an owned query socket has no observed IPv4 bind compatible
+with loopback, the diagnostic records that fact and skips the localhost probe;
+it does not guess or query a different address. Readiness and its deadline remain
+unchanged.

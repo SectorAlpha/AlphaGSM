@@ -129,8 +129,10 @@ def test_socket_evidence_requires_child_inode_and_excludes_remote_data(tmp_path)
         "header\n0: 00000000:5629 remote-private:4444 07 0:0 00:0 0 1001 0 124\n")
 
     assert diagnostics.collect_owned_sockets(tmp_path) == [
-        {"protocol": "tcp", "inode": 123, "local_port": 22056, "state": "0A"},
-        {"protocol": "udp", "inode": 124, "local_port": 22057, "state": "07"}]
+        {"protocol": "tcp", "inode": 123, "local_port": 22056, "state": "0A",
+         "family": "ipv4", "bind_category": "loopback", "tx_queue_bytes": 0, "rx_queue_bytes": 0},
+        {"protocol": "udp", "inode": 124, "local_port": 22057, "state": "07",
+         "family": "ipv4", "bind_category": "any", "tx_queue_bytes": 0, "rx_queue_bytes": 0}]
     (tmp_path / "net/tcp").write_text("header\n" + "".join(
         f"{index}: 0100007F:{index + 1:04X} ignored 0A 0:0 00:0 0 1001 0 123\n"
         for index in range(diagnostics.MAX_SOCKETS + 10)))
@@ -226,6 +228,9 @@ def test_direct_steam_query_never_falls_back_to_a_tcp_connect(monkeypatch, respo
     rows = diagnostics.collect_a2s_evidence([{"arguments": {"ports": {"-queryport": 22057}}}])
 
     assert observed == [("127.0.0.1", 22057, 2.0)]
+    assert rows[0].pop("wire") == {"events": [], "stage": "not-started"}
+    assert rows[0].pop("query_sockets_before") == []
+    assert rows[0].pop("query_sockets_after") == []
     assert rows == ([{"port": 22057, "protocol": "a2s", "response": {"map": "Arcana", "players": 0}}]
                     if responds else [{"port": 22057, "error": "A2S timeout"}])
 
