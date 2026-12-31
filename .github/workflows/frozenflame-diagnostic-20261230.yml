@@ -23,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 56e2bb1dc6bc0676ce4976d83917db8f2453716c
+          ref: ea06f71a3b6491af05c7d895eb32c475c5046a42
           persist-credentials: false
       - name: Record exact diagnostic source
         run: git rev-parse HEAD
