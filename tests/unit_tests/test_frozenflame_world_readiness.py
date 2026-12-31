@@ -149,3 +149,102 @@ def test_inventory_is_bounded(tmp_path):
     for index in range(100):
         save(tmp_path, f"world-{index}.sav")
     assert len(module.world_save_snapshot(tmp_path, CUTOFF)) <= 64
+
+
+@pytest.fixture
+def lifecycle(tmp_path, monkeypatch):
+    import importlib
+    import json
+    import subprocess
+    helpers = importlib.import_module("tests.integration_tests.conftest")
+    monkeypatch.setitem(sys.modules, "conftest", helpers)
+    fixture = ROOT / "tests/integration_tests/test_frozenflameserver.py"
+    spec = importlib.util.spec_from_file_location("frozen_world_lifecycle", fixture)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    for hook in ("require_integration_opt_in", "require_steamcmd_opt_in", "require_command_for_runtime", "write_config"):
+        monkeypatch.setattr(module, hook, lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(module, "alphagsm_env", lambda _path: {})
+    monkeypatch.setattr(module, "pick_free_tcp_port", lambda: 28000)
+    calls, state = [], {"fail_world": False}
+    def run(_env, _server, command, *args, **_kwargs):
+        calls.append(command)
+        output = (json.dumps({"protocol": "tcp", "port": 28000, "latency_ms": 1})
+                  if command == "info" and args == ("--json",)
+                  else "Server port is open" if command in {"query", "info"} else "ok")
+        return subprocess.CompletedProcess([command], 0, output, "")
+    def world(install, after_ns, timeout):
+        calls.append("world")
+        assert install == tmp_path / "server" and after_ns == CUTOFF and timeout == 600
+        if state["fail_world"]:
+            raise TimeoutError("Frozen Flame WorldSaveGame timeout")
+    def timestamp():
+        calls.append("timestamp")
+        return CUTOFF
+    monkeypatch.setattr(module, "time", SimpleNamespace(time_ns=timestamp), raising=False)
+    monkeypatch.setattr(module, "wait_for_fresh_world_save", world, raising=False)
+    monkeypatch.setattr(module, "wait_for_runtime_log_marker", lambda *_args: pytest.fail("Log-only readiness must not be used"), raising=False)
+    monkeypatch.setattr(module, "_dump_alphagsm_runtime_logs", lambda *_args: calls.append("diagnostics"), raising=False)
+    monkeypatch.setattr(module, "run_alphagsm", run)
+    monkeypatch.setattr(module, "run_and_assert_ok", run)
+    monkeypatch.setattr(module, "wait_for_tcp_open", lambda *_args, **_kwargs: calls.append("tcp-open"))
+    monkeypatch.setattr(module, "wait_for_tcp_closed", lambda *_args, **_kwargs: calls.append("closed"))
+    return module, calls, state
+
+
+def test_lifecycle_uses_prestart_cutoff_and_preserves_all_operational_checks(lifecycle, tmp_path):
+    module, calls, _state = lifecycle
+    module.test_frozenflameserver_lifecycle(tmp_path)
+    assert calls.index("timestamp") < calls.index("start") < calls.index("world") < calls.index("status")
+    assert calls.index("world") < calls.index("query") and calls.count("info") == 2
+    assert calls[-2:] == ["stop", "closed"]
+
+
+def test_world_timeout_cannot_pass_via_tcp_and_still_collects_logs_and_stops(lifecycle, tmp_path):
+    module, calls, state = lifecycle
+    state["fail_world"] = True
+    with pytest.raises(TimeoutError, match="WorldSaveGame"):
+        module.test_frozenflameserver_lifecycle(tmp_path)
+    assert "query" not in calls and "tcp-open" not in calls
+    assert "diagnostics" in calls and calls[-1] == "stop"
+
+
+def test_smoke_uses_world_deadline_and_keeps_runtime_cleanup():
+    script = (ROOT / "tests/smoke_tests/run_frozenflameserver.sh").read_text()
+    assert "tests/frozenflame_readiness.py" in script
+    assert script.index("STARTED_AFTER_NS=") < script.index('run_alphagsm "$SERVER_NAME" start')
+    assert '"$STARTED_AFTER_NS" "$START_TIMEOUT_SECONDS"' in script
+    assert 'wait_for_ready "$LOG_PATH"' not in script
+    assert 'run_stop_or_skip "$SERVER_NAME"' in script and 'trap cleanup EXIT' in script
+
+
+def test_snapshot_never_reads_past_header_at_the_file_descriptor(tmp_path, monkeypatch):
+    module = readiness()
+    target = save(tmp_path, payload=b"PRIVATE-WORLD-PROPERTY-CONTENTS")
+    physical_positions = []
+    class RecordingRaw(io.RawIOBase):
+        def __init__(self, descriptor, mode):
+            self.raw = io.FileIO(descriptor, mode=mode, closefd=True)
+        def readable(self):
+            return True
+        def seekable(self):
+            return True
+        def fileno(self):
+            return self.raw.fileno()
+        def seek(self, *args):
+            return self.raw.seek(*args)
+        def tell(self):
+            return self.raw.tell()
+        def readinto(self, buffer):
+            count = self.raw.readinto(buffer)
+            physical_positions.append(self.raw.tell())
+            return count
+        def close(self):
+            self.raw.close()
+            super().close()
+    def recording_open(descriptor, mode="rb", buffering=-1):
+        raw = RecordingRaw(descriptor, mode)
+        return raw if buffering == 0 else io.BufferedReader(raw)
+    monkeypatch.setattr(module.os, "fdopen", recording_open)
+    assert module.world_save_snapshot(tmp_path, CUTOFF)
+    assert physical_positions and max(physical_positions) == len(header()) < target.stat().st_size
