@@ -93,6 +93,8 @@ def get_start_command(server):
     return (
         [
             "./" + server.data["exe_name"],
+            # Isolated official-launch comparison; this fixture name is not a product default.
+            '-MetaGameServerName="AlphaGSM CI"',
             *dynamic_args,
             "-log",
             # Epic's documented pair exposes Unreal logs in the managed console.
