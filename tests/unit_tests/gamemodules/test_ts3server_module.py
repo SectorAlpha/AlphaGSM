@@ -203,3 +203,26 @@ def test_ts3_install_uses_gzip_extraction(tmp_path, monkeypatch):
     ts3server.install(server)
 
     assert requests == [('url', (server.data['url'], 'ts3.tar.gz', 'tar.gz'))]
+
+
+def test_resolve_teamspeak_download_explicit_modern_version_uses_gzip():
+    version, url = ts3server.resolve_teamspeak_download('3.15.0')
+    assert version == '3.15.0'
+    assert url.endswith('/3.15.0/teamspeak3-server_linux_amd64-3.15.0.tar.gz')
+
+
+def test_ts3_start_uses_bundled_legacy_argument_migration(tmp_path):
+    server = DummyServer('tsalpha')
+    (tmp_path / 'ts3server').write_text('')
+    (tmp_path / 'ts3server_migrate.sh').write_text('')
+    server.data.update({'dir': str(tmp_path), 'exe_name': 'ts3server',
+                        'port': 9987, 'queryport': 10011, 'filetransferport': 30033,
+                        'license_accepted': True})
+
+    command, cwd = ts3server.get_start_command(server)
+
+    assert command[:2] == ['./ts3server_migrate.sh', '--run']
+    assert 'default_voice_port=9987' in command
+    assert 'query_port=10011' in command
+    assert 'license_accepted=1' in command
+    assert cwd == str(tmp_path)
