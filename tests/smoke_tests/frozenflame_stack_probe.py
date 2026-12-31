@@ -5,6 +5,7 @@ limits LLDB to main/GameThread frames and verifies detach/resume, including time
 Raw debugger output, arguments, addresses, source paths and memory are discarded.
 """
 import json
+from itertools import islice
 import os
 from pathlib import Path
 import select
@@ -185,12 +186,24 @@ def run_probe(pid, executable, uid, timeout=10, stall=False):
 def main():
     if os.environ.get("GITHUB_ACTIONS") != "true" or os.geteuid() != 0:
         raise SystemExit("This probe is limited to the disposable GitHub fixture")
-    pid, install = int(sys.argv[1]), Path(sys.argv[2]).resolve(strict=True)
+    install = Path(sys.argv[1]).resolve(strict=True)
     expected = (install / NATIVE_EXE).resolve(strict=True)
     if not expected.is_relative_to(install):
         raise SystemExit("Invalid native fixture path")
     uid = int(os.environ["SUDO_UID"])
-    print(json.dumps(run_probe(pid, expected, uid)), flush=True)
+    candidates = []
+    for process in islice(Path("/proc").iterdir(), 4096):
+        if process.name.isascii() and process.name.isdecimal():
+            try:
+                pid = int(process.name)
+                identity(pid, expected, uid)
+                candidates.append(pid)
+            except (OSError, ValueError, KeyError, IndexError):
+                continue
+    if len(candidates) != 1:
+        print(json.dumps({"status": "no-unique-owned-fixture"}), flush=True)
+        return
+    print(json.dumps(run_probe(candidates[0], expected, uid)), flush=True)
 
 
 if __name__ == "__main__":
