@@ -1,0 +1,40 @@
+name: TeamSpeak download triage
+on:
+  push:
+    branches: [codex/merge-verify-ts3-20261231]
+permissions:
+  contents: read
+jobs:
+  download-diagnostic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Capture official HTML and selected URLs
+        run: |
+          python3 - <<'PY'
+          import re, urllib.request, urllib.error, pathlib
+          from html.parser import HTMLParser
+          page_url='https://teamspeak.com/en/downloads'
+          req=urllib.request.Request(page_url,headers={'User-Agent':'AlphaGSM/1.0 (+https://github.com/SectorAlpha/AlphaGSM)'})
+          with urllib.request.urlopen(req,timeout=60) as r:
+              page=r.read().decode('utf-8'); print('page',r.status,r.url)
+          pathlib.Path('teamspeak-downloads.html').write_text(page)
+          for m in re.finditer(r'.{0,180}teamspeak3-server_linux_amd64.{0,180}',page): print('MATCH',m.group())
+          class Links(HTMLParser):
+              def handle_starttag(self,tag,attrs):
+                  if tag=='a':
+                      href=dict(attrs).get('href','')
+                      if 'teamspeak3-server_linux_amd64' in href:
+                          print('ANCHOR',repr(href))
+                          try:
+                              with urllib.request.urlopen(urllib.request.Request(href,method='HEAD'),timeout=60) as r: print('HEAD',r.status,r.url,r.headers.get('Content-Length'))
+                          except Exception as exc: print('HEAD_ERROR',type(exc).__name__,str(exc))
+          Links().feed(page)
+          match=re.search(r'releases/server/([0-9]+(?:\.[0-9]+)+)/teamspeak3-server_linux_amd64',page)
+          print('CURRENT_RESOLVER_VERSION',match.group(1) if match else None)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: official-teamspeak-html
+          path: teamspeak-downloads.html
