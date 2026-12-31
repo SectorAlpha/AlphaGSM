@@ -75,9 +75,14 @@ echo "Using port: $PORT"
 run_create_or_skip_disabled "$SERVER_NAME" create frozenflameserver
 run_setup_or_skip_steamcmd "$SERVER_NAME" setup -n "$PORT" "$INSTALL_DIR"
 
+STARTED_AFTER_NS="$("$PYTHON_BIN" -c 'import time; print(time.time_ns())')"
 run_alphagsm "$SERVER_NAME" start
 SERVER_STARTED=1
-wait_for_ready "$LOG_PATH" "$START_TIMEOUT_SECONDS"
+if ! "$PYTHON_BIN" "$REPO_ROOT/tests/frozenflame_readiness.py" "$INSTALL_DIR" "$STARTED_AFTER_NS" "$START_TIMEOUT_SECONDS"; then
+  capture_runtime_diagnostics "$SERVER_NAME"
+  capture_application_logs "$LOG_PATH"
+  exit 1
+fi
 run_alphagsm "$SERVER_NAME" status
 run_stop_or_skip "$SERVER_NAME"
 SERVER_STARTED=0
