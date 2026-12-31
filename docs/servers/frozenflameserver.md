@@ -158,3 +158,11 @@ and narrowly allowlisted plain-JSON game metadata; unknown payloads and errors a
 not echoed. No request or length-prefix protocol is assumed. No greeting means
 only that no passive greeting arrived; any response remains diagnostic evidence.
 The smoke result stays failed regardless of this diagnostic's outcome.
+
+The same failure branch opts into `--native-profile`: two read-only procfs samples
+one second apart, with executable, user and process start-time revalidation. It
+reports numeric CPU and main-thread context-switch deltas, approximate memory,
+and at most 64 threads reduced to fixed role, state and wait categories. Original
+thread names, paths and raw records are omitted. LLDB availability is recorded,
+but no debugger is executed or attached and no process is signalled. Activity or
+inactivity is diagnostic evidence, not a readiness criterion.

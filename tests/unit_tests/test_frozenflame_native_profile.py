@@ -154,6 +154,6 @@ def test_thread_reads_and_output_are_bounded(monkeypatch, fixture):
 
 def test_native_observation_is_only_opted_into_after_the_failed_gate():
     script = (REPO_ROOT / "tests/smoke_tests/run_frozenflameserver.sh").read_text()
-    failure, remainder = script.split('if ! wait_for_ready "$LOG_PATH" "$START_TIMEOUT_SECONDS"; then', 1)[1].split("fi", 1)
+    failure, remainder = script.split('if ! wait_for_ready "$LOG_PATH" "$START_TIMEOUT_SECONDS"; then', 1)[1].split("\nfi", 1)
     assert "--native-profile" in failure and "exit 1" in failure
     assert "--native-profile" not in remainder

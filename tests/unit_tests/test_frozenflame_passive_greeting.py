@@ -221,7 +221,7 @@ def test_only_fresh_exact_native_child_listener_may_be_connected(monkeypatch, ow
 
 def test_failure_diagnostic_is_explicitly_opt_in_after_readiness_failure():
     script = (REPO_ROOT / "tests/smoke_tests/run_frozenflameserver.sh").read_text()
-    failure, remainder = script.split('if ! wait_for_ready "$LOG_PATH" "$START_TIMEOUT_SECONDS"; then', 1)[1].split("fi", 1)
+    failure, remainder = script.split('if ! wait_for_ready "$LOG_PATH" "$START_TIMEOUT_SECONDS"; then', 1)[1].split("\nfi", 1)
     assert '--passive-game-greeting' in failure
     assert 'exit 1' in failure
     assert '--passive-game-greeting' not in remainder

@@ -7,6 +7,7 @@ import json
 import os
 import re
 from pathlib import Path
+import shutil
 import socket
 import subprocess
 import sys
@@ -41,6 +42,7 @@ GREETING_COUNT_FIELDS = {
     "players": "players", "PlayerCount": "players",
     "max_players": "max_players", "MaxPlayers": "max_players",
 }
+MAX_NATIVE_THREADS = 64
 
 
 def ci_game_home():
@@ -507,6 +509,132 @@ def collect_passive_game_greeting(processes, install, proc_root="/proc"):
     return classify_passive_greeting(bytes(data))
 
 
+def native_profile_text(path):
+    """Read only a bounded procfs record; never return its text as report data."""
+    with path.open("rb") as handle:
+        data = handle.read(MAX_BYTES + 1)
+    if len(data) > MAX_BYTES:
+        raise ValueError("oversized procfs record")
+    return data.decode("utf-8", errors="replace")
+
+
+def native_profile_number(text):
+    """Accept bounded unsigned kernel counters, excluding arbitrary input text."""
+    if not text.isascii() or not text.isdecimal() or len(text) > 20:
+        raise ValueError("invalid procfs counter")
+    value = int(text)
+    if value >= 2**64:
+        raise ValueError("oversized procfs counter")
+    return value
+
+
+def native_profile_stat(path, pid):
+    """Parse numeric stat fields even when the process name contains parentheses."""
+    head, separator, tail = native_profile_text(path).rpartition(")")
+    prefix = f"{pid} ("
+    fields = tail.split()
+    if not separator or not head.startswith(prefix) or len(fields) < 20:
+        raise ValueError("invalid procfs stat")
+    return {"start": native_profile_number(fields[19]),
+            "cpu": native_profile_number(fields[11]) + native_profile_number(fields[12]),
+            "state": {"R": "runnable", "S": "sleeping", "D": "io-wait", "Z": "zombie",
+                      "T": "stopped", "t": "traced", "I": "idle"}.get(fields[0], "other"),
+            "role": "game" if head[len(prefix):] == "GameThread" else "worker"}
+
+
+def native_profile_snapshot(pid, install, proc_root):
+    """Revalidate fixture identity and keep only numeric process/thread observations."""
+    process = Path(proc_root) / str(pid)
+    install = Path(install).resolve(strict=True)
+    expected = (install / NATIVE_GAME_EXECUTABLE).resolve(strict=True)
+    if (not expected.is_relative_to(install) or not expected.is_file()
+            or (process / "exe").resolve(strict=True) != expected):
+        raise ValueError("different native executable")
+    wanted = {"Uid", "VmRSS", "VmHWM", "VmSwap", "Threads",
+              "voluntary_ctxt_switches", "nonvoluntary_ctxt_switches"}
+    status = {}
+    for line in native_profile_text(process / "status").splitlines():
+        key, separator, value = line.partition(":")
+        if separator and key in wanted:
+            status[key] = value.split()
+    if len(status.get("Uid", [])) != 4 or any(
+            native_profile_number(value) != os.getuid() for value in status["Uid"]):
+        raise ValueError("different native user")
+    if any(status[source][1:] != ["kB"] for source in ("VmRSS", "VmHWM", "VmSwap")):
+        raise ValueError("invalid procfs memory units")
+    stat = native_profile_stat(process / "stat", pid)
+    stat["memory"] = {key: native_profile_number(status[source][0]) for key, source in
+                      (("rss", "VmRSS"), ("high_water", "VmHWM"), ("swap", "VmSwap"))}
+    stat["count"] = native_profile_number(status["Threads"][0])
+    stat["switches"] = {key: native_profile_number(status[source][0]) for key, source in
+                        (("voluntary", "voluntary_ctxt_switches"),
+                         ("involuntary", "nonvoluntary_ctxt_switches"))}
+    threads = {}
+    candidates = list(islice((process / "task").iterdir(), MAX_NATIVE_THREADS + 1))
+    for thread in candidates[:MAX_NATIVE_THREADS]:
+        if not thread.name.isascii() or not thread.name.isdecimal():
+            continue
+        try:
+            item = native_profile_stat(thread / "stat", int(thread.name))
+            item["role"] = "main" if thread.name == str(pid) else item["role"]
+            wait = native_profile_text(thread / "wchan").strip()
+            item["wait"] = ("timer" if wait.startswith(("hrtimer", "do_nanosleep", "clock_nanosleep"))
+                            else "futex" if wait.startswith("futex")
+                            else "poll" if wait.startswith(("poll", "ep_poll", "do_epoll"))
+                            else "unobserved" if wait == "0" else "other")
+            threads[int(thread.name)] = item
+        except (OSError, ValueError, RuntimeError):
+            continue
+    stat.update(threads=threads, limit_reached=len(candidates) > MAX_NATIVE_THREADS)
+    return stat
+
+
+def collect_native_profile(processes, install, proc_root="/proc"):
+    """Observe two read-only samples after failure; no process signals or debugger attachment."""
+    pid, before = None, None
+    for row in processes[:MAX_PROCESSES]:
+        candidate = row.get("pid")
+        if (row.get("executable") != NATIVE_GAME_EXECUTABLE or type(candidate) is not int
+                or not 0 < candidate < 2**31):
+            continue
+        try:
+            before = native_profile_snapshot(candidate, install, proc_root)
+            pid = candidate
+            break
+        except (OSError, ValueError, RuntimeError, KeyError, IndexError):
+            continue
+    if before is None:
+        return {"status": "unavailable"}
+    started = time.monotonic()
+    time.sleep(1.0)
+    try:
+        after = native_profile_snapshot(pid, install, proc_root)
+        if before["start"] != after["start"]:
+            return {"status": "process-changed"}
+    except (OSError, ValueError, RuntimeError, KeyError, IndexError):
+        return {"status": "process-changed"}
+    cpu = after["cpu"] - before["cpu"]
+    switches = {key: value - before["switches"][key] for key, value in after["switches"].items()}
+    if cpu < 0 or any(value < 0 for value in switches.values()):
+        return {"status": "counter-reset"}
+    roles, states, waits = {}, {}, {}
+    for tid, thread in after["threads"].items():
+        states[thread["state"]] = states.get(thread["state"], 0) + 1
+        waits[thread["wait"]] = waits.get(thread["wait"], 0) + 1
+        old = before["threads"].get(tid)
+        if old is not None and old["start"] == thread["start"] and thread["cpu"] >= old["cpu"]:
+            role = thread["role"]
+            roles[role] = roles.get(role, 0) + thread["cpu"] - old["cpu"]
+    return {"status": "observed", "interval_ms": round((time.monotonic() - started) * 1000),
+            "cpu_ticks_delta": cpu, "ticks_per_second": os.sysconf("SC_CLK_TCK"),
+            "main_context_switch_delta": switches, "memory_kib": after["memory"],
+            "thread_count": after["count"],
+            "threads": {"sampled": len(after["threads"]), "state_counts": states, "wait_counts": waits,
+                        "cpu_ticks_delta_by_role": roles,
+                        "limit_reached": before["limit_reached"] or after["limit_reached"]},
+            "debugger": {"lldb18_available": shutil.which("lldb-18") is not None, "stack": "not-collected"}}
+
+
 def collect_process_state(install, proc_root="/proc", game_home=None):
     """Read matching child identity and allowlisted evidence; never arbitrary argv or environment."""
     install = Path(install).resolve()
@@ -556,8 +684,10 @@ def collect_command(command):
 
 def main():
     arguments = sys.argv[1:]
-    passive_greeting = arguments[-1:] == ["--passive-game-greeting"]
-    repo, server, config, install = arguments[:-1] if passive_greeting else arguments
+    flags = set()
+    while arguments and arguments[-1] in {"--passive-game-greeting", "--native-profile"}:
+        flags.add(arguments.pop())
+    repo, server, config, install = arguments
     sys.path.insert(0, repo)
     sys.path.insert(0, str(Path(repo) / "src"))
     os.environ["ALPHAGSM_CONFIG_LOCATION"] = config
@@ -568,8 +698,10 @@ def main():
     report = {"engine_logs": collect_engine_logs(install, game_home=game_home),
               "processes": collect_process_state(install, game_home=game_home), "commands": {}}
     report["direct_steam_queries"] = collect_a2s_evidence(report["processes"])
-    if passive_greeting:
+    if "--passive-game-greeting" in flags:
         report["passive_game_greeting"] = collect_passive_game_greeting(report["processes"], install)
+    if "--native-profile" in flags:
+        report["native_profile"] = collect_native_profile(report["processes"], install)
     candidates = [("bundled/" + name, Path(install) / "FrozenFlame/Binaries/Linux" / name)
                   for name in sorted(STEAM_LIBRARIES)]
     if game_home is not None:
