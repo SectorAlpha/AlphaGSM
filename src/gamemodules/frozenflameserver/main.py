@@ -93,6 +93,8 @@ def get_start_command(server):
     return (
         [
             "./" + server.data["exe_name"],
+            # Isolated comparison with the documented default URL option.
+            "?MaxPlayers=10",
             # Isolated official-launch comparison; this fixture name is not a product default.
             '-MetaGameServerName="AlphaGSM CI"',
             *dynamic_args,

@@ -7,6 +7,7 @@ Historical detail lives in git history. Keep this file focused on release-facing
  high-level milestones.
 
 2026-12-31
+- CI investigation: named-url fixture uses the documented MaxPlayers=10 URL option; existing readiness, SDK selection and protocol diagnostics are unchanged.
 - CI investigation: compare the documented named-server launch against the same Frozen Flame fixture, changing only its public metadata-name argument; readiness and SDK-trial settings remain unchanged.
 - CI investigation: sample bounded native CPU, main-thread context-switch, memory and thread-state counters after Frozen Flame readiness fails; recheck executable, user and process start time, without signals or debugger attachment.
 - CI investigation: after Frozen Flame readiness has failed, an opt-in receive-only localhost greeting diagnostic records bounded framing and allowlisted JSON game metadata from a rechecked native-child game listener; it sends no application bytes and never changes the failed result.
