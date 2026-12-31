@@ -226,3 +226,18 @@ def test_ts3_start_uses_bundled_legacy_argument_migration(tmp_path):
     assert 'query_port=10011' in command
     assert 'license_accepted=1' in command
     assert cwd == str(tmp_path)
+
+
+def test_ts3_start_preserves_custom_executable_with_migration_script(tmp_path):
+    server = DummyServer('tsalpha')
+    (tmp_path / 'custom-ts3server').write_text('')
+    (tmp_path / 'ts3server_migrate.sh').write_text('')
+    server.data.update({'dir': str(tmp_path), 'exe_name': 'custom-ts3server',
+                        'port': 9987, 'queryport': 10011, 'filetransferport': 30033,
+                        'license_accepted': True})
+
+    command, cwd = ts3server.get_start_command(server)
+
+    assert command[0] == './custom-ts3server'
+    assert 'default_voice_port=9987' in command
+    assert cwd == str(tmp_path)
