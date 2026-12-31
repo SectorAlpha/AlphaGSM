@@ -151,7 +151,8 @@ def test_only_compiled_frozen_save_class_is_read_without_property_payload(versio
 
 @pytest.mark.parametrize("data", [b"", b"GVAS", b"not a save", synthetic_save_header(version=9),
     synthetic_save_header(count=257), synthetic_save_header(class_name="/Script/Private.UserName"),
-    synthetic_save_header(class_name="/Script/FrozenFlame." + "x" * 200), synthetic_save_header()[:-3]])
+    synthetic_save_header(class_name="/Script/FrozenFlame." + "x" * 200), synthetic_save_header()[:-3],
+    synthetic_save_header(class_name="/Game/FrozenFlame/../Private.UserName")])
 def test_invalid_or_unrelated_save_header_has_no_class_output(data):
     import io
     assert load_probe().read_save_class(io.BytesIO(data)) is None

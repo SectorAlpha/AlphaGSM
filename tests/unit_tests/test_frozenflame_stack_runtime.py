@@ -62,6 +62,9 @@ int main(int argc, char **argv) {
             assert result["attached"] and result["resume_verified"]
             assert not result["timed_out"]
             assert result["save_inventory"] == {"files": 0, "bytes": 0, "unreal_headers": 0}
+            metadata = subprocess.run([sys.executable, str(probe_path), "--save-metadata", str(root)],
+                                      env=environment, check=True, capture_output=True, text=True, timeout=5)
+            assert json.loads(metadata.stdout) == {"files": 0, "bytes": 0, "unreal_headers": 0, "classes": {}}
             environment["SUDO_UID"] = str(os.getuid() + 1)
             rejected = subprocess.run([sys.executable, str(probe_path), str(root)],
                                       env=environment, check=True, capture_output=True, text=True, timeout=5)

@@ -12,6 +12,7 @@ import re
 import select
 import signal
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -63,11 +64,74 @@ def module_tag(module_path, fixture):
     return "other"
 
 
-def save_inventory(install):
+def read_save_class(stream):
+    """Read only the bounded GVAS v2/v3 header, stopping before save properties.
+
+    Header field layout corroborated by the primary gvas/uesave implementations:
+    https://docs.rs/gvas/latest/src/gvas/lib.rs.html
+    """
+    consumed = 0
+
+    def take(size):
+        nonlocal consumed
+        if not 0 <= size <= 8192 - consumed:
+            raise ValueError("oversized save header")
+        value = stream.read(size)
+        consumed += size
+        if len(value) != size:
+            raise ValueError("incomplete save header")
+        return value
+
+    def integer():
+        return struct.unpack("<I", take(4))[0]
+
+    def string(limit):
+        length = struct.unpack("<i", take(4))[0]
+        if abs(length) > limit:
+            raise ValueError("oversized header string")
+        if not length:
+            return ""
+        width = 2 if length < 0 else 1
+        raw = take(abs(length) * width)
+        if raw[-width:] != b"\0" * width:
+            raise ValueError("invalid string terminator")
+        return raw[:-width].decode("utf-16-le" if width == 2 else "ascii")
+
+    try:
+        if take(4) != b"GVAS":
+            return None
+        version = integer()
+        if version not in {2, 3}:
+            return None
+        take(8 if version == 3 else 4)  # Package versions, not property data.
+        take(10)  # Engine version components.
+        string(512)  # Engine branch, deliberately never returned.
+        if integer() != 3:
+            return None
+        count = integer()
+        if count > 256:
+            return None
+        take(count * 20)  # Custom version GUIDs and numbers.
+        name = string(161)
+        if re.fullmatch(r"/Script/FrozenFlame\.[A-Za-z_][A-Za-z0-9_]{0,127}", name, re.ASCII):
+            return name.rsplit(".", 1)[1]
+        if re.fullmatch(r"FSaveGame[A-Za-z0-9_]{0,119}", name, re.ASCII):
+            return name
+        if re.fullmatch(r"/Game/FrozenFlame/(?:[A-Za-z_][A-Za-z0-9_]*/)*[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?", name, re.ASCII):
+            leaf = name.rsplit("/", 1)[-1].rsplit(".", 1)[-1]
+            return leaf if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,127}", leaf, re.ASCII) else None
+    except (OSError, ValueError, struct.error, TypeError):
+        pass
+    return None
+
+
+def save_inventory(install, *, include_classes=False):
     """Count bounded local save metadata and known header only; omit names/content."""
     install = Path(install).resolve(strict=True)
     root = install / "FrozenFlame/Saved/SaveGames"
     result = {"files": 0, "bytes": 0, "unreal_headers": 0}
+    if include_classes:
+        result["classes"] = {}
     if root.is_symlink() or not root.resolve().is_relative_to(install) or not root.is_dir():
         return result
     pending, examined = [(root, 0)], 0
@@ -93,7 +157,13 @@ def save_inventory(install):
                         continue
                     result["files"] += 1
                     result["bytes"] += metadata.st_size
-                    result["unreal_headers"] += stream.read(4) == b"GVAS"
+                    has_header = stream.read(4) == b"GVAS"
+                    result["unreal_headers"] += has_header
+                    if include_classes and has_header:
+                        stream.seek(0)
+                        name = read_save_class(stream)
+                        if name and (name in result["classes"] or len(result["classes"]) < 8):
+                            result["classes"][name] = result["classes"].get(name, 0) + 1
                 if result["files"] >= 64:
                     return result
             except OSError:
@@ -259,6 +329,14 @@ def run_probe(pid, executable, uid, timeout=10, stall=False):
 
 
 def main():
+    if len(sys.argv) == 3 and sys.argv[1] == "--save-metadata":
+        install = Path(sys.argv[2]).resolve(strict=True)
+        expected = (install / NATIVE_EXE).resolve(strict=True)
+        if (os.environ.get("GITHUB_ACTIONS") != "true" or install.stat().st_uid != os.geteuid()
+                or not expected.is_relative_to(install) or not expected.is_file()):
+            raise SystemExit("This metadata probe requires the owned disposable CI fixture")
+        print(json.dumps(save_inventory(install, include_classes=True)), flush=True)
+        return
     if os.environ.get("GITHUB_ACTIONS") != "true" or os.geteuid() != 0:
         raise SystemExit("This probe is limited to the disposable GitHub fixture")
     install = Path(sys.argv[1]).resolve(strict=True)

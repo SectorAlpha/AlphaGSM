@@ -99,6 +99,9 @@ SERVER_STARTED=1
 if ! wait_for_ready "$LOG_PATH" "$START_TIMEOUT_SECONDS"; then
   "$PYTHON_BIN" "$REPO_ROOT/tests/smoke_tests/frozenflameserver_diagnostics.py" \
     "$REPO_ROOT" "$SERVER_NAME" "$CONFIG_PATH" "$INSTALL_DIR" --passive-game-greeting --native-profile >&2 || true
+  if [[ "${ALPHAGSM_FROZENFLAME_SAVE_TRIAL:-}" == "1" ]]; then
+    "$PYTHON_BIN" "$REPO_ROOT/tests/smoke_tests/frozenflame_stack_probe.py" --save-metadata "$INSTALL_DIR" >&2 || true
+  fi
   if [[ "${ALPHAGSM_FROZENFLAME_STACK_TRIAL:-}" == "1" ]]; then
     sudo -n --preserve-env=GITHUB_ACTIONS /usr/bin/python3 \
       "$REPO_ROOT/tests/smoke_tests/frozenflame_stack_probe.py" "$INSTALL_DIR" >&2 || true
@@ -114,3 +117,4 @@ run_stop_or_skip "$SERVER_NAME"
 SERVER_STARTED=0
 
 run_alphagsm "$SERVER_NAME" status
+
