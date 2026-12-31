@@ -23,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 7c541ec2271e42f93e52fa2aa22580ecb766bf53
+          ref: 56e2bb1dc6bc0676ce4976d83917db8f2453716c
           persist-credentials: false
       - name: Record exact diagnostic source
         run: git rev-parse HEAD
@@ -48,7 +48,10 @@ jobs:
           tests/unit_tests/test_frozenflame_query_wire_diagnostics.py
           tests/unit_tests/test_frozenflame_passive_greeting.py
           tests/unit_tests/test_frozenflame_native_profile.py
+          tests/unit_tests/test_frozenflame_stack_probe.py
           tests/unit_tests/test_smoke_failure_propagation.py
+      - name: Prove owned fixture detach and watchdog recovery before the game
+        run: sudo -n /usr/bin/python3 tests/unit_tests/test_frozenflame_stack_runtime.py
       - name: Install the same system prerequisites
         run: |
           for apt_source in /etc/apt/sources.list.d/*; do
@@ -66,6 +69,7 @@ jobs:
       - name: Repeat the unchanged Frozen Flame smoke scenario
         env:
           ALPHAGSM_FROZENFLAME_SDK_TRIAL: managed-client
+          ALPHAGSM_FROZENFLAME_STACK_TRIAL: '1'
         run: |
           set +e
           python3 scripts/run_ci_workshop_tests.py bash ./tests/smoke_tests/run_frozenflameserver.sh
