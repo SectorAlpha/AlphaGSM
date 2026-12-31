@@ -14,7 +14,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: ad31db8457185c20bdd8ee3a6a69084bda048c6c
+          ref: 8834203396e3affcded93a3e0275ef2b10dd06f1
           persist-credentials: false
       - name: Record exact merge candidate
         run: git rev-parse HEAD
