@@ -1,8 +1,11 @@
 """Integration test for frozenflameserver."""
 
 import os
+import time
 
 import pytest
+
+from tests.frozenflame_readiness import wait_for_fresh_world_save
 
 from conftest import (
     require_integration_opt_in,
@@ -16,7 +19,8 @@ from conftest import (
     run_alphagsm,
     log_command_result,
     skip_for_known_steamcmd_issue,
-    wait_for_runtime_log_marker,
+    _dump_alphagsm_runtime_logs,
+    _run_readiness_diagnostic,
     wait_for_tcp_open,
     wait_for_tcp_closed,
 )
@@ -65,18 +69,21 @@ def test_frozenflameserver_lifecycle(tmp_path):
     if result.returncode != 0:
         skip_for_known_steamcmd_issue(result, app_id=steam_app_id)
 
-    # start
+    # Capture the request time before the game can write its first world save.
+    started_after_ns = time.time_ns()
     run_and_assert_ok(env, server_name, "start")
 
     try:
         # wait for readiness
         log_path = home_dir / "logs" / f"AlphaGSM-IT#{server_name}.log"
-        wait_for_runtime_log_marker(
-            env,
-            server_name,
-            ["ready", "started", "listening", "Done"],
-            START_TIMEOUT,
-        )
+        try:
+            wait_for_fresh_world_save(install_dir, started_after_ns, START_TIMEOUT)
+        except TimeoutError:
+            _run_readiness_diagnostic(
+                "Frozen Flame startup",
+                lambda: _dump_alphagsm_runtime_logs(env, server_name),
+            )
+            raise
 
         # status
         run_and_assert_ok(env, server_name, "status")

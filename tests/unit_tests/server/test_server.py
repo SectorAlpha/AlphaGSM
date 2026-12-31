@@ -460,7 +460,7 @@ def test_get_commands_args_and_descriptions_merge_module_data():
 
 
 def test_run_command_dispatches_builtin_and_custom_methods(monkeypatch):
-    srv = make_server()
+    srv = make_server(data=DummyData({"dir": "/srv/game"}))
     calls = []
     monkeypatch.setattr(srv, "setup", lambda *args, **kwargs: calls.append(("setup", args, kwargs)))
     monkeypatch.setattr(srv, "connect", lambda *args, **kwargs: calls.append(("connect", args, kwargs)))
@@ -1216,7 +1216,7 @@ def test_setup_treats_interactively_changed_port_as_explicit(monkeypatch):
     assert srv.data["port_claim_policy"]["port"] == "explicit"
 
 
-def test_setup_persists_explicit_policy_before_raising_on_explicit_conflict(monkeypatch):
+def test_setup_saves_nothing_when_an_explicit_port_conflicts(monkeypatch):
     srv = make_server(data=DummyData({"port": 27015, "queryport": 27016}), module=DummyModule())
     srv.get_command_args = lambda command: server_module.CmdSpec(
         optionalarguments=(server_module.ArgSpec("port", "Primary server port", int),)
@@ -1237,8 +1237,7 @@ def test_setup_persists_explicit_policy_before_raising_on_explicit_conflict(monk
     with pytest.raises(server_module.ServerError):
         srv.setup(27015, ask=False)
 
-    assert srv.data["port_claim_policy"]["port"] == "explicit"
-    assert srv.data.saved >= 1
+    assert srv.data.saved == 0
 
 
 def test_setup_preserves_existing_explicit_port_policy_when_args_omitted(monkeypatch):
@@ -1605,7 +1604,7 @@ def test_restore_prints_message_when_no_backups_exist(monkeypatch, capsys):
     assert "No backups found" in capsys.readouterr().out
 
 
-def test_restore_by_index_stops_running_server(monkeypatch):
+def test_restore_by_index_stops_running_server(monkeypatch, capsys):
     entries = [
         _make_backup_entry("default", "2024-01-01 00:00:00", "default 2024.01.01 00:00:00.000000.zip"),
     ]
@@ -1619,17 +1618,25 @@ def test_restore_by_index_stops_running_server(monkeypatch):
     import sys, types
     fake_bu = types.ModuleType("utils.backups.backups")
     fake_bu.list_backups = lambda d: entries
-    fake_bu.restore = lambda d, f: calls.append(("restore", f))
+
+    def fake_restore(d, f, targets=None, prepare=None, exclusions=None):
+        calls.append(("check", f))
+        prepare()
+        calls.append(("restore", f, targets))
+    fake_bu.restore = fake_restore
     monkeypatch.setattr(utils.backups, "backups", fake_bu)
     monkeypatch.setitem(sys.modules, "utils.backups.backups", fake_bu)
 
     srv.restore(backup="0")
 
-    assert "stop" in calls
-    assert ("restore", "default 2024.01.01 00:00:00.000000.zip") in calls
+    name = "default 2024.01.01 00:00:00.000000.zip"
+    assert calls == [("check", name), "stop", ("restore", name, None)]
+    out = capsys.readouterr().out
+    assert out.rstrip().endswith(
+        "Server was stopped for the restore. Start it again with: alphagsm alpha start")
 
 
-def test_restore_by_filename_skips_stop_when_not_running(monkeypatch):
+def test_restore_by_filename_skips_stop_when_not_running(monkeypatch, capsys):
     entries = [
         _make_backup_entry("default", "2024-01-01 00:00:00", "snap.zip"),
     ]
@@ -1642,13 +1649,18 @@ def test_restore_by_filename_skips_stop_when_not_running(monkeypatch):
     import sys, types
     fake_bu = types.ModuleType("utils.backups.backups")
     fake_bu.list_backups = lambda d: entries
-    fake_bu.restore = lambda d, f: calls.append(("restore", f))
+
+    def fake_restore(d, f, targets=None, prepare=None, exclusions=None):
+        prepare()
+        calls.append(("restore", f))
+    fake_bu.restore = fake_restore
     monkeypatch.setattr(utils.backups, "backups", fake_bu)
     monkeypatch.setitem(sys.modules, "utils.backups.backups", fake_bu)
 
     srv.restore(backup="snap.zip")
 
     assert calls == [("restore", "snap.zip")]
+    assert "was stopped" not in capsys.readouterr().out
 
 
 def test_restore_raises_for_out_of_range_index(monkeypatch):
@@ -1669,13 +1681,87 @@ def test_restore_raises_for_out_of_range_index(monkeypatch):
         srv.restore(backup="5")
 
 
+def _fake_backups(monkeypatch, entries, restore=None):
+    import sys
+    import types
+    import utils.backups
+    from utils.backups import backups as real_backups
+
+    fake_bu = types.ModuleType("utils.backups.backups")
+    fake_bu.list_backups = lambda d: entries
+    fake_bu.getprofiledata = real_backups.getprofiledata
+    fake_bu.restore = restore
+    monkeypatch.setattr(utils.backups, "backups", fake_bu)
+    monkeypatch.setitem(sys.modules, "utils.backups.backups", fake_bu)
+
+
+@pytest.mark.parametrize("name", ["../x.zip", "/abs/x.zip", "other.zip"])
+def test_restore_refuses_a_name_not_in_the_listing(monkeypatch, name):
+    srv = make_server(data=DummyData({"dir": "/srv/game"}))
+    called = []
+    _fake_backups(monkeypatch, [_make_backup_entry("default", "2024-01-01 00:00:00", "snap.zip")],
+                  restore=lambda *args, **kwargs: called.append(args))
+    monkeypatch.setattr(server_module.screen, "check_screen_exists", lambda n: True)
+    monkeypatch.setattr(srv, "stop", lambda: called.append("stop"))
+
+    with pytest.raises(server_module.ServerError) as error:
+        srv.restore(backup=name)
+
+    assert str(error.value) == "No backup named " + name
+    assert error.value.hint == "Run 'alphagsm alpha restore' to list the backups."
+    assert not called
+
+
+def test_restore_replaces_the_profile_targets(monkeypatch):
+    srv = make_server(data=DummyData({"dir": "/srv/game", "backup": {"profiles": {
+        "base": {"targets": ["world"]},
+        "full": {"base": "base", "targets": ["server.properties"], "exclusions": ["*.tmp"]},
+    }}}))
+    calls = []
+    _fake_backups(
+        monkeypatch,
+        [_make_backup_entry("full", "2024-01-01 00:00:00", "full 2024.01.01 00-00-00.000000.zip"),
+         _make_backup_entry("pre-restore", "2024-01-02 00:00:00",
+                            "pre-restore 2024.01.02 00-00-00.000000.zip")],
+        restore=lambda d, f, targets=None, prepare=None, exclusions=None: calls.append(
+            (f, targets, exclusions)),
+    )
+    monkeypatch.setattr(server_module.screen, "check_screen_exists", lambda n: False)
+
+    srv.restore(backup="0")
+    srv.restore(backup="1")
+
+    assert calls == [("full 2024.01.01 00-00-00.000000.zip", ["world", "server.properties"],
+                      ["*.tmp"]),
+                     ("pre-restore 2024.01.02 00-00-00.000000.zip", None, None)]
+
+
+def test_failed_restore_still_says_the_server_was_stopped(monkeypatch, capsys):
+    srv = make_server(data=DummyData({"dir": "/srv/game"}))
+
+    def broken_restore(d, f, targets=None, prepare=None, exclusions=None):
+        prepare()
+        raise server_module.ServerError("Can't restore snap.zip: disk full")
+    _fake_backups(monkeypatch, [_make_backup_entry("default", "2024-01-01 00:00:00", "snap.zip")],
+                  restore=broken_restore)
+    monkeypatch.setattr(server_module.screen, "check_screen_exists", lambda n: True)
+    monkeypatch.setattr(srv, "stop", lambda: None)
+
+    with pytest.raises(server_module.ServerError, match="disk full"):
+        srv.restore(backup="snap.zip")
+
+    out = capsys.readouterr().out
+    assert "Restore complete" not in out
+    assert "Server was stopped for the restore. Start it again with: alphagsm alpha start" in out
+
+
 # ---------------------------------------------------------------------------
 # wipe
 # ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize("command", ["wipe", "reset-world"])
 def test_world_reset_commands_share_dispatch(monkeypatch, command):
-    srv = make_server()
+    srv = make_server(data=DummyData({"dir": "/srv/game"}))
     calls = []
     monkeypatch.setattr(srv, "wipe", lambda **kwargs: calls.append(kwargs))
     srv.run_command(command, yes=True)
@@ -2274,7 +2360,7 @@ def test_run_command_dispatches_info(monkeypatch, capsys):
     import utils
     import sys, types
 
-    srv = make_server(data=DummyData({"port": 25565, "module": "minecraft.vanilla"}))
+    srv = make_server(data=DummyData({"dir": "/srv/mc", "port": 25565, "module": "minecraft.vanilla"}))
 
     fake_q = types.ModuleType("utils.query")
     fake_q.QueryError = OSError
@@ -2629,11 +2715,12 @@ def test_info_uses_module_namespace_console_hook_for_hibernating_server(
 
 
 @pytest.mark.parametrize("name", ["a;id", "a b", "a$(id)", "a`id`", "a|sh"])
-def test_activate_refuses_names_that_cron_would_run_as_shell(monkeypatch, name):
+@pytest.mark.parametrize("start", [False, True])
+def test_activate_refuses_names_that_cron_would_run_as_shell(monkeypatch, name, start):
     srv = make_server(name=name)
     monkeypatch.setattr(
         server_module.crontab, "CronTab",
         lambda user=True: pytest.fail("crontab must not be touched"),
     )
     with pytest.raises(server_module.ServerError, match="activate"):
-        srv.activate(start=False)
+        srv.activate(start=start)

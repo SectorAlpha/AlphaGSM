@@ -89,8 +89,7 @@ When you disable a server module in `disabled_servers.conf`, also add a matching
 When a disabled module is requested, the user sees:
 
 ```
-Can't create server
-Server module 'bf1942server' is currently disabled: Download domain bf1942.lightcubed.com is dead
+Error: Can't create server: Server module 'bf1942server' is currently disabled: Download domain bf1942.lightcubed.com is dead
 If you'd like to help fix this, please open an issue or submit a pull request.
 ```
 

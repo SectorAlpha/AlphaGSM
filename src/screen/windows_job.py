@@ -59,6 +59,7 @@ def _kernel32():
         "TerminateJobObject": ([wintypes.HANDLE, wintypes.UINT], wintypes.BOOL),
         "CloseHandle": ([wintypes.HANDLE], wintypes.BOOL),
         "OpenProcess": ([wintypes.DWORD, wintypes.BOOL, wintypes.DWORD], wintypes.HANDLE),
+        "WaitForSingleObject": ([wintypes.HANDLE, wintypes.DWORD], wintypes.DWORD),
         "CreateToolhelp32Snapshot": ([wintypes.DWORD, wintypes.DWORD], wintypes.HANDLE),
         "Thread32First": ([wintypes.HANDLE, ctypes.POINTER(_ThreadEntry)], wintypes.BOOL),
         "Thread32Next": ([wintypes.HANDLE, ctypes.POINTER(_ThreadEntry)], wintypes.BOOL),
@@ -74,6 +75,27 @@ def _kernel32():
 
 def _raise_windows_error(message):
     raise OSError(ctypes.get_last_error(), message)
+
+
+def wait_for_process_exit(pid, timeout):
+    """Wait for a supervisor's inherited handles to close without signalling it."""
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
+        raise ValueError("Invalid server supervisor PID")
+    kernel = _kernel32()
+    # Waiting on an already-reused PID may time out, but must never kill it.
+    handle = kernel.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
+    if not handle:
+        if ctypes.get_last_error() == 87:  # ERROR_INVALID_PARAMETER: already exited
+            return
+        _raise_windows_error("Cannot wait for server supervisor exit")
+    try:
+        result = kernel.WaitForSingleObject(handle, int(timeout * 1000))
+        if result == 0x00000102:  # WAIT_TIMEOUT
+            raise TimeoutError("Server supervisor is still releasing its log")
+        if result != 0:  # WAIT_OBJECT_0
+            _raise_windows_error("Waiting for server supervisor exit failed")
+    finally:
+        kernel.CloseHandle(handle)
 
 
 def _resume_suspended_process(kernel, pid):

@@ -20,7 +20,10 @@ def _guard_stopped(server):
     if runtime.get_runtime(server).is_running(server):
         raise ServerError("The server must be stopped before importing or acquiring assets")
     if not server.data.get("dir"):
-        raise ServerError("Configure an installation directory with setup before importing assets")
+        raise ServerError(
+            "Configure an installation directory with setup before importing assets",
+            hint="Run alphagsm {} setup --assets PATH".format(server.name),
+        )
 
 
 def import_for_setup(server, source):

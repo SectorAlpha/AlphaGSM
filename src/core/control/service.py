@@ -5,6 +5,7 @@ import selectors
 import time
 import threading
 from .errors import ControlError
+from .runtime import LifecycleFailed
 from .store import OWNER
 
 ACTIONS = {"status", "logs", "start", "stop", "restart"}
@@ -112,13 +113,21 @@ class Broker:
         try:
             if not self.store.mark_job_running(job["id"]):
                 return
-            result = self.runtime.perform(resource, action)
-            if result["containerId"] != resource["containerId"]:
-                self.store.replace_container(resource["id"], resource["containerId"], result["containerId"],
-                                             fingerprint=result.get("fingerprint"))
+            try:
+                result = self.runtime.perform(resource, action)
+            except LifecycleFailed as error:
+                # The new container exists even though the action failed.
+                self._record_container(resource, error.result)
+                raise
+            self._record_container(resource, result)
             self.store.finish_job(job["id"], True)
         except Exception:
             self.store.finish_job(job["id"], False, "The server action failed. Ask the owner to review its runtime.")
+
+    def _record_container(self, resource, result):
+        if result["containerId"] != resource["containerId"]:
+            self.store.replace_container(resource["id"], resource["containerId"], result["containerId"],
+                                         fingerprint=result.get("fingerprint"))
 
     def follow(self, request, write, owner=False):
         actor, p = self.request(request, owner)

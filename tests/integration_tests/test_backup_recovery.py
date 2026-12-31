@@ -6,7 +6,6 @@ import pytest
 
 from conftest import (
     alphagsm_env,
-    require_command,
     run_alphagsm,
     write_config,
 )
@@ -16,8 +15,6 @@ pytestmark = pytest.mark.integration
 
 
 def test_cli_backup_failure_preserves_archive_and_restore_recovers_bytes(tmp_path):
-    require_command("zip")
-    require_command("unzip")
     home = tmp_path / "home"
     home.mkdir()
     config = tmp_path / "alphagsm.conf"
@@ -33,7 +30,7 @@ def test_cli_backup_failure_preserves_archive_and_restore_recovers_bytes(tmp_pat
     world.write_bytes(b"original world fixture")
     datastore = home / "conf" / (server + ".json")
     data = json.loads(datastore.read_text())
-    data.update({"dir": str(install), "backup": {"profiles": {
+    data.update({"dir": str(install), "port": 7777, "exe_name": "TerrariaServer", "backup": {"profiles": {
         "snapshot": {"targets": ["world.wld"], "lifetime": [1, "day"]},
     }, "schedule": [["snapshot", 0, "day"]]}})
     datastore.write_text(json.dumps(data))
@@ -45,7 +42,7 @@ def test_cli_backup_failure_preserves_archive_and_restore_recovers_bytes(tmp_pat
     world.unlink()
     result = run_alphagsm(env, server, "backup", capture_diagnostics=False)
     assert result.returncode != 0, (result.stdout, result.stderr)
-    assert "Error backing up" in result.stdout + result.stderr
+    assert "Can't back up" in result.stdout + result.stderr
     assert list((install / "backup").iterdir()) == archives
     assert archives[0].read_bytes() == previous
     result = run_alphagsm(env, server, "restore")
@@ -55,3 +52,6 @@ def test_cli_backup_failure_preserves_archive_and_restore_recovers_bytes(tmp_pat
     result = run_alphagsm(env, server, "restore", archives[0].name)
     assert result.returncode == 0, (result.stdout, result.stderr)
     assert world.read_bytes() == b"original world fixture"
+    assert "Made a pre-restore backup of the current files: pre-restore " in result.stdout
+    safety = [path for path in (install / "backup").glob("pre-restore *.zip")]
+    assert len(safety) == 1 and ":" not in safety[0].name

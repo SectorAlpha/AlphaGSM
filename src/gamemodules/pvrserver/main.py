@@ -114,6 +114,8 @@ def _exe_path(server):
 
 
 def _recoverable_steamcmd_false_negative(server, ex):
+    # SteamCMD failures arrive as steamcmd.SteamCMDError (a SubprocessError)
+    # carrying the SteamCMD output; older callers raised CalledProcessError.
     output = getattr(ex, "output", "") or ""
     return (
         "state is 0x602 after update job." in output
@@ -126,7 +128,7 @@ def install(server):
 
     try:
         _shared_install(server)
-    except sp.CalledProcessError as ex:
+    except sp.SubprocessError as ex:
         if not _recoverable_steamcmd_false_negative(server, ex):
             raise
 
@@ -136,7 +138,7 @@ def update(server, validate=False, restart=False):
 
     try:
         _shared_update(server, validate=validate, restart=restart)
-    except sp.CalledProcessError as ex:
+    except sp.SubprocessError as ex:
         if not _recoverable_steamcmd_false_negative(server, ex):
             raise
         print("Server up to date")

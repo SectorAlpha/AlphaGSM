@@ -10,6 +10,19 @@ from utils.platform_info import IS_WINDOWS
 _DEFAULT = object()  # unique object to compare identity with
 
 
+class ConfigError(Exception):
+    """The AlphaGSM config file is missing, unreadable or can't be parsed."""
+
+    def __init__(self, path, reason, hint=None):
+        super().__init__(path, reason)
+        self.path = path
+        self.reason = reason
+        self.hint = hint
+
+    def __str__(self):
+        return "AlphaGSM config not usable: {}: {}".format(self.path, self.reason)
+
+
 class EmptyMapping(Mapping):
     """A mapping object that always behaves as empty and read-only."""
 
@@ -194,16 +207,23 @@ def _loadsettings(filename, parent=None, *, missing_ok=False):
         if missing_ok and parent is None:
             return _emptysection
         if parent is None:
-            print("Config file not found")
-            raise ex
-        else:
-            return parent
-    except configparser.Error as ex:
-        print(ex)
+            raise ConfigError(
+                filename, "Config file not found",
+                "Hint: Set ALPHAGSM_CONFIG_LOCATION to an existing AlphaGSM config file.",
+            ) from ex
+        return parent
+    except (OSError, UnicodeError) as ex:
         if parent is None:
-            raise ex
-        else:
-            return parent
+            reason = getattr(ex, "strerror", None) or str(ex)
+            raise ConfigError(filename, reason) from ex
+        print(ex, file=sys.stderr)
+        return parent
+    except configparser.Error as ex:
+        if parent is None:
+            reason = " ".join(str(ex).split())
+            raise ConfigError(filename, reason) from ex
+        print(ex, file=sys.stderr)
+        return parent
     for sectionname in config.sections():
         sectiondict = sectiondicts
         section = sections
@@ -248,9 +268,10 @@ class Settings(object):
     @property
     def system(self):
         """System settings"""
-        try:
-            return self._system
-        except AttributeError:
+        # Load outside an "except AttributeError" block so a config failure isn't
+        # chained to the cache miss in tracebacks.
+        cached = self.__dict__.get("_system")
+        if cached is None:
             if getattr(sys, "frozen", False):
                 default_path = os.path.join(
                     os.path.dirname(os.path.abspath(sys.executable)),
@@ -280,14 +301,14 @@ class Settings(object):
                 missing_ok=(getattr(sys, "frozen", False)
                             and "ALPHAGSM_CONFIG_LOCATION" not in os.environ),
             )
-            return self._system
+            cached = self._system
+        return cached
 
     @property
     def user(self):
         """User settings"""
-        try:
-            return self._user
-        except AttributeError:
+        cached = self.__dict__.get("_user")
+        if cached is None:
             if IS_WINDOWS:
                 default_userconf = os.path.join(
                     os.environ.get("LOCALAPPDATA", os.path.expanduser("~")),
@@ -307,7 +328,8 @@ class Settings(object):
                 ),
             )
             self._user = _loadsettings(user_settings_path, self.system)
-            return self._user
+            cached = self._user
+        return cached
 
     def get(self, user):
         """Return the user or system settings tree based on the supplied flag."""

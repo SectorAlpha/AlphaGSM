@@ -16,6 +16,18 @@ class DataError(Exception):
     pass
 
 
+class CorruptDefinitionError(DataError):
+    """Thrown when a data store file exists but doesn't hold a valid JSON object"""
+
+    def __init__(self, filename, reason):
+        super().__init__(filename, reason)
+        self.filename = filename
+        self.reason = reason
+
+    def __str__(self):
+        return "{}: {}".format(self.filename, self.reason)
+
+
 class JSONDataStore(MutableMapping):
     """Data store that uses json as it's storage engine"""
 
@@ -72,9 +84,13 @@ class JSONDataStore(MutableMapping):
             if not os.path.isfile(self.filename):
                 raise DataError("file doesn't exist: " + self.filename)
             with open(self.filename, "r", encoding="utf-8") as fp:
-                data = json.load(fp)
+                try:
+                    data = json.load(fp)
+                except ValueError as ex:
+                    # JSONDecodeError and UnicodeDecodeError are both ValueErrors.
+                    raise CorruptDefinitionError(self.filename, "invalid JSON: " + str(ex)) from ex
             if not isinstance(data, dict):
-                raise DataError("Expected a JSON object in data store: " + self.filename)
+                raise CorruptDefinitionError(self.filename, "expected a JSON object")
             self._dict = data
             self._load_secrets()
 
@@ -83,9 +99,12 @@ class JSONDataStore(MutableMapping):
         secrets_filename = getattr(self, "_secrets_filename", None)
         if secrets_filename and os.path.isfile(secrets_filename):
             with open(secrets_filename, "r", encoding="utf-8") as fp:
-                existing = json.load(fp)
+                try:
+                    existing = json.load(fp)
+                except ValueError as ex:
+                    raise CorruptDefinitionError(secrets_filename, "invalid JSON: " + str(ex)) from ex
             if not isinstance(existing, dict):
-                raise DataError("Expected a JSON object in secrets store: " + secrets_filename)
+                raise CorruptDefinitionError(secrets_filename, "expected a JSON object")
             self._dict.update(existing)
 
     def set_secret_keys(self, keys, secrets_filename):
@@ -106,6 +125,15 @@ class JSONDataStore(MutableMapping):
         with state_lock(self.filename):
             self._recover_pending()
             self._load_secrets()
+
+    @contextmanager
+    def deferred_saves(self):
+        """Ignore save() calls made in the body; the caller saves afterwards, if at all."""
+        self._transaction_depth += 1
+        try:
+            yield self
+        finally:
+            self._transaction_depth -= 1
 
     @contextmanager
     def transaction(self):

@@ -15,6 +15,7 @@ from server import ServerError
 from server.settable_keys import SettingSpec
 
 from utils.platform_info import IS_LINUX
+from utils.interaction import require_setup_input
 
 import server.runtime as runtime_module
 from utils.backups import backups as backup_utils
@@ -148,6 +149,7 @@ def _configure_database(server, ask):
 
     if ask:
         current_mode = _normalize_db_mode(server.data.get("db_mode", "local"))
+        require_setup_input("database mode")
         entered_mode = input(
             f"Database mode for Life is Feudal (local/docker) [{current_mode}] "
         ).strip()
@@ -165,6 +167,7 @@ def _configure_database(server, ask):
         current = server.data.get(key, "")
         if not ask:
             continue
+        require_setup_input(key)
         if secret:
             placeholder = "<stored>" if current else "<blank>"
             entered = getpass.getpass(f"{prompt} [{placeholder}] ").strip()

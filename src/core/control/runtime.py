@@ -20,6 +20,17 @@ _CORE_LOCK = threading.RLock()
 _CONTAINER_ID = re.compile(r"[a-f0-9]{64}\Z")
 
 
+class LifecycleFailed(ControlError):
+    """A lifecycle action failed after it had already changed the container.
+
+    ``result`` describes the container that exists now, so it can be recorded.
+    """
+
+    def __init__(self, result):
+        super().__init__("runtime_failed")
+        self.result = result
+
+
 class _Sink(io.TextIOBase):
     def write(self, text):
         return len(text)
@@ -195,13 +206,23 @@ class DockerExecutor:
                 with self._managed(profile["serverName"]) as (server, spec):
                     self._validate(resource)
                     runtime = pinned_runtime(self, server.name, spec["container_name"], resource["containerId"])
-                    with runtime_module.delegated_runtime(runtime):
-                        getattr(server, action)()
-                    state = self.inspect(runtime.container_id) if runtime.container_id else {"containerId": None, "running": False}
+                    try:
+                        with runtime_module.delegated_runtime(runtime):
+                            getattr(server, action)()
+                    except Exception as error:
+                        if runtime.container_id == resource["containerId"]:
+                            raise
+                        raise LifecycleFailed(self._current_state(runtime.container_id)) from error
+                    state = self._current_state(runtime.container_id)
             if resource["kind"] == "adopted":
                 state = self._validate(resource)
         return {"containerId": state["containerId"], "running": state["running"],
                 "fingerprint": state.get("fingerprint")}
+
+    def _current_state(self, container_id):
+        if not container_id:
+            return {"containerId": None, "running": False}
+        return self.inspect(container_id)
 
     def logs(self, resource, lines):
         self._validate(resource)
@@ -220,6 +241,7 @@ class DockerExecutor:
 def pinned_runtime(engine, server_name, container_name, container_id):
     """Reuse core lifecycle validation while binding every mutation to full IDs."""
     from server.runtime import ContainerRuntime
+    from server.runtime import RuntimeError as CoreRuntimeError
 
     class PinnedRuntime(ContainerRuntime):
         def __init__(self):
@@ -237,6 +259,15 @@ def pinned_runtime(engine, server_name, container_name, container_id):
             # An owner must install images; delegated lifecycle never builds/pulls.
             if not self._image_exists(spec["image"]):
                 raise ControlError("runtime_unavailable")
+
+        def read_logs(self, server, lines=50):
+            # The base method runs ambient docker by name; stay on the pinned ID.
+            if self.container_id is None:
+                raise CoreRuntimeError("No managed container to read logs from")
+            try:
+                return engine.docker(["logs", "--tail", str(lines), self.container_id])
+            except ControlError as error:
+                raise CoreRuntimeError("Failed to read the managed container logs") from error
 
         def _run_check_output(self, command, text=False):
             return self.execute_docker(command, text=text)

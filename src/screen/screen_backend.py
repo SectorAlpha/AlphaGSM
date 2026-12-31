@@ -5,6 +5,7 @@ import re
 import signal
 import subprocess as sp
 
+from utils.state_io import make_state_dirs
 from .backend import ProcessBackend, ProcessError
 
 
@@ -44,7 +45,7 @@ class ScreenBackend(ProcessBackend):
         """Ensure the per-user AlphaGSM screen configuration file exists."""
         dirpath = os.path.dirname(self._screenrc)
         if not os.path.isdir(dirpath):
-            os.mkdir(dirpath)
+            make_state_dirs(dirpath)
         if not os.path.isfile(self._screenrc) or force:
             template = os.path.join(self._template_dir, "screenrc_template.txt")
             with open(template, "r", encoding="utf-8") as fh:

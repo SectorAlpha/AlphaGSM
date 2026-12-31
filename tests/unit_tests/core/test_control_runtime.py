@@ -116,3 +116,116 @@ def test_managed_lookup_still_binds_the_exact_named_container(monkeypatch):
     containers = {"alphagsm-mc.a": "a" * 64, "alphagsm-mc-a": "b" * 64, "x-alphagsm-mc.a": "c" * 64}
     engine = _managed_engine(monkeypatch, containers, "alphagsm-mc.a", calls)
     assert engine.managed_profile("mc.a")["containerId"] == "a" * 64
+
+
+NEW_ID = "d" * 64
+
+
+class _LifecycleDocker:
+    """Just enough of Docker to replace a managed container."""
+
+    def __init__(self):
+        self.containers = {"a" * 64: False}
+        self.calls = []
+
+    def __call__(self, command, **_kwargs):
+        self.calls.append(command)
+        operation, text = command[1], ""
+        if operation == "ps":
+            text = "\n".join(cid + "\talphagsm-mc" for cid in self.containers)
+        elif operation == "inspect":
+            running = self.containers[command[-1]]
+            text = json.dumps([{"Id": command[-1], "Image": "approved", "Config": {},
+                                "HostConfig": {}, "State": {"Running": running}}])
+        elif operation == "rm":
+            del self.containers[command[-1]]
+        elif operation == "run":
+            self.containers[NEW_ID] = False  # exits straight away
+            text = NEW_ID + "\n"
+        elif operation == "logs":
+            text = "Error: Invalid or corrupt jarfile\n"
+        return subprocess.CompletedProcess(command, 0, text, "")
+
+
+def _crashing_managed_resource(monkeypatch, tmp_path):
+    """A registered managed server whose next container exits at once."""
+    import contextlib
+    import server.runtime as runtime_module
+    from core.control.store import Store
+
+    docker = _LifecycleDocker()
+    engine = executor()(run=docker)
+
+    class Game:
+        name = "mc"
+        data = {"module": "mumbleserver"}
+
+        def start(self):
+            runtime = runtime_module.get_runtime(self)
+            runtime._run_check_output(["docker", "rm", "-f", "alphagsm-mc"], text=True)
+            runtime._run_check_output(["docker", "run", "-d", "approved"], text=True)
+            runtime_module.verify_server_stayed_up(self, runtime)
+
+        restart = start
+
+    game, spec = Game(), {"container_name": "alphagsm-mc"}
+
+    @contextlib.contextmanager
+    def managed(_server_name):
+        yield game, spec
+    monkeypatch.setattr(engine, "_managed", managed)
+    user = type("User", (), {"getsection": lambda self, name: {"start_check_seconds": "1"}})()
+    monkeypatch.setattr(runtime_module, "settings", type("Settings", (), {"user": user})())
+    monkeypatch.setattr(runtime_module.sp, "run", lambda *a, **k: pytest.fail("ambient docker"))
+    registered = engine.managed_profile("mc")
+    store = Store(tmp_path / "private" / "control.sqlite3")
+    resource = store.register_resource("mc", "managed", registered["containerId"], registered["profile"])
+    return docker, engine, store, resource
+
+
+@pytest.mark.parametrize("action", ["start", "restart"])
+def test_failed_start_still_records_the_replacement_container(monkeypatch, tmp_path, action):
+    import time
+    from core.control.service import Broker
+    from server import ServerError
+
+    docker, engine, store, resource = _crashing_managed_resource(monkeypatch, tmp_path)
+    client = store.create_client("Developer")
+    grant = store.issue_grant("owner", client["clientId"], [resource["id"]], [action], time.time() + 600)
+    job = store.accept_job(client["clientId"], grant["id"], resource["id"], action)
+    errors = []
+    perform = engine.perform
+
+    def recording(*args):
+        try:
+            return perform(*args)
+        except Exception as error:
+            errors.append(error)
+            raise
+    monkeypatch.setattr(engine, "perform", recording)
+    broker = Broker(store, engine)
+    try:
+        broker.run_job(job, store.get_resource(resource["id"]), action)
+    finally:
+        broker.workers.shutdown(wait=True)
+
+    assert isinstance(errors[0].__cause__, ServerError)
+    assert "Invalid or corrupt jarfile" in str(errors[0].__cause__)
+    assert store.get_job("owner", job["id"])["status"] == "failed"
+    current = store.get_resource(resource["id"])
+    assert current["containerId"] == NEW_ID
+    assert perform(current, "status")["running"] is False
+    assert ["docker", "logs", "--tail", "50", NEW_ID] in docker.calls
+
+
+def test_failure_before_any_replacement_is_passed_through(monkeypatch, tmp_path):
+    from server import ServerError
+
+    _docker, engine, store, resource = _crashing_managed_resource(monkeypatch, tmp_path)
+    with engine._managed("mc") as (game, _spec):
+        def refuse():
+            raise ServerError("ports busy")
+        monkeypatch.setattr(game, "start", refuse)
+
+    with pytest.raises(ServerError, match="ports busy"):
+        engine.perform(store.get_resource(resource["id"]), "start")

@@ -762,7 +762,7 @@ def test_vanilla_configure_prefers_explicit_version_url_and_download_metadata(tm
     monkeypatch.setattr(
         vanilla.urllib.request,
         "urlopen",
-        lambda url: type(
+        lambda url, **_kwargs: type(
             "Response", (), {"read": lambda self: json.dumps(responses[url]).encode("utf-8")}
         )(),
     )

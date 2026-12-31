@@ -438,10 +438,43 @@ def iter_managed_servers(server):
         path = os.path.join(datapath, filename)
         try:
             store = data_module.JSONDataStore(path)
-        except Exception:
+            module = _load_server_module(SimpleNamespace(data=store, module=None))
+        except Exception as exc:  # pylint: disable=broad-exception-caught
+            _warn_skipped_server(other_name, exc)
             continue
-        module = _load_server_module(SimpleNamespace(data=store, module=None))
         yield SimpleNamespace(name=other_name, data=store, module=module)
+
+
+# (name, reason) pairs already reported; a shift search re-walks the siblings many times.
+_WARNED_SKIPS = set()
+
+
+def reset_skip_warnings():
+    """Forget which skipped servers were already reported."""
+
+    _WARNED_SKIPS.clear()
+
+
+def _warn_skipped_server(name, exc):
+    """Tell the user once on stderr that a server definition was left out of the port checks."""
+
+    key = (name, str(exc))
+    if key in _WARNED_SKIPS:
+        return
+    _WARNED_SKIPS.add(key)
+    print("Warning: Skipping server '{}': {}".format(name, exc), file=sys.stderr)
+
+
+def _managed_claim_sets(server):
+    """Yield (managed server, claim set) pairs, skipping definitions that can't be read."""
+
+    for managed_server in iter_managed_servers(server):
+        try:
+            claims = collect_claim_set(managed_server)
+        except (data_module.DataError, ValueError, TypeError) as exc:
+            _warn_skipped_server(managed_server.name, exc)
+            continue
+        yield managed_server, claims
 
 
 def _managed_server_datapath():
@@ -517,8 +550,7 @@ def detect_conflicts(server, overrides=None, include_live=True):
             )
 
     seen_managed = set()
-    for managed_server in iter_managed_servers(server):
-        other_claims = collect_claim_set(managed_server)
+    for managed_server, other_claims in _managed_claim_sets(server):
         for endpoint in claim_set.endpoints:
             for other in other_claims.endpoints:
                 if not _endpoint_conflicts(endpoint, other):

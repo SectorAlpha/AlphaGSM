@@ -73,14 +73,38 @@ class ManagedSubprocessBackend(SubprocessBackend):
             # A stopped child may be reported before its supervisor retires
             # the endpoint. Wait for bounded cleanup before inspecting it.
             with state_lock(session / "owner", timeout=5):
+                supervisor_pid = None
                 endpoint_path = session / "endpoint.json"
                 if endpoint_path.exists():
                     endpoint = json.loads(endpoint_path.read_text(encoding="utf-8"))
                     if self._is_pid_alive(endpoint["pid"]):
                         raise ProcessError("Supervisor is unavailable but its server may still be running; inspect its logs.")
+                    supervisor_pid = endpoint.get("supervisor_pid")
+                stopped_path = session / "stopped.json"
+                if stopped_path.exists():
+                    stopped = json.loads(stopped_path.read_text(encoding="utf-8"))
+                    supervisor_pid = stopped.get("supervisor_pid", supervisor_pid)
+                launcher_path = session / "launcher.json"
+                if launcher_path.exists():
+                    # A one-file bootloader also owns inherited stdout/stderr
+                    # and can outlive the Python supervisor that it launched.
+                    supervisor_pid = json.loads(launcher_path.read_text(encoding="utf-8"))["pid"]
+                if supervisor_pid is not None:
+                    self._wait_for_supervisor_exit(supervisor_pid)
             shutil.rmtree(session)
         except TimeoutError as error:
             raise ProcessError("Server supervisor is already starting or running") from error
+
+    @staticmethod
+    def _wait_for_supervisor_exit(pid):
+        """Windows retains inherited log handles after the owner lock is released."""
+        if os.name == "nt":
+            from .windows_job import wait_for_process_exit
+
+            try:
+                wait_for_process_exit(pid, 5)
+            except OSError as error:
+                raise ProcessError("Supervisor did not finish shutdown: " + str(error)) from error
 
     def _start_locked(self, name, command, cwd, *, input_encoding="utf-8"):
         if input_encoding not in ("utf-8", "utf-16-le"):
@@ -107,12 +131,17 @@ class ManagedSubprocessBackend(SubprocessBackend):
             options = helper_launch_options()
             with open(self.logpath(name), "a", encoding="utf-8") as log:
                 helper = subprocess.Popen(launch, stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=env, **options)
+            write_private_json(session / "launcher.json", {"pid": helper.pid})
             deadline = time.monotonic() + 30
             while time.monotonic() < deadline:
                 if (session / "endpoint.json").exists() and self.is_running(name):
                     return
-                if helper.poll() is not None or (session / "error.json").exists():
-                    error_path = session / "error.json"
+                error_path = session / "error.json"
+                if helper.poll() is not None or error_path.exists():
+                    # A server that has already exited still started; the
+                    # caller's liveness check reports it with its log.
+                    if (session / "stopped.json").exists() and not error_path.exists():
+                        return
                     message = json.loads(error_path.read_text())["error"] if error_path.exists() else "Cannot start supervisor"
                     raise ProcessError(message)
                 time.sleep(0.05)
@@ -156,9 +185,7 @@ class ManagedSubprocessBackend(SubprocessBackend):
                 if not session.exists():
                     return super().kill(name)
                 self._request(name, "kill")
-                with state_lock(session / "owner", timeout=5):
-                    pass
-                shutil.rmtree(session)
+                self._remove_stale_session(session)
         except OSError as error:
             raise ProcessError("Supervisor did not finish shutdown: " + str(error)) from error
         return None

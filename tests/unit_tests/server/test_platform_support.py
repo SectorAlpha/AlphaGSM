@@ -139,6 +139,7 @@ def test_update_checks_selected_game_build_before_downloading(monkeypatch):
     from tests.unit_tests.server.test_server import make_server
     from server import ServerError
     example = make_server()
+    example.data['dir'] = '/srv/tf2'
     example.module.commands = ['update']
     example.module.process_platforms = ['linux']
     example.module.command_functions = {'update': lambda *a: pytest.fail('must reject before download')}

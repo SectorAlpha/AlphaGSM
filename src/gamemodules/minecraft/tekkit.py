@@ -12,6 +12,7 @@ import html5lib
 from .vanilla import *
 from . import vanilla as van
 from utils.cmdparse.cmdspec import CmdSpec, OptSpec, ArgSpec
+from utils.interaction import require_setup_input
 from utils.gamemodules import common as gamemodule_common
 
 # path to the download page
@@ -109,6 +110,7 @@ def configure(
                     latest_url
                 )
             )
+            require_setup_input("download URL")
             inp = input(
                 "Please enter the url to download tekkit from or 'latest' for the latest version: [{}] ".format(
                     url

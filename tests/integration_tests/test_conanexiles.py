@@ -56,7 +56,8 @@ def test_conanexiles_lifecycle(tmp_path, runtime_backend):
     home_dir.mkdir()
     install_dir = Path(os.environ.get("ALPHAGSM_CONAN_INSTALL_DIR", tmp_path / "server"))
     config_path = tmp_path / "alphagsm.conf"
-    server_name = ("itconan" + tmp_path.name.replace("_", "")[-8:])[:15]
+    # Keep all eight mkdtemp suffix characters, including valid underscores.
+    server_name = ("itconan" + tmp_path.name[-8:])[:15]
     image = resolve_runtime_image(
         "ALPHAGSM_BACKEND_DOCKER_IMAGE_STEAMCMD_LINUX",
         LOCAL_STEAMCMD_LINUX_IMAGE,

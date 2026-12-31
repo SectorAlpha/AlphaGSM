@@ -15,6 +15,7 @@ import time
 from contextlib import contextmanager
 
 from core.control.errors import ControlError
+from utils.state_io import make_state_dirs
 
 OWNER = "owner"
 ACTIONS = frozenset({"status", "logs", "start", "stop", "restart"})
@@ -72,7 +73,7 @@ class Store:
             for component in [self.path, *self.path.parents]:
                 if component.is_symlink():
                     raise ControlError("invalid")
-            self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            make_state_dirs(self.path.parent)
             if not self.path.parent.is_dir():
                 raise ControlError("invalid")
             os.chmod(self.path.parent, 0o700)

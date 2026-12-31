@@ -152,7 +152,7 @@ if ($created.Code -ne 0) { Write-Host $created.Text }
 $again = Invoke-Wrapper 'ps test' create minecraft.vanilla
 Assert-True ($again.Code -ne 0 -and $again.Text -match 'already') 'the same spaced name is found again'
 $notSetUp = Invoke-Wrapper 'ps test' info --json
-Assert-True ($notSetUp.Code -eq 3) "a command error keeps AlphaGSM exit code 3 (got $($notSetUp.Code))"
+Assert-True ($notSetUp.Code -eq 1 -and $notSetUp.Text -match "setup") "an unconfigured server keeps operation exit code 1 and a setup hint (got $($notSetUp.Code))"
 
 if ($MinecraftJar -and $Java) {
     $name = 'psmc'

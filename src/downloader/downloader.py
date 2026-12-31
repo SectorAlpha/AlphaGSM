@@ -10,7 +10,7 @@ import sys
 from urllib.parse import quote, unquote
 from utils.platform_info import IS_WINDOWS
 from utils.settings import settings
-from utils.state_io import atomic_write_text, state_lock
+from utils.state_io import atomic_write_text, make_state_dirs, state_lock
 
 if not IS_WINDOWS:
     import pwd  # pylint: disable=import-error
@@ -19,10 +19,14 @@ else:
 
 
 def expandcustomuser(path, user):
-    """Expand a `~/` path using the home directory of the named user."""
+    """Expand a `~/` path for the named user.
+
+    For the current user (or no user) `$HOME` wins, as it does for the rest of
+    AlphaGSM; another user's home comes from the password database.
+    """
     if path[0:2] == "~/":
-        if IS_WINDOWS or user is None:
-            return os.path.expanduser("~") + path[1:]
+        if IS_WINDOWS or user is None or user == current_user():
+            return os.path.expanduser(path)
         return pwd.getpwnam(user).pw_dir + path[1:]
     return path
 
@@ -129,7 +133,7 @@ def generatepath():
     # check if the target directory exists
     if not os.path.exists(TARGET_PATH):
         try:
-            os.makedirs(TARGET_PATH)
+            make_state_dirs(TARGET_PATH, 0o755)
         except FileExistsError:
             pass
     rnd = random.Random()
@@ -186,7 +190,7 @@ def getpathifexists(module, args):
     if not os.path.exists(DB_PATH):
         make_dirs = os.path.dirname(DB_PATH) or "."
         try:
-            os.makedirs(make_dirs)
+            make_state_dirs(make_dirs, 0o755)
         except FileExistsError:
             pass
         open(DB_PATH, "a", encoding="utf-8").close()

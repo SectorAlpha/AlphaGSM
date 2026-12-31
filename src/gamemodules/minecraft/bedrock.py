@@ -12,6 +12,7 @@ import zipfile
 
 from server import ServerError
 from utils import backups as backup_utils
+from utils.interaction import require_setup_input
 from utils.cmdparse.cmdspec import ArgSpec, CmdSpec, OptSpec
 from utils.gamemodules import common as gamemodule_common
 from utils.gamemodules.minecraft.properties_config import (
@@ -274,6 +275,7 @@ def configure(
     if port is None:
         port = server.data.get("port", 19132)
     if ask:
+        require_setup_input("port")
         inp = input(
             "Please specify the port to use for this server: [%s] " % (port,)
         ).strip()
@@ -284,6 +286,7 @@ def configure(
     if dir is None:
         dir = runtime_module.suggest_install_dir(server, server.data.get("dir"))
         if ask:
+            require_setup_input("install directory")
             inp = input(
                 "Where would you like to install the Bedrock server: [%s] " % (dir,)
             ).strip()

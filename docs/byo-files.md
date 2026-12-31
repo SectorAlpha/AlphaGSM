@@ -95,8 +95,9 @@ alphagsm myserver assets export /path/to/owned-game --output /path/to/assets.zip
 ```
 
 The server must be stopped before file acquisition/import. Standalone asset
-commands need an installation directory configured first; setup configures it
-before its file phase. Imports record ownership and refuse to replace unrelated
+commands need an installation directory, which is only kept once setup succeeds;
+if setup fails for missing files, supply them in the same run with
+`setup --assets PATH`. Imports record ownership and refuse to replace unrelated
 or externally changed files. Selected content must satisfy the same game
 requirements used by checks before publication or export.
 

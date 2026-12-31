@@ -4,55 +4,88 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "src"))
 
-if len(sys.argv) == 3 and sys.argv[1] == "--_supervise-process":
-    from screen.supervisor import serve
-    sys.exit(serve(sys.argv[2]))
+from utils.output_streams import configure_output_streams  # pylint: disable=wrong-import-position
+configure_output_streams()
 
-if sys.argv[1:2] == ["--_verify-release-proof"]:
-    from core.release_trust import run_verification
-    sys.exit(run_verification(sys.argv[2:]))
+from utils.settings import ConfigError  # pylint: disable=wrong-import-position
 
-if sys.argv[1:2] == ["--_complete-self-update"]:
-    from core.self_update import run_deferred_update
-    sys.exit(run_deferred_update(sys.argv[2:], stderr=sys.stderr))
+EXIT_CONFIG = 4
+EXIT_INTERRUPTED = 130
 
-if sys.argv[1:2] == ["--_download"]:
-    from downloader import run_download_helper
-    sys.exit(run_download_helper(sys.argv[2:]))
 
-if sys.argv[1:2] == ["--_agent-runtime"]:
-    from agent.runtime_helper import main
-    sys.exit(main(sys.argv[2:]))
+def _dispatch():
+    if len(sys.argv) == 3 and sys.argv[1] == "--_supervise-process":
+        from screen.supervisor import serve
+        sys.exit(serve(sys.argv[2]))
 
-if sys.argv[1:2] == ["qa"]:
-    from core.qa.cli import dispatch
-    qa_result = dispatch(sys.argv[2:])
-    if qa_result is not None:
-        sys.exit(qa_result)
-    # A legacy server may itself be named qa.
-    from core.main import main
-    sys.exit(main(sys.argv[0], sys.argv[1:]))
+    if sys.argv[1:2] == ["--_verify-release-proof"]:
+        from core.release_trust import run_verification
+        sys.exit(run_verification(sys.argv[2:]))
 
-if sys.argv[1:2] == ["control"]:
-    from core.control.cli import dispatch
-    control_result = dispatch(sys.argv[2:])
-    if control_result is not None:
-        sys.exit(control_result)
+    if sys.argv[1:2] == ["--_complete-self-update"]:
+        from core.self_update import run_deferred_update
+        sys.exit(run_deferred_update(sys.argv[2:], stderr=sys.stderr))
 
-if sys.argv[1:2] == ["desktop"]:
-    from core.desktop import dispatch
-    desktop_result = dispatch(sys.argv[2:])
-    if desktop_result is not None:
-        sys.exit(desktop_result)
-    # The first argument can also be an existing server named desktop.
-    from core.main import main
-    sys.exit(main(sys.argv[0], sys.argv[1:]))
+    if sys.argv[1:2] == ["--_download"]:
+        from downloader import run_download_helper
+        sys.exit(run_download_helper(sys.argv[2:]))
 
-import core as core  # pylint: disable=wrong-import-position
+    if sys.argv[1:2] == ["--_agent-runtime"]:
+        from agent.runtime_helper import main
+        sys.exit(main(sys.argv[2:]))
 
-if len(sys.argv) >= 5 and sys.argv[1] == "--_run-command":
-    if sys.argv[2] == "1":
-        print("#%AlphaGSM-INTERNAL%#", flush=True)
-    sys.exit(core.main(sys.argv[3], sys.argv[4:]))
+    if sys.argv[1:2] == ["qa"]:
+        from core.qa.cli import dispatch
+        qa_result = dispatch(sys.argv[2:])
+        if qa_result is not None:
+            sys.exit(qa_result)
+        # A legacy server may itself be named qa.
+        from core.main import main
+        sys.exit(main(sys.argv[0], sys.argv[1:]))
 
-sys.exit(core.main(sys.argv[0], sys.argv[1:]))
+    if sys.argv[1:2] == ["control"]:
+        from core.control.cli import dispatch
+        control_result = dispatch(sys.argv[2:])
+        if control_result is not None:
+            sys.exit(control_result)
+
+    if sys.argv[1:2] == ["desktop"]:
+        from core.desktop import dispatch
+        desktop_result = dispatch(sys.argv[2:])
+        if desktop_result is not None:
+            sys.exit(desktop_result)
+        # The first argument can also be an existing server named desktop.
+        from core.main import main
+        sys.exit(main(sys.argv[0], sys.argv[1:]))
+
+    import core as core  # pylint: disable=wrong-import-position
+
+    if len(sys.argv) >= 5 and sys.argv[1] == "--_run-command":
+        if sys.argv[2] == "1":
+            print("#%AlphaGSM-INTERNAL%#", flush=True)
+        sys.exit(core.main(sys.argv[3], sys.argv[4:]))
+
+    sys.exit(core.main(sys.argv[0], sys.argv[1:]))
+
+
+def _debug():
+    return os.environ.get("ALPHAGSM_DEBUG", "0").strip() not in ("", "0")
+
+
+try:
+    _dispatch()
+except ConfigError as ex:
+    # Settings are read while modules import, before core.main can report the failure.
+    if _debug():
+        import traceback
+        traceback.print_exc()
+    print("Error: " + str(ex), file=sys.stderr)
+    if ex.hint:
+        print(ex.hint, file=sys.stderr)
+    sys.exit(EXIT_CONFIG)
+except KeyboardInterrupt:
+    if _debug():
+        import traceback
+        traceback.print_exc()
+    print("Interrupted.", file=sys.stderr)
+    sys.exit(EXIT_INTERRUPTED)

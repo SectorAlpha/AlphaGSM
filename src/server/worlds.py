@@ -4,6 +4,8 @@ from pathlib import Path
 import shutil
 import tempfile
 
+from utils.interaction import require_tty
+
 from .errors import ServerError
 from . import runtime as runtime_module
 
@@ -54,6 +56,7 @@ def wipe_worlds(server, *, yes=False):
         kind = "directory and all contents" if target.is_dir() else "file"
         print("  %s (%s)" % (target, kind))
     if not yes:
+        require_tty("Wiping world data")
         try:
             confirmed = input("Permanently delete this world data? [y/N] ").strip().lower()
         except (EOFError, KeyboardInterrupt):
@@ -199,6 +202,7 @@ def hard_wipe(server, *, yes=False):
         else:
             print("  (none)")
         if not yes:
+            require_tty("Hard wipe")
             try:
                 confirmed = input("Reinstall this server and keep only that configuration? [y/N] ").strip().lower()
             except (EOFError, KeyboardInterrupt):

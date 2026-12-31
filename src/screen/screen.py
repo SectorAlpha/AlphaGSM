@@ -4,6 +4,7 @@ import subprocess as sp
 import os
 import re
 from utils.settings import settings
+from utils.state_io import make_state_dirs
 from .backend import ProcessError
 from .screen_backend import escape_screenrc_log_directory
 
@@ -77,7 +78,7 @@ def start_screen(name, command, cwd=None):
     write_screenrc()
     if not os.path.isdir(os.path.expanduser(LOGPATH)):
         try:
-            os.makedirs(os.path.expanduser(LOGPATH))
+            make_state_dirs(os.path.expanduser(LOGPATH))
         except OSError as ex:
             raise ScreenError("Log dir doesn't exist and can't create it", ex.args)
     rotatelogs(os.path.expanduser(LOGPATH), SESSIONTAG + name + ".log")
@@ -191,7 +192,7 @@ def write_screenrc(force=False):
         settings.user.getsection("core").get("alphagsm_path", "~/.alphagsm")
     )
     if not os.path.isdir(file_path):
-        os.mkdir(file_path)
+        make_state_dirs(file_path)
     file_name = SCREENRC
     if not os.path.isfile(file_name) or (force == True):
         screenrc_text = open(

@@ -28,6 +28,32 @@ _LOCKS = {}
 _REGISTRY_MUTEX = threading.Lock()
 
 
+def make_state_dirs(path, mode=0o700):
+    """Create a folder AlphaGSM keeps state in, never group- or world-writable.
+
+    Missing parents get 0o755 and the folder itself *mode*, so a permissive umask
+    such as 002 can't leave them writable by others. Existing folders are not
+    changed. Windows has no mode bits to set.
+    """
+
+    path = os.fspath(path)
+    if os.name == "nt":
+        os.makedirs(path, exist_ok=True)
+        return
+    if os.path.isdir(path):
+        return
+    parent, name = os.path.split(path)
+    if not name:
+        parent = os.path.dirname(parent)
+    if parent and not os.path.exists(parent):
+        make_state_dirs(parent, 0o755)
+    try:
+        os.mkdir(path, mode)
+    except FileExistsError:
+        if not os.path.isdir(path):
+            raise
+
+
 def sync_directory(directory):
     """Persist directory entry changes where directory fsync is supported."""
 
@@ -119,7 +145,7 @@ def state_lock(filename, *, timeout=30.0):
     """Lock state across load/mutate/save, allowing nested calls in this thread."""
 
     path = str(Path(filename).resolve()) + ".lock"
-    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    make_state_dirs(Path(path).parent, 0o755)
     with _REGISTRY_MUTEX:
         entry = _LOCKS.setdefault(path, _LockState())
     deadline = time.monotonic() + timeout

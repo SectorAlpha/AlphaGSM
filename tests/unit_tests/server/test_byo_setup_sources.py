@@ -46,6 +46,7 @@ def setup_server(tmp_path, monkeypatch):
     monkeypatch.setattr(server, "_explicit_setup_port_keys", Mock(return_value=set()))
     monkeypatch.setattr(server, "_claim_affecting_value_snapshot", Mock(return_value={}))
     monkeypatch.setattr(server, "_resolve_setup_port_claims", Mock())
+    monkeypatch.setattr(server_module.port_manager, "iter_managed_servers", lambda _s: iter(()))
     for name in ("sync_runtime_metadata", "assert_platform_requirements", "assert_host_install_requirements"):
         monkeypatch.setattr(server_module.runtime_module, name, Mock())
     monkeypatch.setattr(server_module.diagnostics_module, "record_installation_provenance", Mock())
