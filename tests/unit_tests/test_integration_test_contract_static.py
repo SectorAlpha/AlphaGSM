@@ -132,7 +132,7 @@ RUNTIME_LOG_READINESS_TESTS = (
     "test_svenserver.py",
     "test_tf2.py",
     "test_squad44server.py",
-    "test_frozenflameserver.py",
+    # Frozen Flame uses the explicit persisted-world contract below.
     "test_minecraft_bungeecord.py",
     "test_minecraft_waterfall.py",
     "test_rimworldtogetherserver.py",
@@ -1047,6 +1047,30 @@ def test_manager_log_readiness_uses_runtime_neutral_logs_command():
             offenders.append(f"{path}:{node.lineno}: manager log readiness")
 
     assert offenders == []
+
+
+
+def test_frozen_flame_requires_fresh_world_readiness():
+    path = INTEGRATION_TEST_DIR / "test_frozenflameserver.py"
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    assert ("wait_for_fresh_world_save", "tests.frozenflame_readiness") in _top_level_imports(path)
+    calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call)
+             and _call_name(node) == "wait_for_fresh_world_save"]
+    assert len(calls) == 1
+    world = calls[0]
+    assert len(world.args) == 3
+    assert isinstance(world.args[0], ast.Name) and world.args[0].id == "install_dir"
+    assert isinstance(world.args[1], ast.Name)
+    assert isinstance(world.args[2], ast.Name) and world.args[2].id == "START_TIMEOUT"
+    stamps = [node for node in ast.walk(tree) if isinstance(node, ast.Assign)
+              and any(isinstance(target, ast.Name) and target.id == world.args[1].id
+                      for target in node.targets)
+              and isinstance(node.value, ast.Call) and _call_name(node.value) == "time_ns"]
+    starts = [node for node in ast.walk(tree) if isinstance(node, ast.Call)
+              and _alphagsm_command(node) == "start"]
+    assert len(stamps) == len(starts) == 1
+    assert stamps[0].lineno < starts[0].lineno < world.lineno
+    assert _manager_log_readiness_calls(tree) == []
 
 
 @pytest.mark.parametrize("filename,protocol", [("test_ts3server.py", "ts3"), ("test_qlserver.py", "a2s")])
