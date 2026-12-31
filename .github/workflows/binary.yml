@@ -286,7 +286,8 @@ jobs:
           python-version: "3.12"
           architecture: x64
       - name: Prepare the isolated hosted TF2 runner
-        timeout-minutes: 10
+        # Ubuntu package downloads can exceed ten minutes on hosted runners.
+        timeout-minutes: 20
         run: bash scripts/prepare_tf2_binary_ci.sh prepare
       - name: Download the already-validated Linux x64 executable
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
