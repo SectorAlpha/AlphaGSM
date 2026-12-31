@@ -4,6 +4,7 @@ from pathlib import Path
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -26,7 +27,8 @@ int main(int argc, char **argv) {
     fprintf(f, "%lu\\n", ++ticks); fclose(f); usleep(50000); }
 }
 ''')
-        executable = root / "fixture"
+        executable = root / "FrozenFlame/Binaries/Linux/FrozenFlameServer-Linux-Shipping"
+        executable.parent.mkdir(parents=True)
         subprocess.run(["cc", "-g", "-O0", str(source), "-o", str(executable)], check=True)
         counter = root / "ticks"
         process = subprocess.Popen([str(executable), str(counter)])
@@ -51,6 +53,17 @@ int main(int argc, char **argv) {
                 identity = probe.identity(process.pid, executable, os.getuid())
                 assert identity["tracer"] == 0 and identity["state"] not in {"T", "t"}
                 assert process.poll() is None
+            environment = {**os.environ, "SUDO_UID": str(os.getuid()), "GITHUB_ACTIONS": "true"}
+            cli = subprocess.run([sys.executable, str(probe_path), str(root)],
+                                 env=environment, check=True, capture_output=True, text=True, timeout=20)
+            result = json.loads(cli.stdout)
+            print(json.dumps({"exact_install_cli": result}), flush=True)
+            assert result["attached"] and result["resume_verified"]
+            assert not result["timed_out"]
+            environment["SUDO_UID"] = str(os.getuid() + 1)
+            rejected = subprocess.run([sys.executable, str(probe_path), str(root)],
+                                      env=environment, check=True, capture_output=True, text=True, timeout=5)
+            assert json.loads(rejected.stdout) == {"status": "no-unique-owned-fixture"}
         finally:
             process.terminate()
             process.wait(timeout=3)
