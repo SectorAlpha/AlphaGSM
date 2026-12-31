@@ -77,3 +77,38 @@ def test_stack_trial_is_opt_in_only_after_latched_failure_and_cannot_pass_gate()
 ])
 def test_function_identifier_excludes_arguments_paths_addresses_and_unbounded_text(symbol, expected):
     assert load_probe().symbol_identifier(symbol) == expected
+
+
+def test_save_inventory_reports_counts_and_magic_without_names_or_contents(tmp_path):
+    probe = load_probe()
+    root = tmp_path / "FrozenFlame/Saved/SaveGames"
+    root.mkdir(parents=True)
+    (root / "private-world.sav").write_bytes(b"GVASprivate world contents")
+    (root / "private-profile.dat").write_bytes(b"other private contents")
+    result = probe.save_inventory(tmp_path)
+    assert result["files"] == 2 and result["unreal_headers"] == 1
+    assert result["bytes"] == 48
+    assert set(result) == {"files", "bytes", "unreal_headers"}
+
+
+def test_save_inventory_does_not_follow_links_outside_fixture(tmp_path):
+    probe = load_probe()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "private.sav").write_bytes(b"GVASprivate contents")
+    install = tmp_path / "install"
+    root = install / "FrozenFlame/Saved/SaveGames"
+    root.mkdir(parents=True)
+    (root / "linked.sav").symlink_to(outside / "private.sav")
+    (root / "linked-directory").symlink_to(outside, target_is_directory=True)
+    assert probe.save_inventory(install) == {"files": 0, "bytes": 0, "unreal_headers": 0}
+
+
+def test_save_inventory_is_bounded_and_absent_folder_is_zero(tmp_path):
+    probe = load_probe()
+    assert probe.save_inventory(tmp_path) == {"files": 0, "bytes": 0, "unreal_headers": 0}
+    root = tmp_path / "FrozenFlame/Saved/SaveGames"
+    root.mkdir(parents=True)
+    for index in range(100):
+        (root / f"world-{index}.sav").write_bytes(b"GVAS")
+    assert probe.save_inventory(tmp_path) == {"files": 64, "bytes": 256, "unreal_headers": 64}
