@@ -22,3 +22,77 @@ jobs:
         with:
           name: workshop-fixture-regression
           path: workshop-fixture-unit.xml
+  conan-docker-lifecycle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 95
+    container:
+      image: ghcr.io/sectoralpha/alphagsm-integration-test:b0ce65ef815d
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    env:
+      ALPHAGSM_DIAGNOSTICS_DIR: ${{ github.workspace }}/diagnostics
+      ALPHAGSM_DIAGNOSTIC_IMAGE: ghcr.io/sectoralpha/alphagsm-integration-test:b0ce65ef815d
+      ALPHAGSM_BACKEND_DOCKER_IMAGE_STEAMCMD_LINUX: ghcr.io/sectoralpha/alphagsm-steamcmd-linux-runtime:71ebd84ab53a
+      ALPHAGSM_BACKEND_DOCKER_IMAGE_WINE_PROTON: ghcr.io/sectoralpha/alphagsm-wine-proton-runtime:dd54a6c1de50
+      ALPHAGSM_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      ALPHAGSM_RUN_INTEGRATION: '1'
+      ALPHAGSM_RUN_STEAMCMD: '1'
+      ALPHAGSM_TEST_RUNTIME_BACKEND: docker
+      PYTHONPATH: .:src
+      WINEPREFIX: /opt/wine
+      WINEDEBUG: '-all'
+      WINEDLLOVERRIDES: 'winex11.drv='
+      SDL_VIDEODRIVER: offscreen
+      SDL_AUDIODRIVER: dummy
+      DISPLAY: ''
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record candidate provenance
+        run: |
+          python3 - <<'PY_PROVENANCE'
+          import hashlib, os
+          from pathlib import Path
+          print('Source commit:', os.environ['GITHUB_SHA'])
+          expected = {
+              'tests/integration_tests/test_conanexiles.py': 'b58a519c6031cbe92208cfa1f050e5871daf46ef',
+              'tests/integration_tests/test_btserver.py': '9ad17eefa189013721948d5d534fd2928ffb5170',
+              'tests/integration_tests/test_wreckfestserver.py': '815dd47cadd096205d496223cfb6105b99711005',
+              'tests/integration_tests/test_stationeersserver.py': 'bfcc96492e7d04c596180b21b5d2a428655c43ce',
+              'tests/unit_tests/test_workshop_fixture_identity.py': '79144ce190f82d1a2ed7abb20be8220a713a9167',
+          }
+          for name, wanted in expected.items():
+              data = Path(name).read_bytes()
+              actual = hashlib.sha1(b'blob ' + str(len(data)).encode() + b'\0' + data).hexdigest()
+              print(name, actual)
+              assert actual == wanted
+          PY_PROVENANCE
+      - name: Match isolated integration runner preparation
+        run: |
+          df -h /
+          rm -rf /__t/*
+          docker system prune -af || true
+          df -h /
+      - name: Real unchanged Conan Docker and native Workshop lifecycle
+        run: |
+          sock_gid="$(stat -c '%g' /var/run/docker.sock)"
+          if ! getent group "$sock_gid" >/dev/null; then
+            groupadd -g "$sock_gid" dockerhost
+          fi
+          usermod -aG "$sock_gid" gsmuser
+          su --whitelist-environment=GITHUB_WORKSPACE,RUNNER_TEMP,GITHUB_ACTIONS,ALPHAGSM_DIAGNOSTICS_DIR,ALPHAGSM_DIAGNOSTIC_IMAGE,ALPHAGSM_BACKEND_DOCKER_IMAGE_STEAMCMD_LINUX,ALPHAGSM_BACKEND_DOCKER_IMAGE_WINE_PROTON,ALPHAGSM_GITHUB_TOKEN,ALPHAGSM_RUN_INTEGRATION,ALPHAGSM_RUN_STEAMCMD,ALPHAGSM_TEST_RUNTIME_BACKEND,PYTHONPATH,WINEPREFIX,WINEDEBUG,WINEDLLOVERRIDES,SDL_VIDEODRIVER,SDL_AUDIODRIVER,DISPLAY - gsmuser -c '
+            set -e
+            cd "$GITHUB_WORKSPACE"
+            export ALPHAGSM_WORK_DIR="$RUNNER_TEMP/alphagsm-work"
+            python3 scripts/run_ci_workshop_tests.py python3 -m pytest -v -s \
+              --junit-xml=conan-fixture-lifecycle.xml -o junit_logging=all \
+              "tests/integration_tests/test_conanexiles.py::test_conanexiles_lifecycle[docker]"
+          '
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: conan-fixture-real-docker
+          if-no-files-found: error
+          path: |
+            conan-fixture-lifecycle.xml
+            diagnostics/*.json
