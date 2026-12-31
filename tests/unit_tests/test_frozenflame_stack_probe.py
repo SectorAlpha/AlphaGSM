@@ -112,3 +112,16 @@ def test_save_inventory_is_bounded_and_absent_folder_is_zero(tmp_path):
     for index in range(100):
         (root / f"world-{index}.sav").write_bytes(b"GVAS")
     assert probe.save_inventory(tmp_path) == {"files": 64, "bytes": 256, "unreal_headers": 64}
+
+
+def test_module_identifiers_require_exact_file_not_same_basename(tmp_path):
+    probe = load_probe()
+    expected = tmp_path / "install/fixture"
+    expected.parent.mkdir()
+    expected.write_bytes(b"native executable")
+    other = tmp_path / "different/fixture"
+    other.parent.mkdir()
+    other.write_bytes(b"unrelated same basename")
+    assert probe.module_tag(expected, expected) == "fixture"
+    assert probe.module_tag(other, expected) == "other"
+    assert probe.module_tag(tmp_path / "missing/fixture", expected) == "other"
