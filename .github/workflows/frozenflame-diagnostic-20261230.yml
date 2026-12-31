@@ -23,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: c1857a02c5e935fc9a719341b9c460bfce92f4aa
+          ref: 7c541ec2271e42f93e52fa2aa22580ecb766bf53
           persist-credentials: false
       - name: Record exact diagnostic source
         run: git rev-parse HEAD
@@ -83,6 +83,6 @@ jobs:
         if: always()
         uses: ./.github/actions/upload-test-artifact
         with:
-          name: frozenflame-native-c1857a02
+          name: frozenflame-named-launch-trial
           path: smoke-results.txt
           if-no-files-found: warn
