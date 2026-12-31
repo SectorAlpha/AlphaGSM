@@ -6,6 +6,9 @@ server support, CI, packaging, or workflow defaults.
 Historical detail lives in git history. Keep this file focused on release-facing notes and
  high-level milestones.
 
+2026-12-31
+- CI: allow up to 20 minutes for progressing hosted Ubuntu TF2 runner preparation downloads, while keeping the 60-minute job budget and real built-executable game acceptance required.
+
 2026-12-30
 - Restore recovery: retain originals and name their recovery folder if an interrupted restore cannot roll back; refuse archive collisions with excluded live files or their parent folders before losing current data.
 - Backup safety: retain relative target/exclusion restrictions in Python ZIP backups; refuse colon paths, Windows junctions/reparse traversal, and backup targets reached through linked parents.
