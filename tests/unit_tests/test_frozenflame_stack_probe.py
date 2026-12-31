@@ -62,3 +62,18 @@ def test_stack_trial_is_opt_in_only_after_latched_failure_and_cannot_pass_gate()
     assert 'frozenflame_stack_probe.py" "$INSTALL_DIR"' in failure
     assert failure.rstrip().endswith('exit 1')
     assert 'frozenflame_stack_probe.py' not in success
+
+
+@pytest.mark.parametrize("symbol,expected", [
+    ("FEngineLoop::Tick()", "FEngineLoop::Tick"),
+    ("_ZN11FEngineLoop4TickEv", "_ZN11FEngineLoop4TickEv"),
+    ("main", "main"),
+    (None, None),
+    ("0x7fff12345678", None),
+    ("/home/private/path", None),
+    ("function with spaces", None),
+    ("name\\nprivate", None),
+    ("x" * 161, None),
+])
+def test_function_identifier_excludes_arguments_paths_addresses_and_unbounded_text(symbol, expected):
+    assert load_probe().symbol_identifier(symbol) == expected
