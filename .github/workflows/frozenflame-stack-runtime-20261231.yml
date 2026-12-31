@@ -1,0 +1,23 @@
+name: Native debugger detach and watchdog fixture
+on:
+  push:
+    branches: [codex/merge-verifier-20261230]
+    paths: [.github/workflows/frozenflame-stack-runtime-20261231.yml]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 1a9958f5abcd8cc1d3a4ce89f0591d769ccc0a91
+          persist-credentials: false
+      - name: Verify available hosted tools
+        run: |
+          git rev-parse HEAD
+          test -x /usr/bin/lldb-18
+          command -v cc
+      - name: Prove normal detach and forced-timeout recovery on an owned disposable process
+        run: sudo -n /usr/bin/python3 tests/unit_tests/test_frozenflame_stack_runtime.py
