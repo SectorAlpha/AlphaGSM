@@ -1,0 +1,24 @@
+name: Workshop fixture identity regression
+on:
+  push:
+    branches: [codex/merge-verify-workshop-fixtures-20261231]
+permissions:
+  contents: read
+  packages: read
+jobs:
+  regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - name: Exercise actual first-create identities for all four fixtures
+        run: PYTHONPATH=.:src pytest -q tests/unit_tests/test_workshop_fixture_identity.py tests/unit_tests/test_integration_config.py --junit-xml=workshop-fixture-unit.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: workshop-fixture-regression
+          path: workshop-fixture-unit.xml
