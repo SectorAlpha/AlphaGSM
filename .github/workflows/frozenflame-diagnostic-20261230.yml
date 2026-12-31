@@ -23,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 62ac0d90dd40dbfc3d5b9c5a4665a627dba461a7
+          ref: 3e4fdf3b69825aba70b9a853b410379789aa9879
           persist-credentials: false
       - name: Record exact diagnostic source
         run: git rev-parse HEAD
@@ -45,6 +45,7 @@ jobs:
         run: >-
           python -m pytest -v tests/unit_tests/test_frozenflame_smoke_diagnostics.py
           tests/unit_tests/test_frozenflame_sdk_trial.py
+          tests/unit_tests/test_frozenflame_query_wire_diagnostics.py
           tests/unit_tests/test_smoke_failure_propagation.py
       - name: Install the same system prerequisites
         run: |
@@ -80,6 +81,6 @@ jobs:
         if: always()
         uses: ./.github/actions/upload-test-artifact
         with:
-          name: frozenflame-diagnostic-62ac0d90
+          name: frozenflame-wire-3e4fdf3b
           path: smoke-results.txt
           if-no-files-found: warn
