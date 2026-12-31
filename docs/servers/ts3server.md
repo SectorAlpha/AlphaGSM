@@ -121,3 +121,20 @@ query clients or stricter custom limits still need coordinated polling.
 - **Map directory**: Check game documentation
 - **Mod directory**: Check game documentation
 - **Workshop support**: No
+
+### TeamSpeak 3.15 downloads and startup
+
+Setup follows the complete Linux server archive URL advertised by TeamSpeak,
+including its compression format. Explicit versions before 3.15 retain the
+historical `.tar.bz2` download path; 3.15 and newer use `.tar.gz`.
+
+When the installed release includes `ts3server_migrate.sh`, AlphaGSM launches
+through that bundled adapter with `--run`. This translates the existing port,
+license and MariaDB settings to the newer CLI and keeps raw ServerQuery enabled.
+The adapter requires Python 3, which is included in the AlphaGSM service-console
+runtime image. Older installations continue using their original server binary.
+
+Before upgrading an existing 3.13 installation to 3.15, back up the complete
+installation and any external database. TeamSpeak upgrades the database on first
+start, and returning to 3.13 requires restoring that backup. See the official
+[upgrade guide](https://github.com/teamspeak/teamspeak3-server/blob/main/UPGRADE.md).
