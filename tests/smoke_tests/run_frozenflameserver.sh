@@ -94,12 +94,17 @@ if [[ -n "${ALPHAGSM_FROZENFLAME_SDK_TRIAL:-}" ]]; then
   run_sdk_trial apply
 fi
 
+if [[ "${ALPHAGSM_FROZENFLAME_SAVE_TRIAL:-}" == "1" ]]; then
+  echo '[diagnostic] Save headers before AlphaGSM start'
+  "$PYTHON_BIN" "$REPO_ROOT/tests/smoke_tests/frozenflame_stack_probe.py" --save-metadata "$INSTALL_DIR" >&2 || true
+fi
 run_alphagsm "$SERVER_NAME" start
 SERVER_STARTED=1
 if ! wait_for_ready "$LOG_PATH" "$START_TIMEOUT_SECONDS"; then
   "$PYTHON_BIN" "$REPO_ROOT/tests/smoke_tests/frozenflameserver_diagnostics.py" \
     "$REPO_ROOT" "$SERVER_NAME" "$CONFIG_PATH" "$INSTALL_DIR" --passive-game-greeting --native-profile >&2 || true
   if [[ "${ALPHAGSM_FROZENFLAME_SAVE_TRIAL:-}" == "1" ]]; then
+    echo '[diagnostic] Save headers after failed readiness'
     "$PYTHON_BIN" "$REPO_ROOT/tests/smoke_tests/frozenflame_stack_probe.py" --save-metadata "$INSTALL_DIR" >&2 || true
   fi
   if [[ "${ALPHAGSM_FROZENFLAME_STACK_TRIAL:-}" == "1" ]]; then
