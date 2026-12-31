@@ -51,3 +51,13 @@ def test_different_uid_is_rejected():
     probe = load_probe()
     with pytest.raises(ValueError):
         probe.identity(os.getpid(), Path("/proc/self/exe").resolve(), os.getuid() + 1)
+
+
+def test_stack_trial_is_opt_in_only_after_latched_failure_and_cannot_pass_gate():
+    smoke = (PATH.parent / "run_frozenflameserver.sh").read_text()
+    failure = smoke.split('if ! wait_for_ready "$LOG_PATH" "$START_TIMEOUT_SECONDS"; then', 1)[1].split("\nfi", 1)[0]
+    assert 'ALPHAGSM_FROZENFLAME_STACK_TRIAL' in failure
+    assert 'sudo -n --preserve-env=GITHUB_ACTIONS /usr/bin/python3' in failure
+    assert 'frozenflame_stack_probe.py" "$INSTALL_DIR"' in failure
+    assert failure.rstrip().endswith('exit 1')
+    assert 'frozenflame_stack_probe.py' not in smoke.split("\nfi", 1)[-1]
