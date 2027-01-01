@@ -10,6 +10,7 @@ import pytest
 from scripts import ci_execution_ledger as ledger
 from scripts import collect_integration_rechecks as collector
 from scripts import ci_game_failure_issues as reporter
+from scripts import run_ci_workshop_tests as workshop
 from tests.ci_execution_fixtures import fixed_producers, game_index, job_record, write_index
 from tests.integration_tests import workshop_ci_plugin as plugin
 from tests.unit_tests import test_ci_summary as summary
@@ -778,3 +779,106 @@ def test_completed_historical_smoke_shard_matches_its_own_route(tmp_path, damage
         value = "other" if damage == "label" else "tests/smoke_tests/run_beta.sh"
         rewrite_matrix(prior, "smoke_standard_matrix", lambda rows: rows[0].update({damage: value}))
     assert_historical_recovery_blocked(tmp_path, needs, index)
+
+
+SMOKE_SCRIPT = "tests/smoke_tests/run_tf2.sh"
+SMOKE_SOURCE = "smoke-results-standard-batch"
+
+
+def workshop_smoke_producer(root, monkeypatch, attempt, child_exit, *, capture=True):
+    """Exercise the workflow's real wrapper, wrapper-exit handoff and report producer."""
+    folder = root / f"producer-{attempt}"
+    folder.mkdir()
+    observations = folder / "ci-observations"
+    observations.mkdir()
+    launch = {"effective_backend": "process", "family": None, "game_image_id": "inapplicable",
+              "process_adapter": "screen", "os": "Linux", "architecture": "x86_64", "python_version": "3.10.5"}
+    with monkeypatch.context() as patch:
+        patch.chdir(folder)
+        patch.setattr(workshop, "REPO_ROOT", folder)
+        for key, value in {"GITHUB_ACTIONS": "true", "GITHUB_RUN_ID": "102", "GITHUB_RUN_ATTEMPT": str(attempt),
+                           "GITHUB_JOB": "smoke-test-standard", "CI_BACKEND": "script",
+                           "CI_HEAD_SHA": "a" * 40, "CI_WORKFLOW_SHA": "c" * 40,
+                           "ALPHAGSM_CI_SCRIPT": SMOKE_SCRIPT, "ALPHAGSM_CI_OBSERVATIONS": str(observations)}.items():
+            patch.setenv(key, value)
+        if not capture:
+            patch.delenv("ALPHAGSM_CI_OBSERVATIONS")
+        for name in (*ledger.SMOKE_BUILDS, "classify-changes"):
+            patch.setenv("CI_REF_" + name.upper().replace("-", "_"), "1")
+
+        def child(command, **_kwargs):
+            assert command == ["bash", "./" + SMOKE_SCRIPT]
+            (observations / (ledger.digest(SMOKE_SCRIPT.encode()) + ".launch")).write_text(json.dumps(launch) + "\n")
+            return SimpleNamespace(returncode=child_exit)
+
+        patch.setattr(workshop.subprocess, "run", child)
+        patch.setattr(ledger.subprocess, "check_output", lambda *args, **kwargs: "b" * 40)
+        code = workshop.main(["bash", "./" + SMOKE_SCRIPT])
+        assert code == (1 if child_exit == 77 else child_exit)
+        patch.setattr(sys, "argv", ["ledger", "smoke-exit", "--name", SMOKE_SCRIPT, "--exit", str(code)])
+        ledger.main()
+        status = "PASSED" if code == 0 else "FAILED"
+        Path("smoke-results.txt").write_text(f"{status}: {SMOKE_SCRIPT}\n")
+        _, meta = ledger.prepare(SMOKE_SOURCE)
+        return json.loads(Path(meta + ".json").read_text())
+
+
+def test_required_smoke_preserves_child_skip_after_observed_launch(tmp_path, monkeypatch):
+    doc = workshop_smoke_producer(tmp_path, monkeypatch, 1, 77)
+    row, = doc["executions"]
+    assert row["effective_backend"] == "process" and row["runtime"]["process_adapter"] == "screen"
+    assert (row["raw_exit"], row["outcome"], row["phase"]) == (1, "failed", "script")
+    assert row["required_skip"] is True and row.get("smoke_child_exit") == 77
+    assert not ledger.runtime_observed(row)
+
+
+@pytest.mark.parametrize("child_exit", [77, 1], ids=["required-skip", "ordinary-failure"])
+def test_required_smoke_manual_pass_cannot_erase_converted_skip(tmp_path, monkeypatch, child_exit):
+    first = workshop_smoke_producer(tmp_path, monkeypatch, 1, child_exit)
+    second = workshop_smoke_producer(tmp_path, monkeypatch, 2, 0)
+    needs = summary.context()
+    summary.select_integration(needs)
+    routing = needs["classify-changes"]["outputs"]
+    routing.update(game_test_mode="all", has_smoke_standard_tests="true",
+                   smoke_standard_matrix=json.dumps({"include": [{"label": "batch", "scripts": SMOKE_SCRIPT}]}))
+    routing["integration_standard_matrix"] = routing["integration_standard_matrix"].replace("alpha", "tf2")
+    needs["smoke-test-standard"]["result"] = "success"
+    integration = SOURCE.replace("alpha", "tf2")
+    summary.report(tmp_path, integration, content=PASS.decode().replace("alpha", "tf2"))
+    summary.report(tmp_path, integration, "exit-code.txt", "0")
+    manifests = summary.manifests(tmp_path, needs)
+    path = write_index(tmp_path, routing, *manifests)
+    index = json.loads(path.read_text())
+    index["attempt"] = 2
+    summary.report(tmp_path, SMOKE_SOURCE, "smoke-results.txt", f"PASSED: {SMOKE_SCRIPT}\n")
+    for doc in (first, second):
+        job_id = 1500 + doc["producer_attempt"]
+        doc["job_id"] = doc["executions"][0]["job_id"] = job_id
+        artifact_links(doc, job_id * 2)
+        index["jobs"].append(dict(job_record(doc), conclusion="failure" if doc is first else "success"))
+        index["producers"].append(doc)
+    index["selected"].update(ledger.producer_references([second]))
+    path.write_text(json.dumps(index))
+
+    gate = summary.gate(tmp_path, needs)
+    collection = reporter.collect_results(tmp_path, *manifests)
+    complete, _ = reporter.run_is_complete(tmp_path, manifests[0], collection)
+    actions = reporter.plan_actions(collection.results, {"tf2": 8}, "RUN", summary.REPO_ROOT, 0, complete=complete)
+    closed = any(action.key == "tf2" and action.kind == "close" for action in actions)
+    if child_exit == 77:
+        assert (gate.returncode, closed) == (1, False), (gate.stdout, actions)
+        assert "FLAKY RECOVERED" not in gate.stdout
+        with pytest.raises(ValueError):
+            ledger.case_history([first["executions"][0], second["executions"][0]], run_id=102, attempt=2)
+    else:
+        assert (gate.returncode, closed) == (0, True), (gate.stdout, collection.problems)
+        assert "a1 initial failed, a2 manual passed" in gate.stdout
+
+
+def test_required_smoke_missing_wrapper_observation_is_not_verified(tmp_path, monkeypatch):
+    # Even a surviving launch record cannot establish what the wrapper converted.
+    first = workshop_smoke_producer(tmp_path, monkeypatch, 1, 77, capture=False)
+    row, = first["executions"]
+    assert row["raw_exit"] == 1 and row["effective_backend"] == "process"
+    assert row.get("smoke_child_exit") is None and row["required_skip"] is None
+    assert not ledger.runtime_observed(row)

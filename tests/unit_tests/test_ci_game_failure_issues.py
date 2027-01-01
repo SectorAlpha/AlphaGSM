@@ -1052,3 +1052,55 @@ def test_indexed_retry_cannot_erase_original_failure_when_history_changes(tmp_pa
     collection = gi.collect_results(tmp_path, routing, manifest)
     assert collection.results[game].failures and collection.results[game].passed == 0
     assert_no_destructive_plan(tmp_path, routing, collection)
+
+
+@pytest.mark.parametrize("scenario", ["cli-only", "same-game", "missing-index", "changed-report"])
+def test_weekly_unobserved_pass_is_scoped_to_its_game(tmp_path, scenario):
+    game = "warbandserver"
+    other = game if scenario == "same-game" else "first_run_tour"
+    artifacts = tmp_path / "artifacts"
+    source = "integration-results-standard-a"
+    command = "test_piped_invocation_keeps_help_behavior_without_state"
+    second = f'<testcase classname="tests.integration_tests.test_{other}" name="{command}"/>'
+    write_integration(artifacts, source, [case(game), second])
+    write_smoke(artifacts, "smoke-results-standard-s", ["PASSED: tests/smoke_tests/run_warbandserver.sh"])
+    routing = routing_for(tmp_path, ["s"], ["a"], selections=True)
+    payload = gi.json.loads(routing.read_text())
+    outputs = payload["outputs"]
+    matrix = gi.json.loads(outputs["integration_standard_matrix"])
+    if other != game:
+        matrix["include"][0]["files"] += " tests/integration_tests/test_first_run_tour.py"
+    outputs["integration_standard_matrix"] = gi.json.dumps(matrix)
+    routing.write_text(gi.json.dumps(payload))
+    manifest = recheck_manifest(tmp_path)
+    path = write_index(artifacts, outputs, routing, manifest)
+    index = gi.json.loads(path.read_text())
+    doc = next(item for item in index["producers"] if item["canonical"] == source)
+    row = next(item for item in doc["executions"] if item["case"].endswith("::" + command))
+    row["effective_backend"] = None
+    row["runtime"] = {key: value if key == "job_image_id" else None for key, value in row["runtime"].items()}
+    path.write_text(gi.json.dumps(index))
+    if scenario == "missing-index":
+        path.unlink()
+    elif scenario == "changed-report":
+        report = artifacts / source / "results.xml"
+        report.write_bytes(report.read_bytes() + b"\n")
+
+    collection = gi.collect_results(artifacts, routing, manifest)
+    complete, reason = gi.run_is_complete(artifacts, routing, collection)
+    issues = gi.OpenIssues({game: 7, "summary": 8})
+    if other != game:
+        issues[other] = 9
+    issues.recovery = gi.RecoveryState(frozenset({game, other}))
+    actions = gi.plan_actions(collection.results, issues, "RUN", ROOT, max_new=0, complete=complete)
+    if scenario in ("missing-index", "changed-report"):
+        assert not complete and collection.problems
+        assert not any(action.kind in ("close", "update") for action in actions)
+        return
+    assert complete and not collection.problems, reason
+    assert collection.results[other].passed >= 1  # Preserve the raw CLI result.
+    assert any(command in entry and "unverified" in entry.lower() for entry in collection.results[other].history)
+    closed = {action.key for action in actions if action.kind == "close"}
+    assert closed == ({game} if other != game else set())
+    update, = [action for action in actions if action.key == "summary"]
+    assert update.kind == "update" and update.recovery.pending == frozenset({other})
