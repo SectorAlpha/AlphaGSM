@@ -1,0 +1,31 @@
+name: PR56 summary recovery focused checks
+on:
+  push:
+    branches: [codex/merge-verify-pr56-summary-20270101]
+    paths:
+      - scripts/ci_game_failure_issues.py
+      - tests/unit_tests/test_ci_game_failure_issues.py
+      - .github/workflows/pr56-summary-recovery-20270101.yml
+permissions:
+  contents: read
+jobs:
+  reporter:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.10', '3.12']
+    env:
+      PYTHONPATH: .:src
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install pinned test dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Run reporter tests with fake issue operations
+        run: python -m pytest tests/unit_tests/test_ci_game_failure_issues.py -v
