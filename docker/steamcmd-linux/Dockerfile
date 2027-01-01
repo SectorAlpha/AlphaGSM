@@ -1,4 +1,5 @@
-FROM ubuntu:26.04
+# Legacy native servers need libstdc++5:i386, which Ubuntu 26.04 no longer provides.
+FROM ubuntu:24.04
 
 ARG DEBIAN_FRONTEND=noninteractive
 
