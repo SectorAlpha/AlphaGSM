@@ -1,0 +1,69 @@
+name: Isolated ARK RCON stage diagnostic
+on:
+  push:
+    branches: [codex/merge-verifier-20261230]
+    paths: [.github/workflows/ark-rcon-stage-diagnostic-20270101.yml, .github/diagnostics/ark-rcon-20270101/**]
+permissions:
+  contents: read
+  packages: read
+jobs:
+  observe-unchanged-lifecycle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    container:
+      image: ghcr.io/sectoralpha/alphagsm-integration-test@sha256:c7aac49fbfac3b4b842bd58e68dad055e6395b298250bc03bd013953df2da818
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    env:
+      ALPHAGSM_RUN_INTEGRATION: "1"
+      ALPHAGSM_RUN_STEAMCMD: "1"
+      ALPHAGSM_TEST_RUNTIME_BACKEND: auto
+      ALPHAGSM_DIAGNOSTIC_IMAGE: ghcr.io/sectoralpha/alphagsm-integration-test@sha256:c7aac49fbfac3b4b842bd58e68dad055e6395b298250bc03bd013953df2da818
+      ALPHAGSM_BACKEND_DOCKER_IMAGE_WINE_PROTON: ghcr.io/sectoralpha/alphagsm-wine-proton-runtime@sha256:3f5804629d412fcd5cabd4bec04e37f2d4bc8a48f6a086e706a6294a31985c8d
+      ALPHAGSM_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: harness
+      - uses: actions/checkout@v4
+        with:
+          ref: 8496ffaadc3ed0b97e15166848e826a4d7fd8dad
+          path: source
+      - name: Verify unchanged source and prepare fresh runner
+        run: |
+          test "$(git -C source rev-parse HEAD)" = 8496ffaadc3ed0b97e15166848e826a4d7fd8dad
+          mkdir -p diagnostics/runtime diagnostics/trace
+          git -C source rev-parse HEAD > diagnostics/source-sha.txt
+          sha256sum source/src/utils/query.py > diagnostics/source-query-sha256.txt
+          df -h /
+          rm -rf /__t/*
+          docker system prune -af
+          df -h /
+          sock_gid="$(stat -c '%g' /var/run/docker.sock)"
+          if ! getent group "$sock_gid" >/dev/null; then groupadd -g "$sock_gid" dockerhost; fi
+          usermod -aG "$sock_gid" gsmuser
+          chown -R gsmuser:gsmuser source diagnostics
+      - name: Run original ARK lifecycle with metadata-only tracing
+        run: |
+          export ALPHAGSM_RCON_TRACE_DIR="$GITHUB_WORKSPACE/diagnostics/trace"
+          export ALPHAGSM_DIAGNOSTICS_DIR="$GITHUB_WORKSPACE/diagnostics/runtime"
+          su --whitelist-environment=GITHUB_WORKSPACE,RUNNER_TEMP,GITHUB_ACTIONS,ALPHAGSM_GITHUB_TOKEN,ALPHAGSM_BACKEND_DOCKER_IMAGE_WINE_PROTON,ALPHAGSM_RUN_INTEGRATION,ALPHAGSM_RUN_STEAMCMD,ALPHAGSM_RCON_TRACE_DIR,ALPHAGSM_DIAGNOSTICS_DIR,ALPHAGSM_TEST_RUNTIME_BACKEND,ALPHAGSM_DIAGNOSTIC_IMAGE - gsmuser -c '
+            cd "$GITHUB_WORKSPACE/source"
+            export PYTHONPATH="$GITHUB_WORKSPACE/harness/.github/diagnostics/ark-rcon-20270101:.:src"
+            export ALPHAGSM_WORK_DIR="$RUNNER_TEMP/alphagsm-ark-diagnostic"
+            export WINEPREFIX=/opt/wine WINEDEBUG=-all WINEDLLOVERRIDES="winex11.drv=" SDL_VIDEODRIVER=offscreen SDL_AUDIODRIVER=dummy DISPLAY=
+            python3 scripts/run_ci_workshop_tests.py python3 -m pytest -p ark_trace_plugin -rs -o junit_logging=all --junit-xml="$GITHUB_WORKSPACE/diagnostics/lifecycle-results.xml" tests/integration_tests/test_arksurvivalascended.py::test_arksurvivalascended_lifecycle
+          '
+      - name: Require actual info and query traces and preserved source
+        if: always()
+        run: |
+          python3 harness/.github/diagnostics/ark-rcon-20270101/verify_trace.py diagnostics/trace source/src/utils/query.py
+          git -C source diff --exit-code
+      - name: Preserve diagnostic evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ark-rcon-stage-diagnostic
+          path: diagnostics/
+          if-no-files-found: error
