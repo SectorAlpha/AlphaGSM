@@ -19,7 +19,7 @@ import urllib.request
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from run_ci_workshop_tests import WORKSHOP_SMOKE_FILES
 from ci_recovery_evidence import (eligible_rechecks, eligible_smoke_rechecks, has_smoke_recheck_evidence, live_smoke_failure,
-                                  outcome, parse_cases, parse_manifest,
+                                  junit_digest, outcome, parse_manifest, read_junit,
                                   pytest_nodeid_from_testcase, read_bytes, read_manifest, routing_rows,
                                   selected_sources, selected_smoke_sources, smoke_record, smoke_results,
                                   strict_json, validate_recheck_matrix, validate_rechecks, validate_smoke_rechecks)
@@ -107,8 +107,9 @@ def verify_files(folder, expected):
     require(set(path.name for path in folder.iterdir()) == set(expected), "unexpected producer inventory")
     for name, checksum in expected.items():
         path = folder / name
-        require(path.is_file() and not path.is_symlink() and digest(read_bytes(path)) == checksum,
-                "changed report bytes")
+        require(path.is_file() and not path.is_symlink(), "changed report bytes")
+        actual = junit_digest(path) if path.suffix == ".xml" else digest(read_bytes(path))
+        require(actual == checksum, "changed report bytes")
 
 
 def valid_smoke_exit(child, wrapper):
@@ -264,14 +265,20 @@ def observation(case, status, job_image):
     return launch.get("effective_backend"), phase, runtime, required_skip
 
 
-def report_rows(folder, name):
+def _junit_rows(cases):
+    for case in cases:
+        yield pytest_nodeid_from_testcase(case), outcome(case)
+
+
+def report_rows(folder, name, expected_digest=None):
     if name == "smoke-results.txt":
         for line in read_bytes(folder / name).decode().splitlines():
             status, script = smoke_record(line)
             yield script, status.lower()
     else:
-        for case in parse_cases(read_bytes(folder / name)):
-            yield pytest_nodeid_from_testcase(case), outcome(case)
+        cases, checksum = read_junit(folder / name)
+        require(expected_digest is None or checksum == expected_digest, "changed report bytes")
+        yield from _junit_rows(cases)
 
 
 def contract(name):
@@ -318,6 +325,12 @@ def prepare(name):
                                                            text=True).strip(), "workflow_sha": env["CI_WORKFLOW_SHA"]}
     doc = {"schema_version": 1, **base, "canonical": name, "files": {}, "executions": [], "upstream": {}}
     for filename in files:
+        if filename.endswith(".xml"):
+            if game:
+                cases, doc["files"][filename] = read_junit(Path(filename))
+            else:
+                doc["files"][filename] = junit_digest(Path(filename))
+            continue
         data = read_bytes(Path(filename))
         doc["files"][filename] = digest(data)
         if name in (ROUTING, COLLECTOR, SMOKE_COLLECTOR):
@@ -337,7 +350,8 @@ def prepare(name):
         smoke = game[1] == "smoke"
         image = "inapplicable" if smoke else job_image_id()
         exits = strict_json(read_bytes(OBS / "smoke-exits.json")) if smoke else {}
-        for case, status in report_rows(Path("."), report):
+        rows = report_rows(Path("."), report) if smoke else _junit_rows(cases)
+        for case, status in rows:
             effective, phase, runtime, required_skip = observation(case, status, image)
             row = {**base, "logical_source": source, "case": case, "selected_backend": env["CI_BACKEND"],
                    "effective_backend": effective, "runner_class": game[2], "runtime": runtime, "phase": phase,
@@ -591,7 +605,7 @@ def checked_rows(doc, folder):
     retry = RETRY.fullmatch(name)
     source = retry[1] if retry else name
     game = GAME.fullmatch(source)
-    cases = list(report_rows(folder, files[0]))
+    cases = list(report_rows(folder, files[0], doc["files"][files[0]]))
     rows = doc["executions"]
     require(len(cases) == len(rows) and (not retry or len(rows) == 1), "incomplete execution records")
     code = None

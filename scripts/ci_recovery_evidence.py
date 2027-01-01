@@ -1,9 +1,11 @@
 """Validate original integration reports and their isolated CI rechecks."""
 
 import hashlib
+import io
 import json
 import re
 import xml.etree.ElementTree as ET
+from xml.parsers import expat
 
 
 MAX_REPORT_BYTES = 16 * 1024 * 1024
@@ -112,14 +114,120 @@ def runtime_backend_from_artifact(artifact_name: str) -> str:
     return "auto"
 
 
-def parse_cases(data, max_cases=MAX_REPORT_CASES):
-    """Preserve error versus call failure and reject ambiguous positive evidence."""
-    if b"<!DOCTYPE" in data.upper() or b"<!ENTITY" in data.upper() or b"\0" in data:
-        raise ValueError("unsupported JUnit input")
+_CHUNK = 64 * 1024
+_MAX_TOKEN = 1024 * 1024
+_MAX_DEPTH = 64
+
+
+def _blocks(source):
+    # Scan finite artifacts to EOF, including after short reads. Only retained
+    # semantics, not raw output, have a total size limit.
+    return iter(lambda: source.read(_CHUNK), b"")
+
+
+def junit_digest(path):
+    """Check immutable file identity independently of the testcase contract."""
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        for block in _blocks(source):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+class _JUnitTree:
+    """Capture structure and diagnostic details, never buffered stdout/stderr."""
+
+    def __init__(self, max_cases, max_bytes):
+        self.tree = ET.TreeBuilder()
+        self.stack = []
+        self.cases_left = max_cases
+        self.bytes_left = max_bytes
+
+    def charge(self, size):
+        self.bytes_left -= size
+        if self.bytes_left < 0:
+            raise ValueError("JUnit semantic byte budget exceeded")
+
+    def namespace(self, prefix, uri):
+        # Expat expands a URI into every qualified attribute before start().
+        # Bound that multiplier as well as the input token itself.
+        if uri and len(uri) > 256:
+            raise ValueError("excessive JUnit namespace")
+        self.charge(8 + len((prefix or "").encode()) + len((uri or "").encode()))
+
+    def start(self, tag, attrs):
+        if len(self.stack) >= _MAX_DEPTH or len(attrs) > 128:
+            raise ValueError("excessive JUnit depth or attributes")
+        if tag == "testcase":
+            self.cases_left -= 1
+            if self.cases_left < 0:
+                raise ValueError("invalid JUnit case count")
+        # Include a structural cost even for arbitrarily many empty elements.
+        self.charge(32 + len(tag.encode()) + sum(4 + len(k.encode()) + len(v.encode()) for k, v in attrs.items()))
+        self.stack.append(tag)
+        self.tree.start(tag, attrs)
+
+    def end(self, tag):
+        self.tree.end(tag)
+        self.stack.pop()
+
+    def text(self, value):
+        if self.stack and self.stack[-1] not in ("system-out", "system-err"):
+            self.charge(len(value.encode()))
+            self.tree.data(value)
+
+
+def _reject_doctype(*_args):
+    raise ValueError("unsupported JUnit declaration")
+
+
+def _xml_declaration(_version, encoding, _standalone):
+    if encoding and encoding.lower() not in ("utf-8", "utf8"):
+        raise ValueError("JUnit must be UTF-8")
+
+
+def _read_junit(source, max_cases, max_bytes):
+    target = _JUnitTree(max_cases, max_bytes)
+    parser = expat.ParserCreate("UTF-8", "}", None)
+    parser.buffer_text = True
+    parser.XmlDeclHandler = _xml_declaration
+    parser.StartDoctypeDeclHandler = _reject_doctype
+    parser.EntityDeclHandler = _reject_doctype
+    parser.StartNamespaceDeclHandler = target.namespace
+    parser.StartElementHandler = target.start
+    parser.EndElementHandler = target.end
+    parser.CharacterDataHandler = target.text
+    digest = hashlib.sha256()
+    fed = 0
     try:
-        root = ET.fromstring(data)
-    except ET.ParseError as exc:
+        for block in _blocks(source):
+            digest.update(block)
+            # Expat may keep an unfinished tag, comment, reference or processing
+            # instruction across feeds. Bound the pending token *before* feeding
+            # another chunk, independently of text callbacks or XML delimiters.
+            fed += len(block)
+            if b"\0" in block or fed - parser.CurrentByteIndex > _MAX_TOKEN:
+                raise ValueError("unsupported or excessive JUnit token")
+            parser.Parse(block, False)
+        parser.Parse(b"", True)
+    except expat.ExpatError as exc:
         raise ValueError("Malformed JUnit report") from exc
+    return _validated_cases(target.tree.close(), max_cases), digest.hexdigest()
+
+
+def read_junit(path, max_cases=MAX_REPORT_CASES, max_bytes=MAX_REPORT_BYTES):
+    """Return the validated semantic view and raw SHA256 from the same scan."""
+    with path.open("rb") as source:
+        return _read_junit(source, max_cases, max_bytes)
+
+
+def parse_cases(data, max_cases=MAX_REPORT_CASES):
+    """Validate in-memory fixtures with the same rules as file artifacts."""
+    return _read_junit(io.BytesIO(data), max_cases, MAX_REPORT_BYTES)[0]
+
+
+def _validated_cases(root, max_cases):
+    """Preserve error versus call failure and reject ambiguous positive evidence."""
     if root.tag not in ("testsuite", "testsuites"):
         raise ValueError("invalid JUnit root")
     children_by_tag = {
@@ -177,7 +285,7 @@ def selected_sources(routing):
     return sources
 
 
-def failed_rows(source, data, cases, selection):
+def failed_rows(source, report_sha256, cases, selection):
     files = {pytest_nodeid_from_testcase(case).split("::")[0] for case in cases}
     metadata = {"runtime_backend": runtime_backend_from_artifact(source)}
     if selection is not None:
@@ -185,7 +293,7 @@ def failed_rows(source, data, cases, selection):
         if files != selected_files:
             raise ValueError("missing or unexpected integration test files")
         metadata.update(runtime_backend=backend, runner_class=runner,
-                        original_report_sha256=hashlib.sha256(data).hexdigest())
+                        original_report_sha256=report_sha256)
     return [{"source_artifact": source, "nodeid": pytest_nodeid_from_testcase(case), **metadata}
             for case in cases if outcome(case) == "failed"]
 
@@ -224,7 +332,7 @@ def validate_rechecks(artifacts, outputs, expected_rows):
         if any(path not in (xml, status) for path in folder.iterdir()):
             raise ValueError("missing or unexpected recheck evidence")
         expected_files.update((xml, status))
-        cases = parse_cases(read_bytes(xml))
+        cases, _ = read_junit(xml)
         if (original_exits[source] != b"1" or len(cases) != 1
                 or pytest_nodeid_from_testcase(cases[0]) != row["nodeid"]):
             raise ValueError("recheck did not report exactly the requested test")

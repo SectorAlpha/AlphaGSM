@@ -43,7 +43,7 @@ import xml.etree.ElementTree as ET
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ci_recovery_evidence import (  # noqa: E402
-    has_smoke_recheck_evidence, matrix_rows, parse_cases, pytest_nodeid_from_testcase, read_manifest as read_ci_manifest,
+    has_smoke_recheck_evidence, matrix_rows, read_junit, pytest_nodeid_from_testcase, read_manifest as read_ci_manifest,
     routing_rows, runtime_backend_from_artifact, smoke_record, verified_history, verified_smoke_history)
 from ci_execution_ledger import describe  # noqa: E402
 from collect_integration_rechecks import collect_failed_rechecks  # noqa: E402
@@ -202,12 +202,9 @@ def read_manifest(path: Path) -> dict:
 
 def _cases(path: Path, problems: list[str]) -> list[ET.Element]:
     """Reject a whole report when malformed, inconsistent or over budget."""
-    data = _read_report(path, problems)
-    if data is None:
-        return []
     try:
-        return parse_cases(data, MAX_REPORT_CASES)
-    except (ET.ParseError, ValueError):
+        return read_junit(path, MAX_REPORT_CASES, MAX_REPORT_BYTES)[0]
+    except (OSError, ET.ParseError, ValueError):
         problems.append("unreadable report: invalid or incomplete XML")
         print("Warning: skipping unreadable report: invalid or incomplete XML")
         return []

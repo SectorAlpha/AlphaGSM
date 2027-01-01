@@ -11,7 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ci_execution_ledger import histories  # noqa: E402
-from ci_recovery_evidence import eligible_rechecks, failed_rows, outcome, parse_cases, read_bytes, read_manifest, selected_sources  # noqa: E402
+from ci_recovery_evidence import eligible_rechecks, failed_rows, outcome, read_bytes, read_junit, read_manifest, selected_sources  # noqa: E402
 
 
 def parse_args() -> argparse.Namespace:
@@ -36,13 +36,12 @@ def collect_failed_rechecks(artifacts_dir: Path, routing: dict | None = None) ->
         allowed = {"results.xml", "exit-code.txt"}
         if any(child.name not in allowed for child in path.parent.iterdir()):
             raise ValueError("unexpected file in original integration evidence")
-        data = read_bytes(path)
-        cases = parse_cases(data)
+        cases, report_sha256 = read_junit(path)
         if sources is not None:
             expected = b"1" if any(outcome(case) in ("failed", "error") for case in cases) else b"0"
             if read_bytes(path.parent / "exit-code.txt", 32).strip() != expected:
                 raise ValueError("original integration exit status disagrees with report")
-        rows.extend(failed_rows(source, data, cases, sources[source] if sources is not None else None))
+        rows.extend(failed_rows(source, report_sha256, cases, sources[source] if sources is not None else None))
     return rows
 
 

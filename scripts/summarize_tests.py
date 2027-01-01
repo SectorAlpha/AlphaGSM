@@ -10,7 +10,7 @@ import xml.etree.ElementTree as ET
 from collect_integration_rechecks import collect_failed_rechecks
 from collect_smoke_rechecks import collect_failed_rechecks as collect_smoke
 from ci_execution_ledger import describe
-from ci_recovery_evidence import (has_smoke_recheck_evidence, matrix_rows, outcome, parse_cases, pytest_nodeid_from_testcase,
+from ci_recovery_evidence import (has_smoke_recheck_evidence, matrix_rows, outcome, read_junit, pytest_nodeid_from_testcase,
                                   read_bytes, read_manifest, routing_rows, smoke_record, strict_json,
                                   validate_rechecks, verified_history, verified_smoke_history)
 from run_ci_workshop_tests import WORKSHOP_SMOKE_FILES, WORKSHOP_TEST_FILES
@@ -34,7 +34,7 @@ WINDOWS_NATIVE_CASES = {
 
 def read_report(path: Path) -> dict[str, str]:
     """Reject missing, malformed, empty, duplicate, or truncated JUnit reports."""
-    return {pytest_nodeid_from_testcase(case): outcome(case) for case in parse_cases(read_bytes(path))}
+    return {pytest_nodeid_from_testcase(case): outcome(case) for case in read_junit(path)[0]}
 
 
 def summarize(artifacts: Path, job_results: dict, routing: dict, outputs: dict,
