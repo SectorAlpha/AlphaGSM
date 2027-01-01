@@ -712,7 +712,7 @@ def _runtime_valid(value):
     if not isinstance(rows, list) or len(rows) > 32 or not all(_native_valid(row) for row in rows):
         return False
     state = value.get('state', {})
-    if not isinstance(state, dict) or not set(state) <= {'Status', 'Running', 'ExitCode', 'OOMKilled', 'Pid'}:
+    if not isinstance(state, dict) or not set(state) <= {'Status', 'Running', 'ExitCode', 'OOMKilled', 'Pid', 'StartedAt', 'FinishedAt'}:
         return False
     for key, item in state.items():
         if key in ('Running', 'OOMKilled') and type(item) is not bool:
@@ -721,7 +721,22 @@ def _runtime_valid(value):
             return False
         if key == 'Status' and item not in ('created', 'running', 'paused', 'restarting', 'removing', 'exited', 'dead'):
             return False
+        if key in ('StartedAt', 'FinishedAt') and not _docker_utc_timestamp(item):
+            return False
     return value.get('resources') is None or _resources_valid(value.get('resources', {}))
+
+
+def _docker_utc_timestamp(value):
+    """Accept bounded Docker UTC precision, including its year0001 sentinel."""
+    from datetime import datetime
+
+    if not _matches(value, r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,9})?Z'):
+        return False
+    try:
+        datetime.strptime(value[:19], '%Y-%m-%dT%H:%M:%S')
+        return True
+    except ValueError:
+        return False
 
 
 def _resources_valid(value):
