@@ -16,9 +16,9 @@ import tempfile
 import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from ci_recovery_evidence import (eligible_rechecks, matrix_rows, outcome, parse_cases, pytest_nodeid_from_testcase, read_bytes,
-                                  read_manifest, routing_rows, selected_sources, smoke_record, strict_json,
-                                  validate_rechecks)
+from ci_recovery_evidence import (eligible_rechecks, matrix_rows, outcome, parse_cases, parse_manifest,
+                                  pytest_nodeid_from_testcase, read_bytes, read_manifest, routing_rows,
+                                  selected_sources, smoke_record, strict_json, validate_rechecks)
 
 SHA = re.compile("[a-f0-9]{40}")
 HASH = re.compile("[a-f0-9]{64}")
@@ -256,8 +256,14 @@ def prepare(name):
             "logical_job_key": job, "matrix_key": matrix, "role": role, "run_head_sha": env["CI_HEAD_SHA"],
             "tested_checkout_sha": subprocess.check_output(["git", "-c", f"safe.directory={Path.cwd()}", "rev-parse", "HEAD"],
                                                            text=True).strip(), "workflow_sha": env["CI_WORKFLOW_SHA"]}
-    doc = {"schema_version": 1, **base, "canonical": name, "files": {f: digest(read_bytes(Path(f))) for f in files},
-           "executions": [], "upstream": {}}
+    doc = {"schema_version": 1, **base, "canonical": name, "files": {}, "executions": [], "upstream": {}}
+    for filename in files:
+        data = read_bytes(Path(filename))
+        doc["files"][filename] = digest(data)
+        if name in (ROUTING, COLLECTOR):
+            # Later attempts download only the current manifest. Preserve exact
+            # earlier bytes here without newline translation or reserialization.
+            doc["manifest_text"] = data.decode("utf-8")
     if name == COLLECTOR:
         index = strict_json(read_bytes(Path("artifacts/ci-index.json"), 64 * 1024 * 1024))
         require(index["run_id"] == base["run_id"] and index["attempt"] <= attempt, "wrong collector input run")
@@ -461,15 +467,29 @@ def collector_inputs(docs):
                                 or doc["canonical"].startswith("integration-results-")])
 
 
-def unused_matrix_placeholder(label, manifests):
-    """Actions can skip an empty matrix before expanding the job's display name."""
-    if label == "integration-recheck (${{ matrix.runtime_backend }}: ${{ matrix.nodeid }})":
-        checks = read_manifest(manifests[COLLECTOR])
-        return checks.get("has_rechecks") == "false" and not matrix_rows(checks["matrix"])
-    job, _, suffix = label.partition(" (")
-    if suffix != "${{ matrix.label }})":
-        return False
-    return not routing_rows(read_manifest(manifests[ROUTING]), job.replace("-test-", "_"))
+def empty_matrix_jobs(doc):
+    """Bind the empty lanes to one specific manifest producer, including old attempts."""
+    text = doc.get("manifest_text")
+    filename, = FIXED[doc["canonical"]][1]
+    require(isinstance(text, str), "missing historical manifest")
+    data = text.encode("utf-8")
+    require(digest(data) == doc["files"][filename], "changed historical manifest")
+    outputs = parse_manifest(data)
+    if doc["canonical"] == COLLECTOR:
+        rows = matrix_rows(outputs["matrix"])
+        require(outputs.get("has_rechecks") == str(bool(rows)).lower(), "recheck selection flag disagrees")
+        return set() if rows else {"integration-recheck (${{ matrix.runtime_backend }}: ${{ matrix.nodeid }})"}
+    return {f"{kind}-test-{runner}" + " (${{ matrix.label }})"
+            for kind in ("integration", "smoke") for runner in ("standard", "heavy")
+            if not routing_rows(outputs, f"{kind}_{runner}")}
+
+
+def unused_matrix_placeholder(label, index, through, empty_jobs):
+    """Only a successful producer visible to that attempt can justify a skipped matrix."""
+    name = COLLECTOR if label.startswith("integration-recheck (") else ROUTING
+    job = FIXED[name][0]
+    producer = checked_job(index, job, latest_attempt(index, job, through), through)
+    return producer["conclusion"] == "success" and label in empty_jobs.get(producer["job_id"], set())
 
 
 def validate_graph(index, manifests):
@@ -490,6 +510,7 @@ def validate_graph(index, manifests):
     selected = selected_documents(docs)
     require(index["selected"] == producer_references(selected), "missing or changed producer reference")
     bound_jobs = set()
+    empty_jobs = {}
     ids = set()
     for doc in docs:
         name = doc["canonical"]
@@ -512,6 +533,8 @@ def validate_graph(index, manifests):
         if name in FIXED:
             require(doc["role"] == "initial" and doc["matrix_key"] == "single" and not doc["executions"],
                     "invalid fixed producer")
+        if name in (ROUTING, COLLECTOR):
+            empty_jobs[doc["job_id"]] = empty_matrix_jobs(doc)
         if name == COLLECTOR:
             consumed = selected_documents([d for d in docs if d["producer_attempt"] <= number])
             require(doc["inputs"] == collector_inputs(consumed), "wrong collector input producers")
@@ -551,7 +574,8 @@ def validate_graph(index, manifests):
         if (label.startswith(("integration-test-standard (", "integration-test-heavy ("))
                 or not collecting and label.startswith(("smoke-test-standard (", "smoke-test-heavy (", "integration-recheck ("))):
             require(job["job_id"] in bound_jobs
-                    or job["conclusion"] == "skipped" and unused_matrix_placeholder(label, manifests),
+                    or job["conclusion"] == "skipped"
+                    and unused_matrix_placeholder(label, index, job["producer_attempt"], empty_jobs),
                     "missing historical producer")
     return selected
 

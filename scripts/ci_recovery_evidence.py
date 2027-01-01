@@ -38,7 +38,12 @@ def strict_json(data):
 
 
 def read_manifest(path, limit=MAX_REPORT_BYTES):
-    manifest = strict_json(read_bytes(path, limit))
+    return parse_manifest(read_bytes(path, limit))
+
+
+def parse_manifest(data):
+    """Use the same strict schema for downloaded and historical manifest bytes."""
+    manifest = strict_json(data)
     if (not isinstance(manifest, dict) or set(manifest) != {"schema_version", "outputs"}
             or type(manifest["schema_version"]) is not int or manifest["schema_version"] != 1
             or not isinstance(manifest["outputs"], dict)):
