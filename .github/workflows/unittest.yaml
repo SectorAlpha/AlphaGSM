@@ -1058,6 +1058,7 @@ jobs:
           export ALPHAGSM_WRAPPER_DOCKER_IMAGE_JAVA="${{ needs.build-java-runtime.outputs.image }}"
           export ALPHAGSM_WRAPPER_DOCKER_IMAGE_QUAKE_LINUX="${{ needs.build-quake-linux-runtime.outputs.image }}"
           export ALPHAGSM_WRAPPER_DOCKER_IMAGE_SERVICE_CONSOLE="alphagsm-service-console-runtime:ci"
+          export ALPHAGSM_BACKEND_DOCKER_IMAGE_SERVICE_CONSOLE="alphagsm-service-console-runtime:ci"
           export ALPHAGSM_WRAPPER_DOCKER_IMAGE_SIMPLE_TCP="${{ needs.build-simple-tcp-runtime.outputs.image }}"
           export ALPHAGSM_WRAPPER_DOCKER_IMAGE_STEAMCMD_LINUX="${{ needs.build-steamcmd-linux-runtime.outputs.image }}"
           export ALPHAGSM_WRAPPER_DOCKER_IMAGE_WINE_PROTON="${{ needs.build-wine-proton-runtime.outputs.image }}"
@@ -1067,8 +1068,17 @@ jobs:
             tests/backend_integration_tests/test_alphagsm_docker_wrapper.py \
             --junit-xml=backend-docker-results.xml \
             -v
+          ALPHAGSM_RUN_INTEGRATION=1 ALPHAGSM_TEST_RUNTIME_BACKEND=docker \
+            pytest tests/integration_tests/test_ts3server.py::test_ts3server_lifecycle \
+              --junit-xml=service-console-results.xml \
+              -v
           python - <<'PY'
+          from pathlib import Path
+          import sys
           import xml.etree.ElementTree as ET
+
+          sys.path.insert(0, "scripts")
+          from summarize_tests import read_report
 
           expected = (
               "test_root_wrapper_probe_matrix_covers_all_docker_runtime_families"
@@ -1083,6 +1093,42 @@ jobs:
               for outcome in ("skipped", "failure", "error")
           ):
               raise SystemExit("Service-console wrapper lifecycle must pass exactly once without skips")
+
+          backend_path = Path("backend-docker-results.xml")
+          service_path = Path("service-console-results.xml")
+          backend_results = read_report(backend_path)
+          service_results = read_report(service_path)
+          ts3_case = "tests/integration_tests/test_ts3server.py::test_ts3server_lifecycle"
+          if service_results != {ts3_case: "passed"} or ts3_case in backend_results:
+              raise SystemExit("Real TeamSpeak lifecycle must pass exactly once without skips or duplicate identity")
+
+          backend_tree = ET.parse(backend_path)
+          backend_root = backend_tree.getroot()
+          service_root = ET.parse(service_path).getroot()
+          for root in (backend_root, service_root):
+              if root.tag == "testsuites":
+                  if not len(root) or any(child.tag != "testsuite" for child in root):
+                      raise SystemExit("JUnit testsuites must contain actual testsuite elements")
+              elif root.tag != "testsuite":
+                  raise SystemExit("Invalid JUnit report root")
+
+          if backend_root.tag == "testsuite":
+              combined_root = ET.Element("testsuites")
+              combined_root.append(backend_root)
+              backend_tree._setroot(combined_root)
+              backend_root = combined_root
+          service_suites = [service_root] if service_root.tag == "testsuite" else list(service_root)
+          backend_root.extend(service_suites)
+          combined_cases = list(backend_root.iter("testcase"))
+          counts = {"tests": len(combined_cases)}
+          for attribute, tag in (("failures", "failure"), ("errors", "error"), ("skipped", "skipped")):
+              counts[attribute] = sum(case.find(tag) is not None for case in combined_cases)
+          for attribute, count in counts.items():
+              if attribute in backend_root.attrib:
+                  backend_root.set(attribute, str(count))
+          backend_tree.write(backend_path, encoding="utf-8", xml_declaration=True)
+          if read_report(backend_path) != {**backend_results, **service_results}:
+              raise SystemExit("Combined backend report must retain every original case and the real TeamSpeak proof")
           PY
       - name: Upload backend integration test results
         if: always()

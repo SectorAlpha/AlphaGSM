@@ -8,7 +8,7 @@ Historical detail lives in git history. Keep this file focused on release-facing
 
 2027-01-01
 - Runtime images: use Ubuntu 26.04 for Java, Quake, service-console, simple-TCP and the Wine probe builder; retain Ubuntu 24.04 for SteamCMD and the Wine runtime to preserve legacy libstdc++.so.5 dependencies.
-- CI: build the checkout's service-console image locally and require its Docker wrapper lifecycle to pass without skips.
+- CI: build the checkout's service-console image locally and require both its Docker wrapper and real TeamSpeak 3 lifecycle to pass without skips.
 
 2026-12-31
 - CI: retain valid underscores in parametrized native Workshop fixture suffixes so Docker lifecycle checks use legal, distinct server names.
