@@ -42,7 +42,8 @@ import xml.etree.ElementTree as ET
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ci_recovery_evidence import (  # noqa: E402
-    parse_cases, pytest_nodeid_from_testcase, runtime_backend_from_artifact, validate_rechecks)
+    matrix_rows, parse_cases, pytest_nodeid_from_testcase, read_manifest as read_ci_manifest,
+    runtime_backend_from_artifact, validate_rechecks)
 from collect_integration_rechecks import collect_failed_rechecks  # noqa: E402
 
 LABEL = "game-check"
@@ -174,24 +175,15 @@ def _read_report(path: Path, problems: list[str]) -> bytes | None:
 
 def read_manifest(path: Path) -> dict:
     """Bound metadata just as strictly as the result artifacts it authorizes."""
-    data = _read_report(path, [])
-    if data is None:
-        raise ValueError("invalid routing input")
-    manifest = json.loads(data)
-    if (not isinstance(manifest, dict) or manifest.get("schema_version") != 1
-            or not isinstance(manifest.get("outputs"), dict)):
-        raise ValueError("invalid routing manifest")
-    outputs = manifest["outputs"]
+    outputs = read_ci_manifest(path, MAX_REPORT_BYTES)
     rows = selections = 0
     for kind, field_name in (("smoke", "scripts"), ("integration", "files")):
         for runner_class in ("standard", "heavy"):
-            matrix = json.loads(outputs.get(f"{kind}_{runner_class}_matrix", '{"include": []}'))
-            if not isinstance(matrix, dict) or not isinstance(matrix.get("include"), list):
-                raise ValueError("invalid routing matrix")
-            rows += len(matrix["include"])
+            entries = matrix_rows(outputs.get(f"{kind}_{runner_class}_matrix", '{"include": []}'))
+            rows += len(entries)
             if rows > MAX_REPORT_FILES:
                 raise ValueError("routing row budget exceeded")
-            for row in matrix["include"]:
+            for row in entries:
                 if (not isinstance(row, dict) or not isinstance(row.get("label"), str)
                         or not re.fullmatch(r"[A-Za-z0-9_-]{1,200}", row["label"])):
                     raise ValueError("invalid routing row")
@@ -230,16 +222,6 @@ def collect_results(artifacts: Path, routing_path: Path | None = None,
         artifacts.glob(pattern) for pattern in patterns), MAX_REPORT_FILES + 1))
     if len(reports) > MAX_REPORT_FILES:
         return Collection({}, ["report count budget exceeded"])
-    recovery_problem = "unverified integration recheck evidence"
-    evidence_verified = False
-    if routing_path is not None and recheck_manifest is not None:
-        try:
-            originals = collect_failed_rechecks(artifacts, read_manifest(routing_path))
-            recovered, _ = validate_rechecks(artifacts, read_manifest(recheck_manifest), originals)
-            evidence_verified = True
-        except (OSError, ValueError, KeyError, TypeError, AttributeError):
-            pass
-
     for path in sorted(path for path in reports if path.name == "smoke-results.txt"):
         data = _read_report(path, problems)
         if data is None:
@@ -254,6 +236,7 @@ def collect_results(artifacts: Path, routing_path: Path | None = None,
             script = script.strip()
             match = SMOKE_RE.match(script)
             if not match:
+                problems.append("invalid smoke result path")
                 continue
             if status not in ("FAILED", "PASSED", "SKIPPED") or script in seen:
                 problems.append("invalid or duplicate smoke result")
@@ -267,6 +250,23 @@ def collect_results(artifacts: Path, routing_path: Path | None = None,
                 game.passed += 1
             else:
                 game.skipped += 1
+
+    evidence_verified = False
+    if not problems and routing_path is not None and recheck_manifest is not None:
+        try:
+            routing = read_manifest(routing_path)
+            expected_smoke = selected_files(routing, "smoke", "scripts")
+            actual_smoke = {path.name for path in artifacts.glob("smoke-results-*")}
+            if actual_smoke != set(expected_smoke) or expected_smoke != reported_files:
+                raise ValueError("missing or unexpected smoke evidence")
+            if any(child.name != "smoke-results.txt" for name in expected_smoke
+                   for child in (artifacts / name).iterdir()):
+                raise ValueError("unexpected smoke result file")
+            originals = collect_failed_rechecks(artifacts, routing)
+            recovered, _ = validate_rechecks(artifacts, read_manifest(recheck_manifest), originals)
+            evidence_verified = True
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            pass
 
     for path in sorted(path for path in reports if path.name == "results.xml"):
         artifact = path.parent.name
@@ -291,8 +291,20 @@ def collect_results(artifacts: Path, routing_path: Path | None = None,
             else:
                 game.skipped += 1
     if not evidence_verified:
-        problems.append(recovery_problem)
+        problems.append("unverified integration recheck evidence")
     return Collection(results, problems, reported_files)
+
+
+def selected_files(routing, kind, field):
+    selected = {}
+    for runner in ("standard", "heavy"):
+        for row in matrix_rows(routing[f"{kind}_{runner}_matrix"]):
+            artifact = f"{kind}-results-{runner}-{row['label']}"
+            files = set(row[field].split())
+            if not files or artifact in selected:
+                raise ValueError("missing or duplicate matrix selection metadata")
+            selected[artifact] = files
+    return selected
 
 
 def missing_artifacts(artifacts: Path, routing: dict) -> list[str]:
@@ -301,7 +313,7 @@ def missing_artifacts(artifacts: Path, routing: dict) -> list[str]:
     for kind, filename in (("smoke", "smoke-results.txt"), ("integration", "results.xml")):
         for runner_class in ("standard", "heavy"):
             matrix = routing.get(f"{kind}_{runner_class}_matrix") or '{"include": []}'
-            for row in json.loads(matrix).get("include", []):
+            for row in matrix_rows(matrix):
                 name = f"{kind}-results-{runner_class}-{row['label']}"
                 if not (artifacts / name / filename).is_file():
                     missing.append(name)
@@ -472,8 +484,8 @@ class Action:
 
 
 def _fixed(root: Path, game: str, result: GameResult | None) -> bool:
-    """True when every test file for the game reported, none failed and one passed."""
-    if result is None or result.failures or not result.passed:
+    """Require every game file to report and every observed case to pass."""
+    if result is None or result.failures or result.skipped or not result.passed:
         return False
     return all(path in result.seen for path in test_paths(root, game))
 
@@ -662,21 +674,12 @@ def run_is_complete(artifacts: Path, routing_path: Path | None, collection: Coll
         return False, f"{len(missing)} expected result artifact(s) are missing, for example {example}"
     if collection.problems:
         return False, collection.problems[0]
-    selected = 0
     try:
-        for kind, field_name in (("smoke", "scripts"), ("integration", "files")):
-            for runner_class in ("standard", "heavy"):
-                matrix = json.loads(routing[f"{kind}_{runner_class}_matrix"])
-                for row in matrix["include"]:
-                    files = row[field_name].split()
-                    if not files:
-                        return False, "missing matrix selection metadata"
-                    name = f"{kind}-results-{runner_class}-{row['label']}"
-                    if not set(files).issubset(collection.reported_files.get(name, set())):
-                        return False, "selected files did not all report in their runtime lane"
-                    selected += len(files)
+        selected = {**selected_files(routing, "smoke", "scripts"), **selected_files(routing, "integration", "files")}
     except (KeyError, TypeError, ValueError, AttributeError):
         return False, "missing or invalid matrix selection metadata"
+    if selected != collection.reported_files:
+        return False, "missing or unexpected results in the selected runtime lanes"
     return (True, "") if selected else (False, "no selected game tests")
 
 

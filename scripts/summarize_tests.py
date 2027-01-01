@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import argparse
-import json
 import os
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
-from collect_integration_rechecks import collect_failed_rechecks, read_manifest
-from ci_recovery_evidence import outcome, parse_cases, pytest_nodeid_from_testcase, read_bytes, validate_rechecks
+from collect_integration_rechecks import collect_failed_rechecks
+from ci_recovery_evidence import (matrix_rows, outcome, parse_cases, pytest_nodeid_from_testcase,
+                                  read_bytes, read_manifest, strict_json, validate_rechecks)
 from run_ci_workshop_tests import WORKSHOP_SMOKE_FILES, WORKSHOP_TEST_FILES
 
 
@@ -39,6 +39,8 @@ def summarize(artifacts: Path, job_results: dict, routing: dict, outputs: dict) 
     errors = []
     expected_files = set()
     initial_failures = set()
+    expected_smoke = set()
+    smoke_evidence_valid = True
 
     def require_job(job, expected='success'):
         result = job_results.get(job, 'missing')
@@ -65,7 +67,7 @@ def summarize(artifacts: Path, job_results: dict, routing: dict, outputs: dict) 
     for kind in ('smoke', 'integration'):
         for runner_class in ('standard', 'heavy'):
             lane = f'{kind}_{runner_class}'
-            rows = json.loads(routing[f'{lane}_matrix'])['include']
+            rows = matrix_rows(routing[f'{lane}_matrix'])
             selected = bool(rows)
             if routing.get(f'has_{lane}_tests') != str(selected).lower():
                 errors.append(f'{lane}: matrix and selection flag disagree')
@@ -77,9 +79,13 @@ def summarize(artifacts: Path, job_results: dict, routing: dict, outputs: dict) 
                 if kind == 'smoke':
                     path = artifacts / artifact / 'smoke-results.txt'
                     expected_files.add(path)
+                    if path.parent in expected_smoke:
+                        errors.append('Duplicate smoke matrix selection')
+                        smoke_evidence_valid = False
+                    expected_smoke.add(path.parent)
                     try:
                         records = {}
-                        for line in path.read_text().splitlines():
+                        for line in read_bytes(path).decode('utf-8').splitlines():
                             status, separator, script = line.partition(': ')
                             if not separator or status not in ('PASSED', 'SKIPPED', 'FAILED') or script in records:
                                 raise ValueError('Invalid or duplicate smoke result')
@@ -91,6 +97,7 @@ def summarize(artifacts: Path, job_results: dict, routing: dict, outputs: dict) 
                                       for name, status in records.items()
                                       if status == 'SKIPPED' and name in WORKSHOP_SMOKE_FILES)
                     except (OSError, ValueError) as exc:
+                        smoke_evidence_valid = False
                         errors.append(f'{path}: {exc}')
                     continue
                 results = read(artifact, 'results.xml')
@@ -122,10 +129,7 @@ def summarize(artifacts: Path, job_results: dict, routing: dict, outputs: dict) 
         errors.append('windows-native-unit: expected exactly the four native Windows cases passed without skips')
 
     try:
-        matrix = json.loads(outputs['matrix'])
-        if not isinstance(matrix, dict) or not isinstance(matrix.get('include'), list):
-            raise ValueError('expected a JSON object with an include array')
-        rechecks = matrix['include']
+        rechecks = matrix_rows(outputs['matrix'])
         required_fields = ('source_artifact', 'nodeid', 'runtime_backend', 'runner_class', 'original_report_sha256')
         if any(not isinstance(row, dict)
                or any(not isinstance(row.get(key), str) or not row[key] for key in required_fields)
@@ -142,6 +146,13 @@ def summarize(artifacts: Path, job_results: dict, routing: dict, outputs: dict) 
         expected_files.update(recheck_files)
     except (OSError, ValueError, TypeError, KeyError) as exc:
         errors.append(f'Invalid integration recheck evidence: {exc}')
+    if expected_smoke != set(artifacts.glob('smoke-results-*')) or any(
+            child.name != 'smoke-results.txt' for folder in expected_smoke if folder.is_dir()
+            for child in folder.iterdir()):
+        errors.append('Missing or unexpected smoke artifact inventory')
+        smoke_evidence_valid = False
+    if not smoke_evidence_valid:
+        recovered.clear()
     for source, nodeid in sorted(initial_failures):
         label = 'FLAKY RECOVERED' if (source, nodeid) in recovered else 'FAILED'
         print(f'{label} {nodeid} [{source}] (initial failure retained)')
@@ -163,7 +174,7 @@ def main() -> int:
     parser.add_argument('--recheck-manifest', type=Path, required=True)
     args = parser.parse_args()
     try:
-        job_results = json.loads(os.environ['CI_JOB_RESULTS_JSON'])
+        job_results = strict_json(os.environ['CI_JOB_RESULTS_JSON'])
         if not isinstance(job_results, dict) or any(not isinstance(value, str) for value in job_results.values()):
             raise ValueError('Expected compact job name to result map')
         errors = summarize(args.artifacts_dir, job_results, read_manifest(args.routing_manifest),

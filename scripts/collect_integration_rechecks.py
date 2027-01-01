@@ -10,7 +10,7 @@ from pathlib import Path
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from ci_recovery_evidence import failed_rows, outcome, parse_cases, read_bytes, selected_sources  # noqa: E402
+from ci_recovery_evidence import failed_rows, outcome, parse_cases, read_bytes, read_manifest, selected_sources  # noqa: E402
 
 
 def parse_args() -> argparse.Namespace:
@@ -25,12 +25,16 @@ def parse_args() -> argparse.Namespace:
 def collect_failed_rechecks(artifacts_dir: Path, routing: dict | None = None) -> list[dict[str, str]]:
     """Select only call failures from the original matrix reports."""
     sources = selected_sources(routing) if routing is not None else None
-    reports = sorted(artifacts_dir.glob("integration-results-*/results.xml"))
+    folders = sorted(artifacts_dir.glob("integration-results-*"))
+    reports = [folder / "results.xml" for folder in folders]
     if sources is not None and {path.parent.name for path in reports} != set(sources):
         raise ValueError("missing or unexpected integration artifacts")
     rows = []
     for path in reports:
         source = path.parent.name
+        allowed = {"results.xml", "exit-code.txt"}
+        if any(child.name not in allowed for child in path.parent.iterdir()):
+            raise ValueError("unexpected file in original integration evidence")
         data = read_bytes(path)
         cases = parse_cases(data)
         if sources is not None:
@@ -56,15 +60,6 @@ def partition_integration_failures(
         else:
             unrecovered.append(failure)
     return recovered, unrecovered
-
-
-def read_manifest(path: Path) -> dict:
-    """Read versioned CI metadata directly from disk, never from an environment entry."""
-    manifest = json.loads(path.read_text(encoding="utf-8"))
-    if (not isinstance(manifest, dict) or manifest.get("schema_version") != 1
-            or not isinstance(manifest.get("outputs"), dict)):
-        raise ValueError(f"Invalid CI manifest: {path}")
-    return manifest["outputs"]
 
 
 def main() -> int:

@@ -1279,7 +1279,7 @@ jobs:
             groupadd -g "$sock_gid" dockerhost
           fi
           usermod -aG "$sock_gid" gsmuser
-          recheck_exit=0
+          set +e
           su --whitelist-environment=ALPHAGSM_RECHECK_NODEID,ALPHAGSM_MINECRAFT_RELEASE_ID,ALPHAGSM_MINECRAFT_SERVER_URL - gsmuser -c "
             set -e
             cd '$GITHUB_WORKSPACE'
@@ -1307,7 +1307,9 @@ jobs:
             python3 scripts/run_ci_workshop_tests.py python3 -m pytest -rs -o junit_logging=all \
               --junit-xml=recheck-results.xml \
               \"\$ALPHAGSM_RECHECK_NODEID\"
-          " || recheck_exit=$?
+          "
+          recheck_exit=$?
+          set -e
           printf '%s\n' "$recheck_exit" > exit-code.txt
           exit "$recheck_exit"
       - name: Upload isolated recheck result

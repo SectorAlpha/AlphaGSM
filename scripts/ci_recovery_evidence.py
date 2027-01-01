@@ -18,6 +18,43 @@ def read_bytes(path, limit=MAX_REPORT_BYTES):
     return data
 
 
+def _unique_object(pairs):
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError("duplicate JSON field")
+        obj[key] = value
+    return obj
+
+
+def strict_json(data):
+    def invalid_constant(_value):
+        raise ValueError("invalid JSON number")
+
+    try:
+        return json.loads(data, object_pairs_hook=_unique_object, parse_constant=invalid_constant)
+    except RecursionError as exc:
+        raise ValueError("excessive JSON nesting") from exc
+
+
+def read_manifest(path, limit=MAX_REPORT_BYTES):
+    manifest = strict_json(read_bytes(path, limit))
+    if (not isinstance(manifest, dict) or set(manifest) != {"schema_version", "outputs"}
+            or type(manifest["schema_version"]) is not int or manifest["schema_version"] != 1
+            or not isinstance(manifest["outputs"], dict)):
+        raise ValueError("invalid CI manifest")
+    return manifest["outputs"]
+
+
+def matrix_rows(payload):
+    matrix = strict_json(payload)
+    if (not isinstance(matrix, dict) or set(matrix) != {"include"}
+            or not isinstance(matrix["include"], list)
+            or any(not isinstance(row, dict) for row in matrix["include"])):
+        raise ValueError("invalid CI matrix")
+    return matrix["include"]
+
+
 def pytest_nodeid_from_testcase(testcase: ET.Element) -> str:
     """Return the pytest node id represented by one JUnit testcase element."""
 
@@ -63,6 +100,16 @@ def parse_cases(data, max_cases=MAX_REPORT_CASES):
         raise ValueError("Malformed JUnit report") from exc
     if root.tag not in ("testsuite", "testsuites"):
         raise ValueError("invalid JUnit root")
+    children_by_tag = {
+        "testsuites": {"testsuite"},
+        "testsuite": {"testsuite", "testcase", "properties", "system-out", "system-err"},
+        "testcase": {"failure", "error", "skipped", "properties", "system-out", "system-err"},
+        "properties": {"property"},
+    }
+    for element in root.iter():
+        allowed = children_by_tag.get(element.tag, ())
+        if any(child.tag not in allowed for child in element):
+            raise ValueError("misplaced or unknown JUnit element")
     cases = list(root.iter("testcase"))
     if not 0 < len(cases) <= max_cases:
         raise ValueError("invalid JUnit case count")
@@ -95,7 +142,7 @@ def outcome(case):
 def selected_sources(routing):
     sources = {}
     for runner in ("standard", "heavy"):
-        for row in json.loads(routing[f"integration_{runner}_matrix"])["include"]:
+        for row in matrix_rows(routing[f"integration_{runner}_matrix"]):
             label = row["label"]
             if not isinstance(label, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,200}", label):
                 raise ValueError("invalid integration source")
@@ -122,8 +169,7 @@ def failed_rows(source, data, cases, selection):
 
 def validate_rechecks(artifacts, outputs, expected_rows):
     """Match the entire manifest and artifact inventory before crediting any pass."""
-    matrix = json.loads(outputs["matrix"])
-    rows = matrix["include"]
+    rows = matrix_rows(outputs["matrix"])
     if not isinstance(rows, list) or rows != expected_rows:
         raise ValueError("Recheck matrix does not match original failures and runner metadata")
     if outputs.get("has_rechecks") != str(bool(rows)).lower():

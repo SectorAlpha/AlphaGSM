@@ -42,3 +42,13 @@ def test_manifest_version_and_keys_are_unambiguous(tmp_path, payload):
     manifest.write_text(payload)
     with pytest.raises(ValueError):
         collector.read_manifest(manifest)
+
+
+def test_pytest_metadata_and_literal_log_text_preserve_a_clean_pass():
+    data = b"""<testsuites><testsuite tests="1" failures="0" errors="0">
+      <properties><property name="platform" value="linux"/></properties>
+      <testcase classname="tests.test_example" name="test_live">
+        <system-out>&lt;error/&gt;</system-out><system-err>ordinary stderr</system-err>
+      </testcase></testsuite></testsuites>"""
+    cases = evidence.parse_cases(data)
+    assert len(cases) == 1 and evidence.outcome(cases[0]) == "passed"
