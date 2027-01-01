@@ -1,0 +1,72 @@
+name: macOS runner capacity control
+on:
+  push:
+    branches: [codex/merge-verifier-20261230]
+    paths: [.github/workflows/macos-runner-capacity-control.yml]
+permissions:
+  contents: read
+env:
+  ALPHAGSM_MINECRAFT_RELEASE_ID: "1.21.11"
+  ALPHAGSM_MINECRAFT_SERVER_URL: "https://piston-data.mojang.com/v1/objects/64bb6d763bed0a9f1d632ec347938594144943ed/server.jar"
+
+jobs:
+  capacity-control:
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      PYTHONPATH: .:src
+    steps:
+      - name: Checkout AlphaGSM code
+        uses: actions/checkout@v7
+        with:
+          ref: 00479e73db1994d59f84aed866cc1af37a6594e6
+          persist-credentials: false
+      - name: Assert unchanged source and record runner identity
+        shell: bash
+        env:
+          EXPECTED_SOURCE: 00479e73db1994d59f84aed866cc1af37a6594e6
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SOURCE"
+          python3 - <<'PY'
+          import json, os, platform, subprocess
+          from pathlib import Path
+          Path('capacity-control.json').write_text(json.dumps({
+              'checkout_sha': subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(),
+              'checkout_tree': subprocess.check_output(['git','rev-parse','HEAD^{tree}'],text=True).strip(),
+              'workflow_sha': os.environ['GITHUB_SHA'], 'run_id': os.environ['GITHUB_RUN_ID'],
+              'run_attempt': os.environ['GITHUB_RUN_ATTEMPT'], 'runner_os': platform.system(),
+              'runner_arch': platform.machine(), 'runner_image': os.environ.get('ImageOS'),
+              'runner_image_version': os.environ.get('ImageVersion'), 'macos_version': platform.mac_ver()[0],
+              'logical_case': 'tests/backend_integration_tests/test_minecraft_macos.py',
+              'maximum_control_executions': 1}, indent=2))
+          PY
+      - name: Set up Python 3.10
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.10"
+      - name: Install Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "25"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: macOS Minecraft Integration Test
+        env:
+          ALPHAGSM_RUN_BACKEND_INTEGRATION: "1"
+        run: pytest tests/backend_integration_tests/test_minecraft_macos.py -v --junitxml=capacity-control-results.xml
+
+      - name: Preserve unchanged source check
+        if: always()
+        run: git diff --exit-code
+      - name: Preserve isolated capacity-control evidence
+        if: always()
+        uses: actions/upload-artifact@v8
+        with:
+          name: macos15-capacity-control-${{ github.run_id }}-a${{ github.run_attempt }}
+          path: |
+            capacity-control.json
+            capacity-control-results.xml
+          if-no-files-found: error
