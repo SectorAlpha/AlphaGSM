@@ -82,6 +82,13 @@ jobs:
         shell: bash
         run: |
           TASK6_CONTROL_SOURCE="$GITHUB_WORKSPACE/source" python3 -m unittest discover -s controller/.github/task6 -p test_task6_campaign_control.py -v
+      - name: Prepare disposable runner storage before a game runtime pull
+        shell: bash
+        run: |
+          df -h /
+          rm -rf /__t/*
+          docker system prune -af || true
+          df -h /
       - name: Prepare exact pinned runtime and non-root access
         shell: bash
         run: |
