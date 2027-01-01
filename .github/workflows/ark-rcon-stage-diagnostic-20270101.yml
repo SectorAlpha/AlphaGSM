@@ -63,7 +63,9 @@ jobs:
         if: always()
         run: |
           python3 harness/.github/diagnostics/ark-rcon-20270101/verify_trace.py diagnostics/trace source/src/utils/query.py
-          git -C source diff --exit-code
+          stat -c '%u:%g %a %n' "$GITHUB_WORKSPACE/source" "$GITHUB_WORKSPACE/source/.git"
+          test "$(git -c safe.directory="$GITHUB_WORKSPACE/source" -C source rev-parse HEAD)" = 8496ffaadc3ed0b97e15166848e826a4d7fd8dad
+          git -c safe.directory="$GITHUB_WORKSPACE/source" -C source diff --exit-code
       - name: Preserve diagnostic evidence
         if: always()
         uses: actions/upload-artifact@v4
