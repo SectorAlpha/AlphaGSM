@@ -520,8 +520,9 @@ def materialize_history(root, index):
             directory = raw / result["name"]
             directory.mkdir()
             for filename in doc["files"]:
-                if name == SOURCE and doc["producer_attempt"] == 1:
-                    data = PASS if filename == "results.xml" else b"0"
+                if name in (SOURCE, RETRY) and doc["producer_attempt"] == 1:
+                    failed = doc["executions"][0]["outcome"] == "failed"
+                    data = (FAIL if failed else PASS) if filename.endswith(".xml") else (b"1" if failed else b"0")
                 else:
                     data = (root / name / filename).read_bytes()
                 (directory / filename).write_bytes(data)
@@ -599,3 +600,181 @@ def test_historical_manifest_producer_preserves_exact_utf8_bytes(tmp_path, monke
     doc = json.loads(Path(meta + ".json").read_text())
     assert doc["files"][path.name] == ledger.digest(data)
     assert doc.get("manifest_text") == data.decode("utf-8")
+
+
+def rerun_routing(index):
+    """Give attempt 2 its own route so it cannot attest to attempt 1's selections."""
+    routing = deepcopy(by_name(index, ROUTING))
+    routing.update(producer_attempt=2, job_id=1300)
+    artifact_links(routing, 2600)
+    index["producers"].append(routing)
+    index["jobs"].append(job_record(routing))
+    for doc in index["producers"]:
+        if doc["producer_attempt"] == 2 and doc["canonical"] == SOURCE:
+            doc["upstream"]["classify-changes"] = 2
+        if doc["producer_attempt"] == 2 and doc["canonical"] == COLLECTOR:
+            doc["inputs"].update(ledger.producer_references([routing]))
+    index["selected"].update(ledger.producer_references([routing]))
+
+
+def historical_failed_retry(root):
+    """Initial call failure, actual failed retry, then a successful manual shard."""
+    needs, index = historical_graph(root, first_selected=True, latest_selected=False)
+    rerun_routing(index)
+    first = root / "attempt1"
+    for name, report in ((SOURCE, "results.xml"), (RETRY, "recheck-results.xml")):
+        summary.report(first, name, report, FAIL.decode())
+        summary.report(first, name, "exit-code.txt", "1")
+    retry = by_name(game_index(first, needs["classify-changes"]["outputs"]), RETRY)
+    index["jobs"] = [job for job in index["jobs"] if job["job_id"] != 1100]
+    index["jobs"].append(dict(job_record(retry), conclusion="failure"))
+    index["producers"].append(retry)
+    assert RETRY not in index["selected"]
+    assert retry["executions"][0]["original_execution_id"] == by_name(index, SOURCE)["executions"][0]["execution_id"]
+    return needs, index
+
+
+def rewrite_matrix(doc, key, mutate):
+    """Change the actual producer's payload and hash together to isolate cross-edge checks."""
+    payload = json.loads(doc["manifest_text"])
+    outputs = payload["outputs"]
+    rows = json.loads(outputs[key])["include"]
+    mutate(rows)
+    outputs[key] = json.dumps({"include": rows})
+    outputs["has_rechecks" if key == "matrix" else "has_" + key.removesuffix("_matrix") + "_tests"] = str(bool(rows)).lower()
+    doc["manifest_text"] = json.dumps(payload)
+    filename, = doc["files"]
+    doc["files"][filename] = ledger.digest(doc["manifest_text"].encode())
+
+
+def assert_historical_recovery_blocked(root, needs, index):
+    (root / "ci-index.json").write_text(json.dumps(index))
+    gate = summary.gate(root, needs)
+    collection = reporter.collect_results(root, root / "ci-routing.json", root / "ci-rechecks.json")
+    assert gate.returncode == 1 and collection.problems, (gate.stdout, gate.stderr, collection)
+    assert "FLAKY RECOVERED" not in gate.stdout and not collection.results["alpha"].history
+
+
+def test_completed_historical_retry_retains_both_failures_before_manual_recovery(tmp_path):
+    needs, index = historical_failed_retry(tmp_path)
+    target = materialize_history(tmp_path, index)
+    gate = summary.gate(target, needs)
+    assert gate.returncode == 0, gate.stdout + gate.stderr
+    trail = "passed-after-retry (3 executions, 2 workflow attempts) [a1 initial failed, a1 recheck failed, a2 manual passed]"
+    assert trail in gate.stdout and "initial failure retained" in gate.stdout
+    collection = reporter.collect_results(target, target / "ci-routing.json", target / "ci-rechecks.json")
+    assert not collection.problems
+    result = collection.results["alpha"]
+    assert result.passed == 1 and not result.failures and trail in result.history[0]
+
+
+@pytest.mark.parametrize("damage", [
+    "missing-collector", "empty-matrix", "duplicate-row", "wrong-ordinal", "source_artifact", "nodeid",
+    "runtime_backend", "runner_class", "original_report_sha256", "missing-retry-and-job", "missing-retry",
+    "missing-retry-job", "wrong-original-input", "wrong-original-execution",
+])
+def test_completed_historical_retry_requires_exact_dispatch_and_execution(tmp_path, damage):
+    needs, index = historical_failed_retry(tmp_path)
+    prior = by_name(index, COLLECTOR)
+    retry = by_name(index, RETRY)
+    if damage == "missing-collector":
+        index["producers"].remove(prior)
+    elif damage == "empty-matrix":
+        rewrite_matrix(prior, "matrix", lambda rows: rows.clear())
+    elif damage == "duplicate-row":
+        rewrite_matrix(prior, "matrix", lambda rows: rows.append(rows[0]))
+    elif damage == "wrong-ordinal":
+        retry["canonical"] = RETRY.removesuffix("-0") + "-1"
+        retry["result_artifact"]["name"] = ledger.physical_name(retry, "result")
+    elif damage.startswith("missing-retry"):
+        if damage != "missing-retry-job":
+            index["producers"].remove(retry)
+        if damage != "missing-retry":
+            index["jobs"] = [job for job in index["jobs"] if job["job_id"] != retry["job_id"]]
+    elif damage == "wrong-original-input":
+        prior["inputs"][SOURCE] = index["selected"][SOURCE]
+    elif damage == "wrong-original-execution":
+        retry["executions"][0]["original_execution_id"] = "9" * 64
+    else:
+        value = {"source_artifact": SOURCE.replace("alpha", "beta"), "nodeid": CASE + "_other",
+                 "runtime_backend": "docker", "runner_class": "heavy", "original_report_sha256": "9" * 64}[damage]
+        rewrite_matrix(prior, "matrix", lambda rows: rows[0].update({damage: value}))
+    assert_historical_recovery_blocked(tmp_path, needs, index)
+
+
+@pytest.mark.parametrize("damage", ["missing-routing", "empty-lane", "label", "files", "runtime_backend", "extra-shard"])
+def test_completed_historical_retry_requires_original_routing_selection(tmp_path, damage):
+    needs, index = historical_failed_retry(tmp_path)
+    route = by_name(index, ROUTING)
+    if damage == "missing-routing":
+        index["producers"].remove(route)
+        # The upstream REST job still succeeded. Neither the later routing
+        # producer nor a collector omitting its route can replace its evidence.
+        del by_name(index, COLLECTOR)["inputs"][ROUTING]
+    elif damage == "empty-lane":
+        rewrite_matrix(route, "integration_standard_matrix", lambda rows: rows.clear())
+    elif damage == "extra-shard":
+        rewrite_matrix(route, "integration_standard_matrix", lambda rows: rows.append(
+            dict(rows[0], label="beta-process", files="tests/integration_tests/test_beta.py")))
+    else:
+        value = {"label": "beta-process", "files": "tests/integration_tests/test_beta.py",
+                 "runtime_backend": "docker"}[damage]
+        rewrite_matrix(route, "integration_standard_matrix", lambda rows: rows[0].update({damage: value}))
+    assert_historical_recovery_blocked(tmp_path, needs, index)
+
+
+def test_completed_historical_shard_without_classify_document_blocks_collector(tmp_path):
+    needs, index = graph(tmp_path, rerun=True, collecting=True)
+    rerun_routing(index)
+    index["producers"].remove(by_name(index, ROUTING))
+    (tmp_path / "ci-index.json").write_text(json.dumps(index))
+    with pytest.raises(ValueError):
+        ledger.histories(tmp_path, needs["classify-changes"]["outputs"], tmp_path / "ci-routing.json")
+
+
+def test_completed_historical_collector_cannot_omit_eligible_failure_and_its_retry(tmp_path):
+    needs, index = historical_failed_retry(tmp_path)
+    retry = by_name(index, RETRY)
+    index["producers"].remove(retry)
+    index["jobs"] = [job for job in index["jobs"] if job["job_id"] != retry["job_id"]]
+    rewrite_matrix(by_name(index, COLLECTOR), "matrix", lambda rows: rows.clear())
+    assert_historical_recovery_blocked(tmp_path, needs, index)
+
+
+@pytest.mark.parametrize("damage", ["none", "missing-shard", "empty-lane", "label", "scripts"])
+def test_completed_historical_smoke_shard_matches_its_own_route(tmp_path, damage):
+    needs, index = historical_failed_retry(tmp_path)
+    name = "smoke-results-standard-batch"
+    selection = {"label": "batch", "scripts": "tests/smoke_tests/run_alpha.sh"}
+    summary.report(tmp_path, name, "smoke-results.txt", "PASSED: tests/smoke_tests/run_alpha.sh\n")
+    routing = needs["classify-changes"]["outputs"]
+    routing.update(has_smoke_standard_tests="true", smoke_standard_matrix=json.dumps({"include": [selection]}))
+    needs["smoke-test-standard"]["result"] = "success"
+    for route in [doc for doc in index["producers"] if doc["canonical"] == ROUTING]:
+        number = route["producer_attempt"]
+        rewrite_matrix(route, "smoke_standard_matrix", lambda rows: rows.append(selection))
+        if number == 1 and damage == "missing-shard":
+            continue
+        smoke = by_name(game_index(tmp_path, routing), name)
+        smoke.update(job_id=1400 + number, producer_attempt=number)
+        smoke["upstream"]["classify-changes"] = number
+        row, = smoke["executions"]
+        row.update(job_id=smoke["job_id"], producer_attempt=number)
+        row["execution_id"] = ledger.execution_id(row)
+        artifact_links(smoke, 2800 + number * 2)
+        index["producers"].append(smoke)
+        index["jobs"].append(job_record(smoke))
+        if number == 2:
+            index["selected"].update(ledger.producer_references([smoke]))
+    prior = by_name(index, ROUTING)
+    if damage == "none":
+        (tmp_path / "ci-index.json").write_text(json.dumps(index))
+        gate = summary.gate(tmp_path, needs)
+        assert gate.returncode == 0, gate.stdout + gate.stderr
+        return
+    if damage == "empty-lane":
+        rewrite_matrix(prior, "smoke_standard_matrix", lambda rows: rows.clear())
+    elif damage in ("label", "scripts"):
+        value = "other" if damage == "label" else "tests/smoke_tests/run_beta.sh"
+        rewrite_matrix(prior, "smoke_standard_matrix", lambda rows: rows[0].update({damage: value}))
+    assert_historical_recovery_blocked(tmp_path, needs, index)
