@@ -1020,3 +1020,33 @@ def test_unindexed_reports_are_triage_only_even_with_complete_manifests(tmp_path
     else:
         assert result.passed == 1
     assert_no_destructive_plan(tmp_path, routing, collection)
+
+
+@pytest.mark.parametrize("damage", ["runtime", "source", "original", "bytes", "duplicate"])
+def test_indexed_retry_cannot_erase_original_failure_when_history_changes(tmp_path, damage):
+    source = "integration-results-standard-alpha-docker"
+    game = "warbandserver"
+    write_integration(tmp_path, source, [case(game, message=QUERY)])
+    retry = tmp_path / f"integration-recheck-results-{source}-0"
+    retry.mkdir()
+    (retry / "recheck-results.xml").write_text(f"<testsuite>{case(game)}</testsuite>")
+    (retry / "exit-code.txt").write_text("0")
+    routing, manifest = recheck_metadata(tmp_path, source, game)
+    path = write_index(tmp_path, gi.read_manifest(routing))
+    index = gi.json.loads(path.read_text())
+    doc = index["producers"][-1]
+    row = doc["executions"][0]
+    if damage == "runtime":
+        row["runtime"]["game_image_id"] = "sha256:" + "7" * 64
+    elif damage == "source":
+        row["tested_checkout_sha"] = doc["tested_checkout_sha"] = "8" * 40
+    elif damage == "original":
+        row["original_execution_id"] = "9" * 64
+    elif damage == "bytes":
+        (retry / "recheck-results.xml").write_text(f"<testsuite>{case(game)}</testsuite>\n")
+    else:
+        index["producers"].append(doc)
+    path.write_text(gi.json.dumps(index))
+    collection = gi.collect_results(tmp_path, routing, manifest)
+    assert collection.results[game].failures and collection.results[game].passed == 0
+    assert_no_destructive_plan(tmp_path, routing, collection)

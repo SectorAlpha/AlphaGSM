@@ -102,8 +102,8 @@ class GameResult:
     failures: list[Failure] = field(default_factory=list)
     passed: int = 0
     skipped: int = 0
-    seen: set[str] = field(default_factory=set)
-    history: list[str] = field(default_factory=list)  # test files that reported this run
+    seen: set[str] = field(default_factory=set)  # test files that reported this run
+    history: list[str] = field(default_factory=list)
 
 
 @dataclass

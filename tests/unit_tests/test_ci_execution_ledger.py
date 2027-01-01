@@ -29,7 +29,7 @@ def execution(ledger, role="initial", *, attempt=1, outcome="failed", original=N
     row = {
         "run_id": 102, "producer_attempt": attempt, "job_id": None,
         "logical_job_key": RECHECK if retry else JOB,
-        "matrix_key": hashlib.sha256(CASE.encode()).hexdigest() if retry else "batch-1-of-1-docker",
+        "matrix_key": ledger.retry_key(SOURCE, CASE) if retry else "batch-1-of-1-docker",
         "run_head_sha": "a" * 40, "tested_checkout_sha": "b" * 40, "workflow_sha": "c" * 40,
         "logical_source": SOURCE, "case": CASE, "role": role, "selected_backend": "docker",
         "effective_backend": "docker", "runner_class": "standard",
@@ -249,7 +249,9 @@ def test_launch_observer_uses_only_formatted_image_id_and_never_leaks_inputs(mon
     assert calls[0][0] == ["docker", "inspect", "--type", "container", "--format", "{{.Image}}", "private-server-name"]
     path, = tmp_path.iterdir()
     assert json.loads(path.read_text()) == {"family": "java", "effective_backend": "docker",
-                                           "game_image_id": IMAGE, "process_adapter": None}
+                                           "game_image_id": IMAGE, "process_adapter": None,
+                                           "os": observer.platform.system(), "architecture": observer.platform.machine(),
+                                           "python_version": observer.platform.python_version()}
     assert "private-server-name" not in path.read_text() and "secret-value" not in path.read_text()
     monkeypatch.delenv("ALPHAGSM_CI_OBSERVATIONS")
     observer.observe_launch(container="ignored", family="java")
@@ -268,3 +270,123 @@ def test_observer_failure_does_not_change_operation_or_invent_an_identity(monkey
     observer.observe_launch(container="private-name", family="java")
     assert list(tmp_path.iterdir()) == []
     assert capsys.readouterr() == ("", "")
+
+
+def test_recheck_identity_is_distinct_for_same_case_in_two_selected_lanes(ledger):
+    assert ledger.retry_key(SOURCE, CASE) != ledger.retry_key(SOURCE.replace("-docker", "-process"), CASE)
+
+
+@pytest.mark.parametrize("damage", ["none", "missing-image-reference", "stale-producer", "wrong-report",
+                                    "missing-metadata", "extra-report", "unknown-job-id"])
+def test_collector_materializes_only_validated_inherited_reports(ledger, tmp_path, damage):
+    """The collector reran in attempt 2. Neither routing nor the test ran again."""
+    raw, metadata, restored = (tmp_path / key for key in ("raw", "metadata", "restored"))
+    raw.mkdir()
+    metadata.mkdir()
+    inv = {"run_id": 102, "attempt": 2, "run_head_sha": "a" * 40, "jobs": [], "artifacts": []}
+    docs = {}
+    build_jobs = ["build-integration-image", "build-java-runtime", "build-quake-linux-runtime",
+                  "build-wine-proton-runtime", "build-simple-tcp-runtime", "build-steamcmd-linux-runtime"]
+
+    def job(name, number=1):
+        inv["jobs"].append({"job_id": len(inv["jobs"]) + 1, "run_id": 102, "name": name,
+                            "producer_attempt": number, "conclusion": "success"})
+
+    def producer(name, rows, files, refs):
+        key, _ = ledger.contract(name)
+        base = {field: first[field] for field in (*ledger.KEY[:5], *ledger.IDENTITY[:3])}
+        doc = {**base, "job_id": None, "schema_version": 1, "canonical": name, "logical_job_key": key,
+               "matrix_key": first["matrix_key"] if rows else "single", "executions": rows,
+               "files": {filename: ledger.digest(data) for filename, data in files.items()}, "upstream": refs}
+        job(ledger.job_name(doc))
+        docs[ledger.physical_name(doc, "metadata")] = doc
+        for kind in ("result", "metadata"):
+            inv["artifacts"].append({"id": 100 + len(inv["artifacts"]), "name": ledger.physical_name(doc, kind),
+                                     "workflow_run": {"id": 102}, "expired": False, "digest": IMAGE})
+        folder = raw / ledger.physical_name(doc, "result") if rows else metadata
+        folder.mkdir(exist_ok=True)
+        for filename, data in files.items():
+            (folder / filename).write_bytes(data)
+        return folder
+
+    first = execution(ledger)
+    data = b'<testsuite><testcase classname="tests.integration_tests.test_alpha" name="test_lifecycle"><failure/></testcase></testsuite>'
+    first.update(report_sha256=ledger.digest(data), original_report_sha256=ledger.digest(data))
+    producer("ci-routing-manifest", [], {"ci-routing.json": b"{}"}, {})
+    for build in build_jobs:
+        job(build)
+    refs = dict.fromkeys(["classify-changes", *build_jobs], 1)
+    folder = producer(SOURCE, [first], {"results.xml": data, "exit-code.txt": b"1"}, refs)
+    job("collect-integration-rechecks", 2)
+    if damage == "missing-image-reference":
+        del refs["build-java-runtime"]
+    elif damage == "stale-producer":
+        job("integration-test-standard (batch-1-of-1-docker)", 2)
+    elif damage == "wrong-report":
+        (folder / "results.xml").write_bytes(data + b" ")
+    elif damage == "missing-metadata":
+        docs.popitem()
+    elif damage == "extra-report":
+        (folder / "extra.txt").write_text("unexpected")
+    elif damage == "unknown-job-id":
+        first["job_id"] = 721
+    if damage != "none":
+        with pytest.raises(ValueError):
+            ledger.materialize(inv, docs, raw, restored, metadata, collector=True)
+        return
+    index = ledger.materialize(inv, docs, raw, restored, metadata, collector=True)
+    assert index["attempt"] == 2
+    assert len(index["producers"]) == 2
+    doc = next(doc for doc in index["producers"] if doc["canonical"] == SOURCE)
+    assert doc["producer_attempt"] == 1 and doc["job_id"] == 8
+    assert index["selected"][SOURCE] == {"producer_attempt": 1, "job_id": 8, "result_id": 102, "metadata_id": 103}
+    assert doc["result_artifact"]["id"] != doc["metadata_artifact"]["id"]
+    assert (restored / SOURCE / "results.xml").read_bytes() == data
+    assert {path.name for path in (restored / SOURCE).iterdir()} == {"results.xml", "exit-code.txt"}
+
+
+def test_preupload_observations_come_from_checkout_and_actual_job_container(ledger, tmp_path, monkeypatch):
+    import json
+
+    monkeypatch.chdir(tmp_path)
+    for key, value in {"GITHUB_RUN_ID": "102", "GITHUB_RUN_ATTEMPT": "1", "GITHUB_JOB": JOB,
+                       "CI_HEAD_SHA": "a" * 40, "CI_WORKFLOW_SHA": "c" * 40,
+                       "CI_JOB_CONTAINER_ID": "job-container", "CI_BACKEND": "docker",
+                       "ALPHAGSM_DIAGNOSTIC_IMAGE": "a-mutable-tag"}.items():
+        monkeypatch.setenv(key, value)
+    data = b'<testsuite><testcase classname="tests.integration_tests.test_alpha" name="test_lifecycle"/></testsuite>'
+    (tmp_path / "results.xml").write_bytes(data)
+    (tmp_path / "exit-code.txt").write_text("0")
+    ledger.observe_phase(ledger.OBS, CASE, "setup", "passed")
+    ledger.observe_phase(ledger.OBS, CASE, "call", "passed")
+    ledger.observe_phase(ledger.OBS, CASE, "teardown", "passed")
+    runtime = {"effective_backend": "docker", "family": "steamcmd-linux", "game_image_id": IMAGE,
+               "process_adapter": None, "os": "Linux", "architecture": "x86_64", "python_version": "3.12.9"}
+    launch = ledger.OBS / (ledger.digest(CASE.encode()) + ".launch")
+    launch.write_text(json.dumps(runtime) + "\n")
+    calls = []
+
+    def output(command, **kwargs):
+        calls.append(command)
+        if command[0] == "git":
+            assert command[-2:] == ["rev-parse", "HEAD"]
+            return "b" * 40 + "\n"
+        assert command == ["docker", "inspect", "--type", "container", "--format", "{{.Image}}", "job-container"]
+        return JOB_IMAGE + "\n"
+
+    monkeypatch.setattr(ledger.subprocess, "check_output", output)
+    raw, meta = ledger.prepare(SOURCE)
+    doc = json.loads((tmp_path / (meta + ".json")).read_text())
+    row, = doc["executions"]
+    assert raw == ledger.physical_name(doc, "result")
+    assert doc["job_id"] is None and "result_artifact" not in doc and "metadata_artifact" not in doc
+    assert (row["run_head_sha"], row["tested_checkout_sha"], row["workflow_sha"]) == ("a" * 40, "b" * 40, "c" * 40)
+    assert row["report_sha256"] == hashlib.sha256(data).hexdigest()
+    assert row["phase"] == "call" and row["runtime"]["job_image_id"] == JOB_IMAGE
+    assert row["runtime"]["game_image_id"] == IMAGE and row["effective_backend"] == "docker"
+    assert len(calls) == 2
+    monkeypatch.delenv("CI_JOB_CONTAINER_ID")
+    assert ledger.job_image_id() is None and len(calls) == 2
+    launch.unlink()
+    observed, phase, unknown = ledger.observation(CASE, "passed", None)
+    assert observed is None and phase == "call" and unknown["game_image_id"] is None

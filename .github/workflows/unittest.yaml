@@ -218,7 +218,7 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJson(needs.discover-smoke-tests.outputs.standard_matrix) }}
     env:
-      CI_BACKEND: ${{ matrix.runtime_backend || 'auto' }}
+      CI_BACKEND: script
       CI_REF_CLASSIFY_CHANGES: ${{ needs.discover-smoke-tests.outputs.routing_attempt }}
       CI_REF_BUILD_QUAKE_LINUX_RUNTIME: ${{ needs.build-quake-linux-runtime.outputs.producer_attempt }}
       CI_REF_BUILD_SIMPLE_TCP_RUNTIME: ${{ needs.build-simple-tcp-runtime.outputs.producer_attempt }}
@@ -361,7 +361,7 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJson(needs.discover-smoke-tests.outputs.heavy_matrix) }}
     env:
-      CI_BACKEND: ${{ matrix.runtime_backend || 'auto' }}
+      CI_BACKEND: script
       CI_REF_CLASSIFY_CHANGES: ${{ needs.discover-smoke-tests.outputs.routing_attempt }}
       CI_REF_BUILD_QUAKE_LINUX_RUNTIME: ${{ needs.build-quake-linux-runtime.outputs.producer_attempt }}
       CI_REF_BUILD_SIMPLE_TCP_RUNTIME: ${{ needs.build-simple-tcp-runtime.outputs.producer_attempt }}
@@ -1576,7 +1576,14 @@ jobs:
           python3 scripts/summarize_tests.py artifacts
           --routing-manifest ci-metadata/ci-routing.json
           --recheck-manifest ci-metadata/ci-rechecks.json
-      - name: Preserve native outcomes and execution index
+      - name: Preserve native job outcomes even if execution evidence is incomplete
+        if: always()
+        uses: ./.github/actions/upload-test-artifact
+        with:
+          immutable: "true"
+          name: ci-job-outcomes
+          path: ci-job-outcomes.json
+      - name: Preserve verified execution index
         if: always()
         uses: ./.github/actions/upload-test-artifact
         with:

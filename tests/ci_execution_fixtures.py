@@ -17,12 +17,12 @@ def write_index(root, routing):
             continue
         job, files = ledger.contract(name)
         smoke = match[1] == "smoke"
-        selection = sources[source][1] if not smoke else "auto"
-        backend = "process" if selection == "auto" else selection
+        selection = sources[source][1] if not smoke else "script"
+        backend = "process" if selection in ("auto", "script") else selection
         cases = list(ledger.report_rows(folder, files[0]))
         offset = len(index["producers"]) * 2 + 1
         base = {"run_id": 102, "producer_attempt": 1, "logical_job_key": job, "job_id": 1000 + offset,
-                "matrix_key": ledger.digest(cases[0][0].encode()) if retry else match[3],
+                "matrix_key": ledger.retry_key(source, cases[0][0]) if retry else match[3],
                 "role": "recheck" if retry else "initial", "run_head_sha": "a" * 40,
                 "tested_checkout_sha": "b" * 40, "workflow_sha": "c" * 40}
         doc = {**base, "canonical": name, "schema_version": 1, "executions": [],
@@ -48,6 +48,7 @@ def write_index(root, routing):
             if not retry:
                 originals[source, case] = row
         index["producers"].append(doc)
+    index["selected"] = ledger.producer_references(index["producers"])
     path = root / "ci-index.json"
     path.write_text(json.dumps(index))
     return path

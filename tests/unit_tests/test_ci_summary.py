@@ -486,3 +486,49 @@ def test_unindexed_recheck_retains_original_failure_and_job_diagnostics(tmp_path
     assert "FLAKY RECOVERED" not in result.stdout
     if lint_result == "failure":
         assert "lint: expected success, got failure" in result.stdout
+
+
+def test_manual_retry_after_failed_isolated_recheck_displays_three_executions(tmp_path):
+    from copy import deepcopy
+    from scripts import ci_execution_ledger as ledger
+
+    needs = context()
+    backend(tmp_path)
+    source = select_integration(needs)
+    failed = "<testsuite>" + CASE.format("<failure/>") + "</testsuite>"
+    report(tmp_path, source, content=failed)
+    report(tmp_path, source, "exit-code.txt", "1")
+    retry = f"integration-recheck-results-{source}-0"
+    report(tmp_path, retry, "recheck-results.xml")
+    report(tmp_path, retry, "exit-code.txt", "0")
+    row = {"source_artifact": source, "nodeid": "tests/integration_tests/test_alpha.py::test_lifecycle",
+           "runtime_backend": "process", "runner_class": "standard",
+           "original_report_sha256": hashlib.sha256(failed.encode()).hexdigest()}
+    needs["collect-integration-rechecks"]["outputs"] = {
+        "has_rechecks": "true", "matrix": json.dumps({"include": [row]})}
+    needs["integration-flake-recheck"]["result"] = "success"
+    path = write_index(tmp_path, needs["classify-changes"]["outputs"])
+    index = json.loads(path.read_text())
+    automatic = index["producers"][-1]
+    manual = deepcopy(automatic)
+    automatic["files"] = {"recheck-results.xml": hashlib.sha256(failed.encode()).hexdigest(),
+                          "exit-code.txt": hashlib.sha256(b"1").hexdigest()}
+    automatic["executions"][0].update(outcome="failed", raw_exit=1,
+                                       report_sha256=automatic["files"]["recheck-results.xml"])
+    manual.update(role="manual", producer_attempt=2, job_id=1030)
+    latest = manual["executions"][0]
+    latest.update(role="manual", producer_attempt=2, job_id=1030)
+    latest["execution_id"] = ledger.execution_id(latest)
+    for offset, kind in enumerate(("result", "metadata")):
+        manual[kind + "_artifact"].update(name=ledger.physical_name(manual, kind), id=40 + offset)
+    index["producers"].append(manual)
+    index["attempt"] = 2
+    index["selected"] = ledger.producer_references([index["producers"][0], manual])
+    path.write_text(json.dumps(index))
+
+    result = gate(tmp_path, needs)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "passed-after-retry (3 executions, 2 workflow attempts)" in result.stdout
+    assert "a1 initial failed, a1 recheck failed, a2 manual passed" in result.stdout
+    assert "0 recovered by one recheck, 1 recovered after manual reruns" in result.stdout

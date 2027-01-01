@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import platform
 import re
 import subprocess
 
@@ -36,9 +37,12 @@ def observe_launch(*, process_backend=None, container=None, family=None):
         key = hashlib.sha256(case.encode()).hexdigest()
         path = Path(directory) / (key + ".launch")
         path.parent.mkdir(parents=True, exist_ok=True)
+        record = {"effective_backend": "docker" if process_backend is None else "process",
+                  "family": family, "game_image_id": image, "process_adapter": adapter,
+                  "os": platform.system(), "architecture": platform.machine(),
+                  "python_version": platform.python_version()}
         with path.open("a", encoding="utf-8") as target:
-            target.write(json.dumps({"effective_backend": "docker" if process_backend is None else "process",
-                                     "family": family, "game_image_id": image, "process_adapter": adapter}) + "\n")
+            target.write(json.dumps(record) + "\n")
     except Exception:  # pylint: disable=broad-exception-caught
         # Observations cannot change the CLI result, including on an inaccessible daemon.
         return
