@@ -257,3 +257,24 @@ def test_native_process_not_yet_visible_is_unavailable_without_observation_retry
     assert all(row.get('native_exit', {}).get('status') == 'unavailable' for row in rows)
     assert all(row.get('native_exit', {}).get('signal') is None for row in rows)
     assert payload['runtime']['native_exit_signal'] is None
+
+
+@pytest.mark.parametrize('field', ['install_device', 'install_inode'])
+def test_selected_container_exit_rejects_invalid_retained_install_root(sibling_container, field):
+    fixture = sibling_container
+    path = fixture.seed()
+    launch = json.loads(path.read_text())
+    # These retained numbers describe the caller-visible selected mount source.
+    # Validate them against that same source, never against container st_dev/ino.
+    launch['native_identity'][field] += 1
+    path.write_text(json.dumps(launch))
+    fixture.state['mode'] = 'zombie'
+    payload = fixture.capture()
+    assert payload is not None
+    assert payload['runtime']['container_name'] == fixture.selected
+    assert payload['runtime']['state']['Running'] is True
+    rows = payload['runtime'].get('native_processes', [])
+    assert all(row.get('native_exit', {}).get('status') == 'unavailable' for row in rows), (
+        'matching container PID/namespace/path cannot override invalid retained root ' + field)
+    assert all(row.get('native_exit', {}).get('signal') is None for row in rows)
+    assert payload['runtime']['native_exit_signal'] is None
