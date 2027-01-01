@@ -60,7 +60,7 @@ def test_windows_native_workflow_runs_real_selected_cases_and_rejects_skips():
     assert job["runs-on"] == "windows-latest"
     assert job["env"]["PYTHONPATH"] == ".;src"
     steps = job["steps"]
-    assert any(step.get("uses") == "actions/setup-python@v5"
+    assert any(step.get("uses") == "actions/setup-python@v7"
                and step["with"]["python-version"] == "3.10" for step in steps)
     run = next(step for step in steps if step.get("name") == "Run native Windows unit cases")
     assert "python -m pytest" in run["run"]

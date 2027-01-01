@@ -34,9 +34,9 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout AlphaGSM code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Set up Python 3.10
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.10"
       - name: Install dependencies
@@ -51,9 +51,9 @@ jobs:
       PYTHONPATH: .:src
     steps:
       - name: Checkout AlphaGSM code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Set up Python 3.10
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.10"
           cache: "pip"
@@ -70,7 +70,7 @@ jobs:
     name: system-install-test
     steps:
       - name: Checkout AlphaGSM code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Run system-wide install test in container
         run: bash ./system_install_tests/run_system_install_in_container.sh
 
@@ -81,9 +81,9 @@ jobs:
       PYTHONPATH: .:src
     steps:
       - name: Checkout AlphaGSM code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Set up Python 3.10
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.10"
           cache: "pip"
@@ -109,9 +109,9 @@ jobs:
       PYTHONPATH: .:src
     steps:
       - name: Checkout AlphaGSM code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Set up Python 3.10
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.10"
           cache: "pip"
@@ -159,7 +159,7 @@ jobs:
       integration_heavy_matrix: ${{ steps.classify.outputs.integration_heavy_matrix }}
     steps:
       - name: Checkout AlphaGSM code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - name: Fetch PR base commit
@@ -216,7 +216,7 @@ jobs:
     name: smoke-test (${{ matrix.label }})
     steps:
       - name: Checkout AlphaGSM code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Free runner disk space for large Docker smoke coverage
         run: |
           df -h /
@@ -224,7 +224,7 @@ jobs:
           sudo docker system prune -af || true
           df -h /
       - name: Set up Python 3.10
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.10"
           cache: "pip"
@@ -255,7 +255,7 @@ jobs:
           rm -f /tmp/alphagsm-libssl1.1.deb
       - name: Install .NET 10 runtime for SS14 smoke coverage
         if: contains(matrix.scripts, 'tests/smoke_tests/run_ss14server.sh')
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v6
         with:
           dotnet-version: "10.0.x"
           dotnet-quality: ga
@@ -271,7 +271,7 @@ jobs:
         run: |
           bash scripts/install_proton.sh proton
       - name: Set up Java
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "25"
@@ -341,7 +341,7 @@ jobs:
     name: smoke-test (${{ matrix.label }})
     steps:
       - name: Checkout AlphaGSM code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Free runner disk space for large Docker smoke coverage
         run: |
           df -h /
@@ -349,7 +349,7 @@ jobs:
           sudo docker system prune -af || true
           df -h /
       - name: Set up Python 3.10
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.10"
           cache: "pip"
@@ -376,7 +376,7 @@ jobs:
           rm -f /tmp/alphagsm-libssl1.1.deb
       - name: Install .NET 10 runtime for SS14 smoke coverage
         if: contains(matrix.scripts, 'tests/smoke_tests/run_ss14server.sh')
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v6
         with:
           dotnet-version: "10.0.x"
           dotnet-quality: ga
@@ -392,7 +392,7 @@ jobs:
         run: |
           bash scripts/install_proton.sh proton
       - name: Set up Java
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "25"
@@ -471,7 +471,7 @@ jobs:
       image: ${{ steps.meta.outputs.image }}
     steps:
       - name: Checkout AlphaGSM code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Compute image tags from content hash
         id: meta
@@ -488,17 +488,17 @@ jobs:
           echo "image=${repo}:${hash}" >> "$GITHUB_OUTPUT"
 
       - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Build and push integration test image
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: .github/docker/integration-env/Dockerfile
@@ -521,7 +521,7 @@ jobs:
       image: ${{ steps.meta.outputs.image }}
     steps:
       - name: Checkout AlphaGSM code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Compute steamcmd-linux runtime image tags from content hash
         id: meta
@@ -532,17 +532,17 @@ jobs:
           echo "image=${repo}:${hash}" >> "$GITHUB_OUTPUT"
 
       - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Build and push steamcmd-linux runtime image
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: docker/steamcmd-linux/Dockerfile
@@ -563,7 +563,7 @@ jobs:
       image: ${{ steps.meta.outputs.image }}
     steps:
       - name: Checkout AlphaGSM code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Compute simple-tcp runtime image tags from content hash
         id: meta
@@ -574,17 +574,17 @@ jobs:
           echo "image=${repo}:${hash}" >> "$GITHUB_OUTPUT"
 
       - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Build and push simple-tcp runtime image
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: docker/simple-tcp/Dockerfile
@@ -605,7 +605,7 @@ jobs:
       image: ${{ steps.meta.outputs.image }}
     steps:
       - name: Checkout AlphaGSM code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Compute quake-linux runtime image tags from content hash
         id: meta
@@ -616,17 +616,17 @@ jobs:
           echo "image=${repo}:${hash}" >> "$GITHUB_OUTPUT"
 
       - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Build and push quake-linux runtime image
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: docker/quake-linux/Dockerfile
@@ -647,7 +647,7 @@ jobs:
       image: ${{ steps.meta.outputs.image }}
     steps:
       - name: Checkout AlphaGSM code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Compute java runtime image tags from content hash
         id: meta
@@ -663,17 +663,17 @@ jobs:
           echo "image=${repo}:${hash}" >> "$GITHUB_OUTPUT"
 
       - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Build and push java runtime image
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: docker/java/Dockerfile
@@ -694,7 +694,7 @@ jobs:
       image: ${{ steps.meta.outputs.image }}
     steps:
       - name: Checkout AlphaGSM code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Compute wine-proton runtime image tags from content hash
         id: meta
@@ -713,17 +713,17 @@ jobs:
           echo "image=${repo}:${hash}" >> "$GITHUB_OUTPUT"
 
       - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Build and push wine-proton runtime image
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: docker/wine-proton/Dockerfile
@@ -761,7 +761,7 @@ jobs:
     name: integration-test (${{ matrix.label }})
     steps:
       - name: Checkout AlphaGSM code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Free runner disk space for large Docker integration coverage
         run: |
           df -h /
@@ -862,7 +862,7 @@ jobs:
     name: integration-test (${{ matrix.label }})
     steps:
       - name: Checkout AlphaGSM code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Free runner disk space for large Docker integration coverage
         run: |
           df -h /
@@ -939,9 +939,9 @@ jobs:
     name: backend-smoke-test
     steps:
       - name: Checkout AlphaGSM code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Set up Python 3.10
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.10"
       - name: Install dependencies
@@ -958,13 +958,13 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y tmux
       - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Set up Java
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "25"
@@ -1000,9 +1000,9 @@ jobs:
     name: backend-integration-test
     steps:
       - name: Checkout AlphaGSM code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Set up Python 3.10
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.10"
       - name: Install dependencies
@@ -1019,13 +1019,13 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y tmux
       - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Set up Java
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "25"
@@ -1155,13 +1155,13 @@ jobs:
       PYTHONPATH: .;src
     steps:
       - name: Checkout AlphaGSM code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Set up Python 3.10
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.10"
       - name: Install Java
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "25"
@@ -1181,13 +1181,13 @@ jobs:
       PYTHONPATH: .:src
     steps:
       - name: Checkout AlphaGSM code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Set up Python 3.10
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.10"
       - name: Install Java
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "25"
@@ -1209,15 +1209,15 @@ jobs:
       has_rechecks: ${{ steps.collect.outputs.has_rechecks }}
     steps:
       - name: Checkout AlphaGSM code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Download integration test results
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: "integration-results-*"
           path: artifacts
           merge-multiple: false
       - name: Download routing manifest
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: ci-routing-manifest
           path: ci-metadata
@@ -1260,7 +1260,7 @@ jobs:
     name: "integration-recheck (${{ matrix.runtime_backend }}: ${{ matrix.nodeid }})"
     steps:
       - name: Checkout AlphaGSM code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Free runner disk space for isolated integration recheck
         run: |
           df -h /
@@ -1326,20 +1326,20 @@ jobs:
     if: always()
     steps:
       - name: Checkout AlphaGSM code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Download all test results
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: "*-results-*"
           path: artifacts
           merge-multiple: false
       - name: Download routing manifest
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: ci-routing-manifest
           path: ci-metadata
       - name: Download recheck manifest
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: ci-rechecks-manifest
           path: ci-metadata
