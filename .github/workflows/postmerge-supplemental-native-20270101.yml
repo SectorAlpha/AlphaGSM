@@ -221,7 +221,12 @@ jobs:
           trap 'kill "$event_pid" 2>/dev/null || true; wait "$event_pid" 2>/dev/null || true' EXIT
           # Same absolute workspace and temp mounts keep every child game bind
           # visible to the host daemon. Host networking preserves localhost probes.
+          # Give the actual tools container an inspectable kernel hostname:
+          # host-network Docker otherwise defaults to the host VM hostname.
+          tools_container_name="alphagsm-supplemental-${SOURCE_SHA:0:12}-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           docker run --rm --interactive --init --network host \
+            --name "$tools_container_name" --hostname "$tools_container_name" \
+            --cidfile "$PROOF_DIR/tools-container-id.txt" \
             --mount "type=bind,source=$GITHUB_WORKSPACE,target=$GITHUB_WORKSPACE" \
             --mount "type=bind,source=$RUNNER_TEMP,target=$RUNNER_TEMP" \
             --mount type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock \
@@ -229,6 +234,7 @@ jobs:
             --env GITHUB_ACTIONS=true \
             --env GITHUB_WORKSPACE --env RUNNER_TEMP --env PROOF_DIR \
             --env SOURCE_SHA --env FRESH_WINE_IMAGE \
+            --env "SUPPLEMENTAL_TOOLS_CONTAINER=$tools_container_name" \
             --env ALPHAGSM_GITHUB_TOKEN --env ALPHAGSM_WORK_DIR \
             --entrypoint /bin/bash "$INTEGRATION_TOOLS_IMAGE" -s <<'CONTAINER'
           set -euo pipefail
@@ -241,7 +247,7 @@ jobs:
           # The pinned image supplies tools only. Dependencies come from this M.
           python3 -m pip install --break-system-packages -r requirements.txt
           install -d -o 1001 -g 1001 "$ALPHAGSM_WORK_DIR" "$PROOF_DIR/diagnostics"
-          su --whitelist-environment=GITHUB_ACTIONS,GITHUB_WORKSPACE,RUNNER_TEMP,PROOF_DIR,SOURCE_SHA,FRESH_WINE_IMAGE,ALPHAGSM_GITHUB_TOKEN,ALPHAGSM_WORK_DIR \
+          su --whitelist-environment=HOSTNAME,SUPPLEMENTAL_TOOLS_CONTAINER,GITHUB_ACTIONS,GITHUB_WORKSPACE,RUNNER_TEMP,PROOF_DIR,SOURCE_SHA,FRESH_WINE_IMAGE,ALPHAGSM_GITHUB_TOKEN,ALPHAGSM_WORK_DIR \
             - gsmuser -s /bin/bash -c '
           set -euo pipefail
           cd "$GITHUB_WORKSPACE"
@@ -262,6 +268,66 @@ jobs:
           command -v cc
           docker info >/dev/null
           docker image inspect "$FRESH_WINE_IMAGE" >/dev/null
+          python3 - <<"PY"
+          import json
+          import os
+          from pathlib import Path
+          import socket
+          import subprocess
+
+          proof = Path(os.environ["PROOF_DIR"])
+          expected = os.environ["SUPPLEMENTAL_TOOLS_CONTAINER"]
+          kernel_hostname = socket.gethostname().strip()
+          environment_hostname = os.environ.get("HOSTNAME", "").strip()
+          selected = environment_hostname or kernel_hostname
+          expected_id = (proof / "tools-container-id.txt").read_text().strip()
+          if len(expected_id) != 64 or any(char not in "0123456789abcdef" for char in expected_id):
+              raise SystemExit("Docker did not record the actual created tools container ID")
+          if selected != expected or kernel_hostname != expected:
+              raise SystemExit("Tools container hostname must identify its real Docker container")
+
+          def inspect(template):
+              return subprocess.check_output(
+                  ["docker", "inspect", "--format", template, selected],
+                  text=True, timeout=15,
+              ).strip()
+
+          actual_id = inspect("{{.Id}}")
+          actual_name = inspect("{{.Name}}")
+          configured_hostname = inspect("{{.Config.Hostname}}")
+          mounts = json.loads(inspect("{{json .Mounts}}"))
+          # Keep proof free of Config.Env: it contains the read-only CI token.
+          record = {
+              "sourceCommit": os.environ["SOURCE_SHA"],
+              "selectedContainer": selected,
+              "environmentHostname": environment_hostname,
+              "kernelHostname": kernel_hostname,
+              "createdContainerId": expected_id,
+              "inspectedContainerId": actual_id,
+              "inspectedContainerName": actual_name,
+              "configuredHostname": configured_hostname,
+              "cgroup": Path("/proc/self/cgroup").read_text(),
+              "mounts": mounts,
+          }
+          (proof / "tools-self-inspect.json").write_text(json.dumps(record, indent=2) + "\n")
+          print(json.dumps(record, indent=2))
+          if actual_id != expected_id or actual_name != "/" + expected or configured_hostname != expected:
+              raise SystemExit("Self-inspection must refer to the actual created tools container")
+          bind_pairs = {
+              (mount.get("Source"), mount.get("Destination"))
+              for mount in mounts if mount.get("Type") == "bind"
+          }
+          for key in ("GITHUB_WORKSPACE", "RUNNER_TEMP"):
+              path = os.environ[key]
+              if (path, path) not in bind_pairs:
+                  raise SystemExit(f"{key} must have a real same-path host bind mount")
+          if not any(
+              mount.get("Type") == "bind"
+              and mount.get("Destination") == "/var/run/docker.sock"
+              for mount in mounts
+          ):
+              raise SystemExit("Current tools container must expose the real host Docker socket")
+          PY
           python3 -m pytest -v --tb=short \
             tests/unit_tests/gamemodules/test_wreckfest_native_console_probe.py::test_compiled_native_header_detector_accepts_only_one_prompt_in_an_exact_row \
             --junit-xml="$PROOF_DIR/header-detector.xml"
