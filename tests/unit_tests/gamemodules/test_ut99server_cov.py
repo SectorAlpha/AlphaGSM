@@ -1,6 +1,7 @@
 """Full coverage tests for ut99server."""
 
 import sys
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -12,6 +13,13 @@ with patch.dict('sys.modules', {'downloader': MagicMock(), 'screen': MagicMock()
     import gamemodules.ut99server as mod
     from server import ServerError
     mod.runtime_module.send_to_server = MagicMock()
+
+
+@pytest.fixture(autouse=True)
+def fresh_downloader(monkeypatch):
+    """Give each test its own explicit downloader attributes."""
+    monkeypatch.setattr(mod, "downloader", SimpleNamespace(getpath=MagicMock()))
+
 
 def test_configure_basic(tmp_path):
     server = DummyServer()

@@ -6,6 +6,9 @@ server support, CI, packaging, or workflow defaults.
 Historical detail lives in git history. Keep this file focused on release-facing notes and
  high-level milestones.
 
+2027-01-01
+- Dependencies and CI: update pinned Python packages, isolate UT99 downloader test doubles for pytest 9.2, and align binary and native updater acceptance with the updated test and build tools.
+
 2026-12-31
 - CI: retain valid underscores in parametrized native Workshop fixture suffixes so Docker lifecycle checks use legal, distinct server names.
 - TeamSpeak 3: follow the published archive format and launch 3.15 through its bundled argument adapter, while preserving custom executable overrides.
