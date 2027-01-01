@@ -89,7 +89,10 @@ class Acquisition:
     def _read(self, url, headers):
         if not url.lower().startswith("https://"):
             raise self.error("scheme")
-        opener = urllib.request.build_opener(_HTTPSRedirect(), DeadlineHTTPSHandler(self.budget))
+        try:
+            opener = urllib.request.build_opener(_HTTPSRedirect(), DeadlineHTTPSHandler(self.budget))
+        except (OSError, ValueError):
+            raise self.error("initialization") from None
         while True:
             timeout = self.budget.remaining()
             self.attempts += 1
