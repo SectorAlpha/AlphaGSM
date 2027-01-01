@@ -12,6 +12,9 @@ on:
       - src/core/binary_update.py
       - src/core/update_transaction.py
       - tests/unit_tests/core/test_update_transaction.py
+      - requirements-build.txt
+      - requirements-runtime.txt
+      - requirements.txt
       - requirements-release-trust.txt
       - requirements-release-trust.lock
       - src/core/version.py
@@ -169,6 +172,6 @@ jobs:
       - run: python -m pip install -r requirements.txt
       - run: python -m pytest -q tests/unit_tests/core/test_update_transaction.py tests/unit_tests/core/test_binary_update.py
       - name: Install only the pinned freezer for the small native image fixture
-        run: python -m pip install pyinstaller==6.16.0 pyinstaller-hooks-contrib==2026.7 setuptools==84.1.0
+        run: python -m pip install pyinstaller==6.22.3 pyinstaller-hooks-contrib==2026.11 setuptools==84.2.1
       - name: Bind the actual onefile image and reject a stale installed path
         run: python tests/release_trust/check_frozen_update_transaction.py
