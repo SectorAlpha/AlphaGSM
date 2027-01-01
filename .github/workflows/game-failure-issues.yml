@@ -39,7 +39,7 @@ jobs:
       SOURCE_RUN_ID: ${{ github.event_name == 'workflow_dispatch' && inputs.run_id || github.event.workflow_run.id }}
     steps:
       - name: Checkout AlphaGSM code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Check the source run
@@ -57,7 +57,9 @@ jobs:
                exit 1;;
           esac
       - name: Download game test results
-        uses: actions/download-artifact@v4
+        # v5+ flatten a single pattern match; consumers require artifact-name directories.
+        # Retain v4's Node 20 declaration and warning-only digest baseline here.
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0 compatibility
         with:
           run-id: ${{ env.SOURCE_RUN_ID }}
           github-token: ${{ github.token }}
@@ -66,7 +68,7 @@ jobs:
           merge-multiple: false
       - name: Download routing manifest
         continue-on-error: true
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           run-id: ${{ env.SOURCE_RUN_ID }}
           github-token: ${{ github.token }}
