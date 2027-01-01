@@ -130,7 +130,7 @@ def test_required_summary_covers_all_jobs_and_receives_needs_evidence():
     for job in ("lint", "unit-test", "coverage", "binary-build-smoke", "backend-smoke-test",
                 "backend-integration-test", "windows-minecraft-integration", "macos-minecraft-integration"):
         assert job in summary.split("    needs: ", 1)[1].split("\n", 1)[0]
-    assert summary.index("uses: actions/checkout@v4") < summary.index("scripts/summarize_tests.py")
+    assert summary.index("uses: actions/checkout@v7") < summary.index("scripts/summarize_tests.py")
 
 
 def test_recheck_preserves_heavy_runner_and_registration_environment():
