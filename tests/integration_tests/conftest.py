@@ -983,7 +983,7 @@ def _diagnostic_environment(env):
     return context
 
 
-def run_alphagsm(env, *args, timeout=DEFAULT_TIMEOUT, capture_diagnostics=True):
+def run_alphagsm(env, *args, timeout=DEFAULT_TIMEOUT, capture_diagnostics=True, command_id=None):
     """Run the selected AlphaGSM CLI and return the CompletedProcess."""
     command = alphagsm_command(env) + list(args)
     working_dir = (
@@ -994,7 +994,8 @@ def run_alphagsm(env, *args, timeout=DEFAULT_TIMEOUT, capture_diagnostics=True):
     sanitized_error = None
     category = "exit_status"
     enabled = bool(env.get("ALPHAGSM_DIAGNOSTICS_DIR"))
-    command_id = uuid.uuid4().hex if enabled else None
+    command_id = (command_id if isinstance(command_id, str) and re.fullmatch(r'[a-f0-9]{32}', command_id)
+                  else uuid.uuid4().hex) if enabled else None
     # Suppressed readiness polls reuse context prepared by their wait helper.
     # They must never add a Git probe or diagnostic collection to the poll budget.
     prepare_source = capture_diagnostics and len(args) >= 2 and args[1] not in {"doctor", "logs"}
@@ -1032,7 +1033,8 @@ def run_alphagsm(env, *args, timeout=DEFAULT_TIMEOUT, capture_diagnostics=True):
                 _failure_evidence(child_env, args[1], "command", category, command_id=command_id,
                                   elapsed=elapsed, remaining=max(0.0, timeout - elapsed),
                                   failure_reason="command_failed")
-            _capture_doctor_json(child_env, args[0], args[1])
+            if env.get('ALPHAGSM_CAMPAIGN_METADATA_ONLY') != '1':
+                _capture_doctor_json(child_env, args[0], args[1])
         if sanitized_error is not None:
             raise sanitized_error from None
         return completed_result
@@ -1077,12 +1079,15 @@ def run_and_assert_ok(
     *args,
     timeout=DEFAULT_TIMEOUT,
     allow_known_steamcmd_skip=True,
+    command_id=None,
 ):
     """Run alphagsm and assert a zero return code."""
     result = None
     command_failure = None
     try:
-        result = run_alphagsm(env, *args, timeout=timeout)
+        # Keep legacy call sites and their injected adapters unchanged when no
+        # preallocated target ID was supplied.
+        result = run_alphagsm(env, *args, timeout=timeout, **({'command_id': command_id} if command_id is not None else {}))
         log_command_result("alphagsm", result, label="alphagsm")
         if result.returncode != 0:
             if allow_known_steamcmd_skip:
@@ -1091,7 +1096,7 @@ def run_and_assert_ok(
                 assert_alphagsm_result_ok(result)
             except BaseException as exc:
                 command_failure = exc
-            if len(args) >= 2 and args[1] in {
+            if env.get('ALPHAGSM_CAMPAIGN_METADATA_ONLY') != '1' and len(args) >= 2 and args[1] in {
                 "start",
                 "status",
                 "query",
@@ -1123,6 +1128,7 @@ class _ReadinessRuntimeState:
         self.previous = None
         self.confirmations = 0
         self.last_diagnostic = ""
+        self.metadata_only = False
 
     @staticmethod
     def _stopped_identity(payload, server_name):
@@ -1149,15 +1155,16 @@ class _ReadinessRuntimeState:
     def poll(self, env, server_name, remaining_seconds):
         """Return true after two stopped snapshots; unknown evidence resets it."""
         identity = None
+        self.metadata_only = env.get('ALPHAGSM_CAMPAIGN_METADATA_ONLY') == '1'
         try:
             result = run_alphagsm(env, server_name, "doctor", "--json",
                                   timeout=min(10, remaining_seconds))
-            self.last_diagnostic = _redact_logged_text(
+            self.last_diagnostic = '' if self.metadata_only else _redact_logged_text(
                 f"returncode: {result.returncode}\n{result.stdout}\n{result.stderr}")
             if result.returncode == 0:
                 identity = self._stopped_identity(json.loads(result.stdout), server_name)
         except (OSError, subprocess.SubprocessError, ValueError) as exc:
-            self.last_diagnostic = _redact_logged_text(str(exc))
+            self.last_diagnostic = '' if self.metadata_only else _redact_logged_text(str(exc))
         if identity is None:
             self.confirmations = 0
         else:
@@ -1167,7 +1174,7 @@ class _ReadinessRuntimeState:
 
     def dump(self):
         """Keep the last sanitized liveness evidence alongside readiness logs."""
-        if self.last_diagnostic:
+        if self.last_diagnostic and not self.metadata_only:
             print("[diagnostic] Last readiness doctor --json poll:")
             print(self.last_diagnostic)
 
@@ -1239,6 +1246,8 @@ def wait_for_info_protocol(
     )
     if exited:
         failure_message = f"Server {server_name} exited before readiness (confirmed by two doctor --json polls)"
+    elif env.get('ALPHAGSM_CAMPAIGN_METADATA_ONLY') == '1':
+        failure_message = 'info readiness deadline expired'
     last_context = getattr(last_result, "_alphagsm_diagnostic_context", {})
     diagnostic_result = _redact_subprocess_diagnostic(last_result)
     result = None
@@ -1427,9 +1436,10 @@ def fail_readiness_timeout(
         metadata.setdefault("failure_reason", "deadline_expired")
         _failure_evidence(env, "readiness", "readiness", category, **metadata)
     try:
-        for label, diagnostic in diagnostics:
+        metadata_only = env is not None and env.get('ALPHAGSM_CAMPAIGN_METADATA_ONLY') == '1'
+        for label, diagnostic in (() if metadata_only else diagnostics):
             _run_readiness_diagnostic(label, diagnostic)
-        if env is not None and server_name is not None:
+        if env is not None and server_name is not None and not metadata_only:
             _run_readiness_diagnostic(
                 "Runtime",
                 lambda: _dump_alphagsm_runtime_logs(env, server_name),

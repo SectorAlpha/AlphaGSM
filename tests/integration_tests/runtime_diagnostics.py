@@ -370,7 +370,8 @@ def _source_identity(env):
 
     root = Path(__file__).resolve().parents[2]
     hashes = {}
-    for relative in ('alphagsm', 'src/utils/query.py', 'tests/integration_tests/conftest.py'):
+    for relative in ('alphagsm', 'src/utils/query.py', 'tests/integration_tests/conftest.py',
+                     'tests/smoke_tests/ns2_workshop.py', 'tests/integration_tests/test_ns2server.py'):
         try:
             with (root / relative).open('rb') as handle:
                 data = handle.read(1024 * 1024 + 1)
@@ -390,6 +391,517 @@ def _source_identity(env):
     return {'source_sha256': hashes,
             'checkout_sha': checkout if isinstance(checkout, str) and re.fullmatch(r'[a-f0-9]{40}', checkout) else None,
             'run_head_sha': run_head if re.fullmatch(r'[a-f0-9]{40}', run_head) else None, 'runner': runner}
+
+
+_ASA_CASE = 'tests/integration_tests/test_arksurvivalascended.py::test_arksurvivalascended_lifecycle'
+_NS2_CASE = 'tests/integration_tests/test_ns2server.py::test_ns2server_workshop_loads[docker]'
+_PROBE_PHASES = {'maplist', 'origin_check', 'change_map', 'map_query', 'finalorigin'}
+_PROBE_CATEGORIES = {'http', 'transport', 'decode', 'child_exit', 'timeout', 'origin', 'query', 'unknown'}
+
+
+def _matches(value, pattern):
+    return isinstance(value, str) and re.fullmatch(pattern, value) is not None
+
+
+def _number(value):
+    import math
+
+    return type(value) in (int, float) and math.isfinite(value) and value >= 0
+
+
+def _safe_directory(value, *, create=False):
+    """Reject links in every component, including links into the same root."""
+    import stat
+
+    if not isinstance(value, (str, Path)):
+        raise ValueError('Invalid metadata directory')
+    path = Path(value)
+    if not path.is_absolute() or '..' in path.parts or len(str(path)) > 4096:
+        raise ValueError('Invalid metadata directory')
+    for component in reversed((path, *path.parents)):
+        try:
+            info = component.lstat()
+        except FileNotFoundError:
+            if not create:
+                raise
+            component.mkdir(mode=0o700)
+            info = component.lstat()
+        if not stat.S_ISDIR(info.st_mode):
+            raise ValueError('Metadata directory is not a plain directory')
+    return path
+
+
+def _read_plain(path, limit):
+    import stat
+
+    path = Path(path)
+    _safe_directory(path.parent)
+    with os.fdopen(os.open(path, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0)), 'rb') as handle:
+        info = os.fstat(handle.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+            raise ValueError('Invalid metadata file')
+        body = handle.read(limit + 1)
+    if len(body) > limit:
+        raise ValueError('Metadata exceeds limit')
+    return body
+
+
+def _unique_fields(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError('Duplicate metadata field')
+        result[key] = value
+    return result
+
+
+def _parse_safe_json(body):
+    return json.loads(body, object_pairs_hook=_unique_fields)
+
+
+def _write_campaign_rows(env, suffix, rows, *, replace=False):
+    """Only callers with a validated fixed schema may reach this bounded sink."""
+    target = None
+    try:
+        content = ''.join(json.dumps(row, sort_keys=True, allow_nan=False) + '\n' for row in rows).encode()
+        if len(content) > 65536 or len(rows) > 64:
+            return False
+        directory = _safe_directory(env.get('ALPHAGSM_DIAGNOSTICS_DIR'), create=True)
+        stem = env['ALPHAGSM_CAMPAIGN_TRIAL_ID'] if replace else uuid.uuid4().hex
+        destination = directory / (stem + suffix)
+        if destination.is_symlink():
+            return False
+        target = directory / (uuid.uuid4().hex + '.tmp')
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_NOFOLLOW', 0)
+        with os.fdopen(os.open(target, flags, 0o600), 'wb') as handle:
+            handle.write(content)
+        target.replace(destination)
+        return True
+    except (OSError, ValueError, TypeError, KeyError):
+        return False
+    finally:
+        if target is not None:
+            try:
+                target.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
+def _valid_provenance(value):
+    if not isinstance(value, dict) or set(value) != {'checkout_sha', 'run_head_sha', 'source_sha256', 'runner'}:
+        return False
+    hashes, runner = value['source_sha256'], value['runner']
+    allowed = {'alphagsm', 'src/utils/query.py', 'tests/integration_tests/conftest.py',
+               'tests/smoke_tests/ns2_workshop.py', 'tests/integration_tests/test_ns2server.py'}
+    return (_matches(value['checkout_sha'], r'[a-f0-9]{40}')
+            and (value['run_head_sha'] is None or _matches(value['run_head_sha'], r'[a-f0-9]{40}'))
+            and isinstance(hashes, dict) and set(hashes) == allowed
+            and all(_matches(digest, r'[a-f0-9]{64}') for digest in hashes.values())
+            and isinstance(runner, dict) and set(runner) == {'run_id', 'run_attempt', 'job'}
+            and all(runner[field] is None or _matches(runner[field], r'[0-9]{1,20}')
+                    for field in ('run_id', 'run_attempt'))
+            and (runner['job'] is None or _matches(runner['job'], r'[a-zA-Z0-9_-]{1,100}')))
+
+
+def _campaign_context(env):
+    if not isinstance(env, dict) or env.get('ALPHAGSM_CAMPAIGN_METADATA_ONLY') != '1':
+        return None
+    campaign, trial = env.get('ALPHAGSM_CAMPAIGN_ID'), env.get('ALPHAGSM_CAMPAIGN_TRIAL_ID')
+    ordinal = env.get('ALPHAGSM_CAMPAIGN_TRIAL')
+    case = env.get('PYTEST_CURRENT_TEST', '').rsplit(' (', 1)[0]
+    if not (_matches(campaign, r'[a-f0-9]{32}') and _matches(trial, r'[a-f0-9]{32}')
+            and ordinal in ('1', '2', '3') and case in (_ASA_CASE, _NS2_CASE)):
+        return None
+    source = _source_identity(env)
+    if not _valid_provenance(source):
+        return None
+    return {'schema_version': 1, 'campaign_id': campaign, 'trial_id': trial,
+            'logical_case': case, 'provenance': source}
+
+
+def read_asa_installed_build(root):
+    """Read only the exact ASA public manifest; executable and root are stat-only."""
+    import stat
+
+    unavailable = {'status': 'unavailable'}
+    try:
+        root = _safe_directory(root)
+        path = root / 'steamapps/appmanifest_2430930.acf'
+        # Path.open is retained for the bounded allowlisted manifest read. Check
+        # its descriptor too; executable/configuration content is never opened.
+        _safe_directory(path.parent)
+        if path.is_symlink() or not stat.S_ISREG(path.lstat().st_mode):
+            return unavailable
+        with path.open('rb') as handle:
+            if os.fstat(handle.fileno()).st_size > 16384:
+                return unavailable
+            body = handle.read(16385)
+        if len(body) > 16384:
+            return unavailable
+        text = body.decode('utf-8')
+        tokens = re.findall(r'"([^"\\]*)"|([{}])', text)
+        # Parse Valve's small quoted-key object format without searching nested
+        # UserConfig for app/build fields or accepting duplicate public fields.
+        position = 0
+
+        def object_fields():
+            nonlocal position
+            fields = {}
+            while position < len(tokens):
+                quoted, brace = tokens[position]
+                position += 1
+                if brace == '}':
+                    return fields
+                if brace or quoted in fields or position >= len(tokens):
+                    raise ValueError('Invalid manifest shape')
+                value, marker = tokens[position]
+                position += 1
+                fields[quoted] = object_fields() if marker == '{' else value
+                if marker not in ('', '{'):
+                    raise ValueError('Invalid manifest value')
+            raise ValueError('Incomplete manifest')
+
+        if len(tokens) < 2 or tokens[0] != ('AppState', '') or tokens[1] != ('', '{'):
+            return unavailable
+        position = 2
+        fields = object_fields()
+        if position != len(tokens) or fields.get('appid') != '2430930' or not _matches(fields.get('buildid'), r'[0-9]{1,20}'):
+            return unavailable
+        executable = root / 'ShooterGame/Binaries/Win64/ArkAscendedServer.exe'
+        _safe_directory(executable.parent)
+        info = executable.lstat()
+        if not stat.S_ISREG(info.st_mode):
+            return unavailable
+        directory = root.stat()
+        return {'status': 'observed', 'module': 'arksurvivalascended', 'appid': 2430930,
+                'build_id': fields['buildid'], 'install': {'device': directory.st_dev, 'inode': directory.st_ino},
+                'executable': {'device': info.st_dev, 'inode': info.st_ino,
+                               'size_bytes': info.st_size, 'mtime_ns': info.st_mtime_ns}}
+    except (OSError, ValueError, UnicodeError, TypeError, RecursionError):
+        return unavailable
+
+
+def capture_asa_build(env, root, *, stock_no_mods=True):
+    context = _campaign_context(env)
+    if context is None or context['logical_case'] != _ASA_CASE or stock_no_mods is not True:
+        return None
+    record = dict(context, stream='installed-build', game_identity=read_asa_installed_build(root),
+                  mod_identity={'status': 'stock_no_mods', 'workshop_appid': None, 'item_ids': []})
+    return record if _write_campaign_rows(env, '.installed-build.jsonl', [record]) else None
+
+
+def campaign_event(env, phase, *, command_id=None):
+    context = _campaign_context(env)
+    if context is None or phase not in ('readiness_complete', 'status_complete', 'target_query_begin'):
+        return None
+    if phase == 'target_query_begin' and not _matches(command_id, r'[a-f0-9]{32}'):
+        return None
+    record = dict(context, stream='campaign', phase=phase, command_id=command_id if phase == 'target_query_begin' else None,
+                  trial=int(env['ALPHAGSM_CAMPAIGN_TRIAL']))
+    return record if _write_campaign_rows(env, '.campaign.jsonl', [record]) else None
+
+
+def published_workshop_revision(details, *, item_id):
+    """Published provider timestamp is not proof of a native downloaded revision."""
+    unavailable = {'status': 'unavailable'}
+    if (not isinstance(details, dict) or item_id != '129599221'
+            or details.get('publishedfileid') != item_id or type(details.get('consumer_app_id')) is not int
+            or details['consumer_app_id'] != 4920):
+        return unavailable
+    value = details.get('time_updated')
+    if type(value) is not int or not 0 < value < 2**63:
+        return unavailable
+    return {'status': 'observed', 'kind': 'published_time_updated', 'value': value}
+
+
+def capture_published_workshop_revision(env, details, *, item_id):
+    context = _campaign_context(env)
+    if context is None or context['logical_case'] != _NS2_CASE or item_id != '129599221':
+        return None
+    row = dict(context, stream='workshop-revision', workshop_appid=4920, item_id=item_id,
+               published_revision=published_workshop_revision(details, item_id=item_id),
+               downloaded_revision={'status': 'unavailable'})
+    return row if _write_campaign_rows(env, '.workshop-revision.jsonl', [row]) else None
+
+
+def _revision_valid(value):
+    return (value == {'status': 'unavailable'} or
+            isinstance(value, dict) and set(value) == {'status', 'kind', 'value'}
+            and value['status'] == 'observed' and value['kind'] == 'published_time_updated'
+            and type(value['value']) is int and 0 < value['value'] < 2**63)
+
+
+def _native_valid(row):
+    allowed = {'pid', 'comm', 'start_ticks', 'pid_namespace', 'observed_install_root',
+               'game_identity', 'native_exit', 'crash_metadata'}
+    if not isinstance(row, dict) or not set(row) <= allowed:
+        return False
+    if row.get('pid') is not None and (type(row['pid']) is not int or row['pid'] <= 0):
+        return False
+    if 'comm' in row and row['comm'] != 'server_linux':
+        return False
+    if 'start_ticks' in row and (type(row['start_ticks']) is not int or row['start_ticks'] < 0):
+        return False
+    if 'pid_namespace' in row and not _matches(row['pid_namespace'], r'pid:\[[0-9]{1,20}\]'):
+        return False
+    if 'observed_install_root' in row:
+        root = row['observed_install_root']
+        if not isinstance(root, str) or not root.startswith('/') or '..' in root.split('/') or len(root) > 4096:
+            return False
+    native = row.get('native_exit')
+    if not isinstance(native, dict) or set(native) != {'status', 'signal', 'exit_code'}:
+        return False
+    signal, exit_code = native['signal'], native['exit_code']
+    if native['status'] == 'unavailable':
+        if signal is not None or exit_code is not None:
+            return False
+    elif native['status'] != 'observed' or (signal is None) == (exit_code is None):
+        return False
+    elif signal is not None and (type(signal) is not int or not 1 <= signal <= 127):
+        return False
+    elif exit_code is not None and (type(exit_code) is not int or not 0 <= exit_code <= 255):
+        return False
+    crashes = row.get('crash_metadata')
+    if not isinstance(crashes, list) or len(crashes) > 16:
+        return False
+    for entry in crashes:
+        if (not isinstance(entry, dict) or set(entry) != {'kind', 'present', 'size_bytes', 'mtime_ns'}
+                or entry['kind'] not in ('core', 'stack', 'minidump') or entry['present'] is not True
+                or any(type(entry[key]) is not int or entry[key] < 0 for key in ('size_bytes', 'mtime_ns'))):
+            return False
+    game = row.get('game_identity')
+    if game is not None:
+        if (not isinstance(game, dict) or set(game) != {'module', 'build_id', 'map', 'mod_ids', 'map_mod_validation'}
+                or game['module'] != 'ns2server' or not _matches(game['build_id'], r'[0-9]{1,20}')
+                or game['map'] is not None and not _matches(game['map'], r'ns2_[a-zA-Z0-9_-]{1,120}')
+                or game['map_mod_validation'] != 'unavailable' or not isinstance(game['mod_ids'], list)
+                or len(game['mod_ids']) > 32 or any(not _matches(item, r'[a-fA-F0-9]{1,16}') for item in game['mod_ids'])):
+            return False
+    return True
+
+
+def _runtime_valid(value):
+    allowed = {'status', 'effective_backend', 'container_name', 'game_image_id', 'native_exit_signal',
+               'native_processes', 'family', 'state', 'resources'}
+    if (not isinstance(value, dict) or not set(value) <= allowed or value.get('status') != 'observed'
+            or value.get('effective_backend') != 'docker'
+            or not _matches(value.get('container_name'), r'[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}')
+            or not _matches(value.get('game_image_id'), r'sha256:[a-f0-9]{64}')
+            or value.get('native_exit_signal') is not None
+            or 'family' in value and value['family'] not in ('steamcmd-linux', 'wine-proton')):
+        return False
+    rows = value.get('native_processes', [])
+    if not isinstance(rows, list) or len(rows) > 32 or not all(_native_valid(row) for row in rows):
+        return False
+    state = value.get('state', {})
+    if not isinstance(state, dict) or not set(state) <= {'Status', 'Running', 'ExitCode', 'OOMKilled', 'Pid'}:
+        return False
+    for key, item in state.items():
+        if key in ('Running', 'OOMKilled') and type(item) is not bool:
+            return False
+        if key in ('ExitCode', 'Pid') and (type(item) is not int or item < 0):
+            return False
+        if key == 'Status' and item not in ('created', 'running', 'paused', 'restarting', 'removing', 'exited', 'dead'):
+            return False
+    resources = value.get('resources', {})
+    return (resources is None or isinstance(resources, dict) and set(resources) <= {'memory_available_kib', 'load_average'}
+            and all(_number(item) or isinstance(item, list) and len(item) <= 3 and all(_number(number) for number in item)
+                    for item in resources.values()))
+
+
+def _game_valid(value):
+    return (isinstance(value, dict) and set(value) == {'game_appid', 'workshop_appid', 'item_id', 'map', 'build_id'}
+            and type(value['game_appid']) is int and value['game_appid'] == 4940
+            and type(value['workshop_appid']) is int and value['workshop_appid'] == 4920
+            and value['item_id'] == '129599221' and value['map'] == 'ns2_jambi'
+            and _matches(value['build_id'], r'[0-9]{1,20}'))
+
+
+def validate_ns2_child_record(record, *, expected):
+    """Reject the entire untrusted record; never project away unexpected fields."""
+    from copy import deepcopy
+
+    fields = {'schema_version', 'stream', 'campaign_id', 'trial_id', 'logical_case', 'probe_id', 'phase', 'attempt',
+              'outcome', 'exception_category', 'http_status', 'docker_exit', 'elapsed_seconds', 'remaining_seconds',
+              'map_matches', 'item_matches', 'provenance', 'selected_runtime', 'game_identity'}
+    if (not isinstance(record, dict) or set(record) != fields or not isinstance(expected, dict)
+            or type(record['schema_version']) is not int or record['schema_version'] != 1
+            or record['stream'] != 'ns2-engine-http' or record['logical_case'] != _NS2_CASE
+            or not _matches(record['campaign_id'], r'[a-f0-9]{32}') or not _matches(record['trial_id'], r'[a-f0-9]{32}')
+            or not _matches(record['probe_id'], r'[a-f0-9]{32}')
+            or not isinstance(record['phase'], str) or record['phase'] not in _PROBE_PHASES
+            or not isinstance(record['outcome'], str) or record['outcome'] not in ('failed', 'succeeded')
+            or type(record['attempt']) is not int or not 1 <= record['attempt'] <= 10000
+            or not all(_number(record[key]) for key in ('elapsed_seconds', 'remaining_seconds'))
+            or not _valid_provenance(record['provenance']) or not _runtime_valid(record['selected_runtime'])
+            or not _game_valid(record['game_identity'])):
+        return None
+    for field in ('campaign_id', 'trial_id', 'logical_case', 'provenance', 'selected_runtime', 'game_identity'):
+        if record[field] != expected.get(field):
+            return None
+    category = record['exception_category']
+    if (record['outcome'] == 'succeeded' and category is not None
+            or record['outcome'] == 'failed' and (not isinstance(category, str) or category not in _PROBE_CATEGORIES)):
+        return None
+    if any(record[key] is not None and type(record[key]) is not bool for key in ('map_matches', 'item_matches')):
+        return None
+    http, docker = record['http_status'], record['docker_exit']
+    if http is not None and (type(http) is not int or not 100 <= http <= 599):
+        return None
+    if docker is not None and (type(docker) is not int or not 0 <= docker <= 255):
+        return None
+    return deepcopy(record)
+
+
+class Ns2ProbeRecorder:
+    """Call-local bounded records, with a retained failure for each fixed phase."""
+
+    def __init__(self, env, *, selected_runtime=None, game_identity=None, published_revision=None):
+        from copy import deepcopy
+
+        self.env = dict(env)
+        self.context = _campaign_context(env)
+        self.events = []
+        self.last_failure_by_phase = {}
+        self.published_revision = {'status': 'unavailable'}
+        if selected_runtime is None:
+            selected_runtime = _selected_runtime(env, {'processes': [], 'resources': {}})
+        if game_identity is None and isinstance(selected_runtime, dict):
+            builds = {row.get('game_identity', {}).get('build_id') for row in selected_runtime.get('native_processes', [])
+                      if isinstance(row, dict)}
+            if len(builds) == 1:
+                game_identity = {'game_appid': 4940, 'workshop_appid': 4920, 'item_id': '129599221',
+                                 'map': 'ns2_jambi', 'build_id': next(iter(builds))}
+        self.runtime, self.game = deepcopy(selected_runtime), deepcopy(game_identity)
+        self.enabled = (self.context is not None and self.context['logical_case'] == _NS2_CASE
+                        and _runtime_valid(self.runtime) and _game_valid(self.game))
+        if _revision_valid(published_revision):
+            self.published_revision = deepcopy(published_revision)
+        elif self.enabled:
+            directory = Path(env['ALPHAGSM_DIAGNOSTICS_DIR'])
+            for path in list(directory.glob('*.workshop-revision.jsonl'))[:16]:
+                try:
+                    row = _parse_safe_json(_read_plain(path, 16384))
+                    if (_workshop_record_valid(row, self.context)
+                            and row['published_revision']['status'] == 'observed'):
+                        self.published_revision = row['published_revision']
+                except (OSError, ValueError, TypeError):
+                    continue
+
+    def expected(self):
+        return dict(self.context or {}, selected_runtime=self.runtime, game_identity=self.game)
+
+    def record(self, phase, outcome, *, probe_id, attempt, elapsed, remaining, http_status=None,
+               docker_exit=None, exception_category=None, map_matches=None, item_matches=None):
+        if not self.enabled:
+            return None
+        row = dict(self.context, stream='ns2-engine-http', probe_id=probe_id, phase=phase, outcome=outcome,
+                   attempt=attempt, elapsed_seconds=elapsed, remaining_seconds=remaining, http_status=http_status,
+                   docker_exit=docker_exit, exception_category=exception_category, map_matches=map_matches,
+                   item_matches=item_matches, selected_runtime=self.runtime, game_identity=self.game)
+        row = validate_ns2_child_record(row, expected=self.expected())
+        if row is None:
+            return None
+        row.update(published_revision=self.published_revision, downloaded_revision={'status': 'unavailable'})
+        self.events.append(row)
+        self.events = self.events[-64:]
+        if outcome == 'failed':
+            self.last_failure_by_phase[phase] = row
+        # Preserve each phase's last failure even when successful attempts fill
+        # the bounded history. The final stream is a bounded metadata snapshot.
+        retained = list(self.last_failure_by_phase.values())
+        for item in reversed(self.events):
+            if item not in retained and len(retained) < 64:
+                candidate = retained + [item]
+                if len(json.dumps(candidate, allow_nan=False).encode()) <= 63000:
+                    retained.append(item)
+        _write_campaign_rows(self.env, '.ns2-engine-http.jsonl', retained, replace=True)
+        return row
+
+    def snapshot(self):
+        from copy import deepcopy
+
+        return deepcopy({'events': self.events, 'last_failure_by_phase': self.last_failure_by_phase})
+
+
+def _workshop_record_valid(row, expected):
+    fields = {'schema_version', 'stream', 'campaign_id', 'trial_id', 'logical_case', 'provenance',
+              'workshop_appid', 'item_id', 'published_revision', 'downloaded_revision'}
+    return (isinstance(row, dict) and set(row) == fields and type(row['schema_version']) is int
+            and row['schema_version'] == 1 and row['stream'] == 'workshop-revision'
+            and all(row[key] == expected.get(key) for key in ('campaign_id', 'trial_id', 'logical_case', 'provenance'))
+            and row['logical_case'] == _NS2_CASE and type(row['workshop_appid']) is int and row['workshop_appid'] == 4920
+            and row['item_id'] == '129599221' and _revision_valid(row['published_revision'])
+            and row['downloaded_revision'] == {'status': 'unavailable'})
+
+
+def metadata_artifact_paths(directory, *, expected):
+    """Select only bounded complete streams after strict identity/schema checks."""
+    from itertools import islice
+
+    result = []
+    if not isinstance(expected, dict):
+        return result
+    try:
+        directory = _safe_directory(directory)
+        candidates = list(islice(directory.iterdir(), 129))
+        if len(candidates) > 128:
+            return []
+        for path in sorted(candidates):
+            if not path.name.endswith(('.ns2-engine-http.jsonl', '.campaign.jsonl', '.installed-build.jsonl',
+                                       '.workshop-revision.jsonl')):
+                continue
+            try:
+                lines = _read_plain(path, 65536).splitlines()
+                if not 1 <= len(lines) <= 64:
+                    continue
+                rows = [_parse_safe_json(line) for line in lines]
+                if all(_campaign_record_valid(row, expected) for row in rows):
+                    result.append(path)
+            except (OSError, ValueError, TypeError, KeyError):
+                continue
+    except (OSError, ValueError, TypeError):
+        return []
+    return result
+
+
+def _campaign_record_valid(row, expected):
+    if not isinstance(row, dict) or not _valid_provenance(row.get('provenance')):
+        return False
+    stream = row.get('stream')
+    base = {'schema_version', 'stream', 'campaign_id', 'trial_id', 'logical_case', 'provenance'}
+    if (type(row.get('schema_version')) is not int or row['schema_version'] != 1
+            or not all(row.get(key) == expected.get(key) for key in ('campaign_id', 'trial_id', 'logical_case', 'provenance'))):
+        return False
+    if stream == 'ns2-engine-http':
+        child = dict(row)
+        for key in ('published_revision', 'downloaded_revision'):
+            child.pop(key, None)
+        return (validate_ns2_child_record(child, expected=expected) is not None
+                and ('published_revision' not in row or _revision_valid(row['published_revision']))
+                and ('downloaded_revision' not in row or row['downloaded_revision'] == {'status': 'unavailable'}))
+    if stream == 'workshop-revision':
+        return _workshop_record_valid(row, expected)
+    if stream == 'campaign':
+        return (set(row) == base | {'trial', 'phase', 'command_id'}
+                and type(row['trial']) is int and row['trial'] in (1, 2, 3)
+                and row['phase'] in ('readiness_complete', 'status_complete', 'target_query_begin')
+                and (_matches(row['command_id'], r'[a-f0-9]{32}') if row['phase'] == 'target_query_begin' else row['command_id'] is None))
+    if stream == 'installed-build':
+        game = row.get('game_identity')
+        if (set(row) != base | {'game_identity', 'mod_identity'} or row['logical_case'] != _ASA_CASE
+                or not isinstance(game, dict) or set(game) != {'status', 'module', 'appid', 'build_id', 'install', 'executable'}
+                or game['status'] != 'observed' or game['module'] != 'arksurvivalascended'
+                or type(game['appid']) is not int or game['appid'] != 2430930
+                or not _matches(game['build_id'], r'[0-9]{1,20}')
+                or row['mod_identity'] != {'status': 'stock_no_mods', 'workshop_appid': None, 'item_ids': []}
+                or game != expected.get('game_identity')):
+            return False
+        return all(isinstance(game[key], dict) and set(game[key]) == fields
+                   and all(type(item) is int and item >= 0 for item in game[key].values())
+                   for key, fields in (('install', {'device', 'inode'}),
+                                       ('executable', {'device', 'inode', 'size_bytes', 'mtime_ns'})))
+    return False
 
 
 def observe_native_install(command, install_root, *, container=None, container_root=None):
@@ -575,7 +1087,9 @@ def _selected_runtime(env, process_snapshot):
     if not directory or not key:
         return result
     try:
-        launch = _bounded_json(Path(directory) / ('launch-runtime-' + key + '.json'))
+        launch_path = Path(directory) / ('launch-runtime-' + key + '.json')
+        launch = (_parse_safe_json(_read_plain(launch_path, 32768))
+                  if env.get('ALPHAGSM_CAMPAIGN_METADATA_ONLY') == '1' else _bounded_json(launch_path))
         backend = launch.get('effective_backend')
         family = launch.get('family')
         if family in ('java', 'quake-linux', 'service-console', 'simple-tcp', 'steamcmd-linux', 'wine-proton'):

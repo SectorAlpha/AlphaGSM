@@ -3,8 +3,11 @@
 import json
 import os
 import sys
+import uuid
 
 import pytest
+
+from tests.integration_tests.runtime_diagnostics import capture_asa_build, campaign_event
 
 from conftest import (
     require_integration_opt_in,
@@ -78,6 +81,7 @@ def test_arksurvivalascended_lifecycle(tmp_path):
     )
     dump_result = run_and_assert_ok(env, server_name, "dump")
     rconport = int(json.loads(dump_result.stdout)["rconport"])
+    capture_asa_build(env, install_dir, stock_no_mods=True)
 
     # start
     run_and_assert_ok(env, server_name, "start")
@@ -91,12 +95,18 @@ def test_arksurvivalascended_lifecycle(tmp_path):
             START_TIMEOUT,
             expected_port=rconport,
         )
+        campaign_event(env, 'readiness_complete')
 
         # status
         run_and_assert_ok(env, server_name, "status")
+        campaign_event(env, 'status_complete')
 
         # query
-        query_result = run_and_assert_ok(env, server_name, "query")
+        query_context = {}
+        if env.get('ALPHAGSM_CAMPAIGN_METADATA_ONLY') == '1':
+            query_context['command_id'] = uuid.uuid4().hex
+            campaign_event(env, 'target_query_begin', command_id=query_context['command_id'])
+        query_result = run_and_assert_ok(env, server_name, "query", **query_context)
         assert f"Server is responding (Source RCON on port {rconport})" in query_result.stdout, (
             f"Unexpected query output: {query_result.stdout!r}"
         )

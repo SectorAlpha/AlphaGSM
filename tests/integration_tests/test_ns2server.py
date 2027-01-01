@@ -6,6 +6,9 @@ import os
 import subprocess
 import sys
 import time
+import uuid
+
+from tests.integration_tests.runtime_diagnostics import Ns2ProbeRecorder
 
 from tests.smoke_tests.ns2_workshop import (
     assert_map_origin, read_map_origins, change_map, managed_container_name,
@@ -319,29 +322,70 @@ def _verify_workshop_execution(env, server_name, item_ids, query_port, http_port
     assert item in item_ids and map_name and all(char.isalnum() or char in '_-' for char in map_name)
     deadline, error, selected = time.monotonic() + 300, None, False
     transport = {'container_name': container_name} if container_name is not None else {}
+    recorder = Ns2ProbeRecorder(env) if env.get('ALPHAGSM_CAMPAIGN_METADATA_ONLY') == '1' else None
+    attempt = 0
+
+    def observation(phase):
+        return ({'observation': {'recorder': recorder, 'phase': phase, 'attempt': attempt,
+                                 'remaining': max(0.0, deadline - time.monotonic())}} if recorder else {})
+
+    def record(phase, outcome, category=None, *, map_matches=None, item_matches=None):
+        if recorder:
+            recorder.record(phase, outcome, probe_id=uuid.uuid4().hex, attempt=attempt,
+                            elapsed=max(0.0, time.monotonic() - phase_started),
+                            remaining=max(0.0, deadline - time.monotonic()),
+                            exception_category=category, map_matches=map_matches, item_matches=item_matches)
+
     while time.monotonic() < deadline:
+        attempt += 1
+        phase, phase_started = 'maplist', time.monotonic() if recorder else 0.0
         try:
-            origins = read_map_origins(host, http_port, 'admin', 'CHANGE_ME', **transport)
+            origins = read_map_origins(host, http_port, 'admin', 'CHANGE_ME', **transport, **observation('maplist'))
+            phase, phase_started = 'origin_check', time.monotonic() if recorder else 0.0
             assert_map_origin(origins, map_name, item)
+            record(phase, 'succeeded', map_matches=True, item_matches=True)
             if not selected:
-                change_map(host, http_port, 'admin', 'CHANGE_ME', map_name, **transport)
+                phase, phase_started = 'change_map', time.monotonic() if recorder else 0.0
+                change_map(host, http_port, 'admin', 'CHANGE_ME', map_name, **transport, **observation('change_map'))
                 selected = True
         except (ValueError, OSError, AssertionError, subprocess.SubprocessError) as exc:
             error = exc
+            record(phase, 'failed', 'origin' if isinstance(exc, AssertionError) else (
+                'timeout' if isinstance(exc, subprocess.TimeoutExpired) else
+                'child_exit' if isinstance(exc, subprocess.CalledProcessError) else
+                'decode' if isinstance(exc, ValueError) else 'transport'),
+                map_matches=False if phase == 'origin_check' else None,
+                item_matches=False if phase == 'origin_check' else None)
+        phase, phase_started = 'map_query', time.monotonic() if recorder else 0.0
         result = run_alphagsm(env, server_name, 'info', '--json')
         if result.returncode == 0:
             try:
                 data = json.loads(result.stdout.strip())
                 if data.get('protocol') == 'a2s' and data.get('port') == query_port and data.get('map', '').lower() == map_name.lower():
-                    origins = read_map_origins(host, http_port, 'admin', 'CHANGE_ME', **transport)
+                    record(phase, 'succeeded', map_matches=True)
+                    phase, phase_started = 'finalorigin', time.monotonic() if recorder else 0.0
+                    origins = read_map_origins(host, http_port, 'admin', 'CHANGE_ME', **transport, **observation('finalorigin'))
                     assert_map_origin(origins, map_name, item)
-                    print(f'ENGINE_WORKSHOP_MAP_LOADED {map_name} app=4920 item={item} native_map_origin={origins}')
+                    record(phase, 'succeeded', map_matches=True, item_matches=True)
+                    if recorder:
+                        print(f'ENGINE_WORKSHOP_MAP_LOADED {map_name} app=4920 item={item}')
+                    else:
+                        print(f'ENGINE_WORKSHOP_MAP_LOADED {map_name} app=4920 item={item} native_map_origin={origins}')
                     return
+                record(phase, 'failed', 'query', map_matches=False)
             except (ValueError, OSError, AssertionError, subprocess.SubprocessError) as exc:
                 error = exc
+                record(phase, 'failed', 'origin' if isinstance(exc, AssertionError) else (
+                    'timeout' if isinstance(exc, subprocess.TimeoutExpired) else
+                    'child_exit' if isinstance(exc, subprocess.CalledProcessError) else
+                    'decode' if isinstance(exc, ValueError) else 'transport'))
+        else:
+            record(phase, 'failed', 'query')
         time.sleep(2)
     _failure_evidence(env, "readiness", "readiness", "timeout",
                       elapsed=max(0.0, time.monotonic() - deadline + 300.0),
                       remaining=0.0, failure_reason="deadline_expired")
+    if recorder:
+        pytest.fail('NS2 engine did not execute the required Workshop map before the existing deadline')
     output = run_and_assert_ok(env, server_name, 'logs', '-n', '20000').stdout
     pytest.fail(f'NS2 engine did not execute Workshop map {map_name} from {item}: {error}\n{output[-20000:]}')
