@@ -9,7 +9,7 @@ import pytest
 
 from scripts import ci_execution_ledger as ledger
 from scripts import collect_integration_rechecks as collector
-from tests.ci_execution_fixtures import fixed_producers, game_index
+from tests.ci_execution_fixtures import fixed_producers, game_index, write_index
 from tests.integration_tests import workshop_ci_plugin as plugin
 from tests.unit_tests import test_ci_summary as summary
 from tests.unit_tests.test_ci_workshop_runner import _finish_report_hook
@@ -390,3 +390,58 @@ def test_triage_prefers_earliest_backend_docker_failure_and_keeps_both_reports(t
     assert (target / name / "backend-docker-results.xml").read_bytes() == FAIL
     assert (target / name / "backend-process-results.xml").read_bytes() == PASS + b"\n\n"
     assert not (target / "ci-index.json").exists()
+
+
+@pytest.mark.parametrize("collecting", [True, False], ids=["collector", "final"])
+@pytest.mark.parametrize("targeted", [True, False], ids=["targeted", "docs-only"])
+def test_unselected_skipped_matrix_placeholders_need_no_producer(tmp_path, collecting, targeted):
+    if targeted:
+        needs, index = graph(tmp_path, collecting=collecting)
+    else:
+        needs = summary.context()
+        route, checks = summary.manifests(tmp_path, needs)
+        path = write_index(tmp_path, needs["classify-changes"]["outputs"], route, None if collecting else checks)
+        index = json.loads(path.read_text())
+    routing = needs["classify-changes"]["outputs"]
+    args = (tmp_path, routing, tmp_path / "ci-routing.json", None if collecting else tmp_path / "ci-rechecks.json")
+    original = ledger.histories(*args)
+    assert set(original) == ({(SOURCE, CASE)} if targeted else set())
+
+    # Job-level conditions can skip a matrix before Actions expands its display name.
+    labels = ["integration-test-heavy (${{ matrix.label }})"]
+    if not targeted:
+        labels.append("integration-test-standard (${{ matrix.label }})")
+    if not collecting:
+        labels.extend(["smoke-test-standard (${{ matrix.label }})", "smoke-test-heavy (${{ matrix.label }})",
+                       "integration-recheck (${{ matrix.runtime_backend }}: ${{ matrix.nodeid }})"])
+    for number, label in enumerate(labels, 12000):
+        index["jobs"].append({"run_id": 102, "producer_attempt": 1, "job_id": number,
+                              "name": "validate / " + label, "conclusion": "skipped"})
+    (tmp_path / "ci-index.json").write_text(json.dumps(index))
+    assert ledger.histories(*args) == original
+
+
+@pytest.mark.parametrize("conclusion", [None, "failure", "cancelled", "success"])
+def test_unselected_matrix_placeholder_must_be_skipped(tmp_path, conclusion):
+    _, index = graph(tmp_path, collecting=True)
+    index["jobs"].append({"run_id": 102, "producer_attempt": 1, "job_id": 12000,
+                          "name": "integration-test-heavy (${{ matrix.label }})", "conclusion": conclusion})
+    with pytest.raises(ValueError):
+        ledger.validate_graph(index, {ROUTING: tmp_path / "ci-routing.json"})
+
+
+@pytest.mark.parametrize("name", ["integration-test-standard (${{ matrix.label }})",
+                                  "integration-test-standard (alpha-process)", "integration-test-heavy (beta-docker)"])
+def test_selected_or_expanded_matrix_job_cannot_skip_producer(tmp_path, name):
+    _, index = graph(tmp_path, collecting=True)
+    if name.startswith("integration-test-standard"):
+        doc = by_name(index, SOURCE)
+        index["producers"].remove(doc)
+        del index["selected"][SOURCE]
+        job = next(row for row in index["jobs"] if row["job_id"] == doc["job_id"])
+        job.update(name=name, conclusion="skipped")
+    else:
+        index["jobs"].append({"run_id": 102, "producer_attempt": 1, "job_id": 12000,
+                              "name": name, "conclusion": "skipped"})
+    with pytest.raises(ValueError):
+        ledger.validate_graph(index, {ROUTING: tmp_path / "ci-routing.json"})
