@@ -107,6 +107,7 @@ def test_native_tracks_section_accepts_ansi_terminal_formatting():
     ('Tracks:', '    bigstadium_figure_8 (MADMAN STADIUM - FIGURE 8>)'),
     ('Tracks:', '    bigstadium_>figure_8 (MADMAN STADIUM - FIGURE 8)'),
     ('Tracks:', '    bigstadium_figure_8> (MADMAN STADIUM - FIGURE 8)'),
+    ('Tracks:', '    crm01_1 >(BLEAK CITY - RACE TRACK)'),
 ])
 def test_native_prompt_redraw_does_not_hide_later_exact_registry_row(header, stock):
     assert_workshop_loaded(f' tracks\n{header}\n{stock}\n    crazy_2000_classic (CRAZY 2000)\n')
