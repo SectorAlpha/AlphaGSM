@@ -14,7 +14,9 @@ class Ss14DotnetCiTests(unittest.TestCase):
             for step in job.get("steps", []):
                 if step.get("name") == "Install .NET 10 runtime for SS14 smoke coverage":
                     found.append((name, job, step))
-        self.assertEqual(len(found), 2, "Both smoke matrices must prepare the SS14 runtime")
+        self.assertEqual({name for name, _job, _step in found},
+                         {"smoke-test-standard", "smoke-test-heavy", "smoke-flake-recheck"})
+        self.assertEqual(len(found), 3, "Both smoke matrices and their fresh recheck must prepare the SS14 runtime")
         return found
 
     def test_ss14_uses_official_setup_action_for_ga_dotnet10(self):
@@ -35,14 +37,21 @@ class Ss14DotnetCiTests(unittest.TestCase):
                 self.assertIn("dotnet --list-runtimes", verify["run"])
                 self.assertIn(r"^Microsoft\.NETCore\.App 10\.0\.", verify["run"])
                 self.assertNotIn("continue-on-error", verify)
-                smoke_index = next(index for index, step in enumerate(job["steps"]) if step.get("name") == "AlphaGSM Smoke Tests")
+                if name == "smoke-flake-recheck":
+                    smoke_index = next(index for index, step in enumerate(job["steps"])
+                                       if step.get("name") == "Recheck failed smoke script on a fresh runner")
+                else:
+                    smoke_index = next(index for index, step in enumerate(job["steps"]) if step.get("name") == "AlphaGSM Smoke Tests")
                 self.assertLess(job["steps"].index(install), job["steps"].index(verify))
                 self.assertLess(job["steps"].index(verify), smoke_index)
 
     def test_dotnet_prerequisites_remain_conditional_to_ss14_only(self):
         for name, _job, step in self.jobs_with_ss14():
             with self.subTest(job=name):
-                self.assertEqual(step["if"], "contains(matrix.scripts, 'tests/smoke_tests/run_ss14server.sh')")
+                if name == "smoke-flake-recheck":
+                    self.assertEqual(step["if"], "contains(matrix.script, 'tests/smoke_tests/run_ss14server.sh')")
+                else:
+                    self.assertEqual(step["if"], "contains(matrix.scripts, 'tests/smoke_tests/run_ss14server.sh')")
 
 
 if __name__ == "__main__":
