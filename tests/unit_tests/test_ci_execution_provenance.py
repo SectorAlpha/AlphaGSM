@@ -863,7 +863,7 @@ def test_required_smoke_manual_pass_cannot_erase_converted_skip(tmp_path, monkey
         job_id = 1500 + doc["producer_attempt"]
         doc["job_id"] = doc["executions"][0]["job_id"] = job_id
         artifact_links(doc, job_id * 2)
-        index["jobs"].append(dict(job_record(doc), conclusion="failure" if doc is first else "success"))
+        index["jobs"].append(dict(job_record(doc), conclusion="failure" if doc is first and child_exit == 77 else "success"))
         index["producers"].append(doc)
     index["selected"].update(ledger.producer_references([second]))
     path.write_text(json.dumps(index))
