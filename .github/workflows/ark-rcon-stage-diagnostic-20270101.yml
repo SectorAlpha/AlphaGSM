@@ -23,6 +23,10 @@ jobs:
       ALPHAGSM_BACKEND_DOCKER_IMAGE_WINE_PROTON: ghcr.io/sectoralpha/alphagsm-wine-proton-runtime@sha256:3f5804629d412fcd5cabd4bec04e37f2d4bc8a48f6a086e706a6294a31985c8d
       ALPHAGSM_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
+      - name: Install Git for exact source verification
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git
       - uses: actions/checkout@v4
         with:
           path: harness
