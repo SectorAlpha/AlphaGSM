@@ -689,13 +689,12 @@ def _native_valid(row):
                 or any(type(entry[key]) is not int or entry[key] < 0 for key in ('size_bytes', 'mtime_ns'))):
             return False
     game = row.get('game_identity')
-    if game is not None:
-        if (not isinstance(game, dict) or set(game) != {'module', 'build_id', 'map', 'mod_ids', 'map_mod_validation'}
-                or game['module'] != 'ns2server' or not _matches(game['build_id'], r'[0-9]{1,20}')
-                or game['map'] is not None and not _matches(game['map'], r'ns2_[a-zA-Z0-9_-]{1,120}')
-                or game['map_mod_validation'] != 'unavailable' or not isinstance(game['mod_ids'], list)
-                or len(game['mod_ids']) > 32 or any(not _matches(item, r'[a-fA-F0-9]{1,16}') for item in game['mod_ids'])):
-            return False
+    if (not isinstance(game, dict) or set(game) != {'module', 'build_id', 'map', 'mod_ids', 'map_mod_validation'}
+            or game['module'] != 'ns2server' or not _matches(game['build_id'], r'[0-9]{1,20}')
+            or game['map'] is not None and not _matches(game['map'], r'ns2_[a-zA-Z0-9_-]{1,120}')
+            or game['map_mod_validation'] != 'unavailable' or not isinstance(game['mod_ids'], list)
+            or len(game['mod_ids']) > 32 or any(not _matches(item, r'[a-fA-F0-9]{1,16}') for item in game['mod_ids'])):
+        return False
     return True
 
 
