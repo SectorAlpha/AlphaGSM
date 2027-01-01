@@ -81,14 +81,14 @@ jobs:
       RELEASE_VERSION: ${{ inputs.version }}
       ARTIFACT_NAME: alphagsm-${{ inputs.version }}-${{ matrix.platform }}-${{ matrix.arch }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
           architecture: ${{ matrix.python_arch }}
           cache: pip
           cache-dependency-path: requirements*.txt
-      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: ${{ matrix.java_distribution }}
           architecture: ${{ matrix.java_arch }}
@@ -161,7 +161,7 @@ jobs:
       - name: Upload exact Windows candidate for origin-verified signing
         if: steps.native.outputs.mode == 'signpath-required'
         id: unsigned
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: unsigned-native-${{ inputs.version }}-${{ matrix.arch }}
           path: release-artifacts/${{ env.ARTIFACT_NAME }}.exe
@@ -201,7 +201,7 @@ jobs:
           ALPHAGSM_APPLE_TEAM_ID: ${{ secrets.ALPHAGSM_APPLE_TEAM_ID }}
           ALPHAGSM_APPLE_PASSWORD: ${{ secrets.ALPHAGSM_APPLE_PASSWORD }}
         run: python scripts/sign_release.py sign
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: binary-fixtures/server.jar
           key: minecraft-binary-fixture-64bb6d763bed0a9f1d632ec347938594144943ed
@@ -233,7 +233,7 @@ jobs:
           --target "${{ matrix.platform }}-${{ matrix.arch == 'X64' && 'x86_64' || 'aarch64' }}" --release "${{ inputs.release }}"
           --binary "release-artifacts/$ARTIFACT_NAME${{ matrix.suffix }}"
           --output "native-signing/${{ matrix.platform }}-${{ matrix.arch == 'X64' && 'x86_64' || 'aarch64' }}.json"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: native-trust-${{ inputs.version }}-${{ matrix.platform }}-${{ matrix.arch }}
           path: native-signing/*.json
@@ -247,14 +247,14 @@ jobs:
       - name: Capture dependency inventory
         shell: bash
         run: python -m pip freeze > "release-artifacts/$ARTIFACT_NAME.dependencies.txt"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ inputs.release && 'release' || 'binary' }}-${{ inputs.version }}-${{ matrix.platform }}-${{ matrix.arch }}
           path: release-artifacts/*
           if-no-files-found: error
       - name: Retain acceptance diagnostics
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: binary-evidence-${{ inputs.release && 'release' || 'ci' }}-${{ inputs.version }}-${{ matrix.platform }}-${{ matrix.arch }}
           path: |
@@ -278,10 +278,10 @@ jobs:
       ALPHAGSM_TF2_STORAGE_REPORT: ${{ github.workspace }}/binary-tf2-storage.json
     steps:
       - name: Check out the matching binary verifier
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
           architecture: x64
@@ -290,7 +290,7 @@ jobs:
         timeout-minutes: 20
         run: bash scripts/prepare_tf2_binary_ci.sh prepare
       - name: Download the already-validated Linux x64 executable
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ inputs.release && 'release' || 'binary' }}-${{ inputs.version }}-linux-X64
           path: binary-tf2-artifacts
@@ -304,7 +304,7 @@ jobs:
             --work-dir "$RUNNER_TEMP/alphagsm-binary-tf2"
       - name: Retain TF2 binary acceptance diagnostics
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: binary-tf2-evidence-${{ inputs.release && 'release' || 'ci' }}-${{ inputs.version }}-linux-X64
           path: |

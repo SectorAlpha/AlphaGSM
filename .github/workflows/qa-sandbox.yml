@@ -14,7 +14,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false}
       - name: Kit checks on Windows PowerShell 5.1 (the PowerShell inside Windows Sandbox)
         shell: powershell
@@ -25,9 +25,9 @@ jobs:
   policy:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with: {persist-credentials: false}
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with: {python-version: '3.12'}
       - run: python -m pip install -r requirements.txt
       - run: python -m pytest -q tests/unit_tests/core/test_control_qa*.py
@@ -36,9 +36,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with: {persist-credentials: false}
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with: {python-version: '3.12'}
       - run: python -m pip install -r requirements.txt
       - run: docker build -t alphagsm-qa-local -f qa/container/Dockerfile .
@@ -56,7 +56,7 @@ jobs:
           PYTHONPATH: '.:src'
           ALPHAGSM_RUN_QA_CONTAINER: '1'
           ALPHAGSM_QA_REPORT_DIR: ${{ runner.temp }}/qa-reports
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: qa-container-boundary-evidence
@@ -66,9 +66,9 @@ jobs:
   virtualization-availability:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with: {persist-credentials: false}
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with: {python-version: '3.12'}
       - run: python -m pip install -r requirements.txt
       - name: Record unavailable dedicated acceptance lanes
@@ -78,7 +78,7 @@ jobs:
           echo '### VM and Windows Sandbox acceptance: unavailable' >> "$GITHUB_STEP_SUMMARY"
           echo 'Hosted policy tests are not live VM or native GUI acceptance.' >> "$GITHUB_STEP_SUMMARY"
         env: {PYTHONPATH: '.:src'}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: qa-unavailable-virtualization-evidence
           path: evidence/virtualization.jsonl
@@ -87,9 +87,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with: {persist-credentials: false}
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with: {python-version: '3.12'}
       - run: python -m pip install -r requirements.txt
       - run: docker build -t alphagsm-qa-minecraft-tester -f qa/libvirt/tester.Dockerfile .
@@ -98,7 +98,7 @@ jobs:
           PYTHONPATH: '.:src'
           ALPHAGSM_RUN_QA_MINECRAFT_TESTER: '1'
           ALPHAGSM_QA_REPORT_DIR: ${{ runner.temp }}/qa-minecraft-reports
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: qa-offline-minecraft-tester-evidence

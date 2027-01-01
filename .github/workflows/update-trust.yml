@@ -39,8 +39,8 @@ jobs:
   verifier:
     runs-on: ubuntu-24.04-arm
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - name: Install hash-locked maintained verifier separately
@@ -57,8 +57,8 @@ jobs:
   source-compat:
     runs-on: ubuntu-24.04-arm
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.10'
       - run: pip install -r requirements.txt
@@ -67,8 +67,8 @@ jobs:
     if: github.ref != 'refs/heads/codex/core-update-transaction'
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - name: Install hash-locked maintained verifier separately
@@ -94,8 +94,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
           architecture: ${{ matrix.python_arch }}
@@ -138,7 +138,7 @@ jobs:
                     'wheel':wheel.name,'builderRevision':os.environ['GITHUB_SHA']}
           (output/'provenance.json').write_text(json.dumps(record,indent=2)+'\n',encoding='utf-8')
           PYTHON
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: matrix.os == 'macos-15-intel'
         with:
           name: native-macos-x64-cryptography
@@ -161,8 +161,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
           architecture: ${{ matrix.python_arch }}
