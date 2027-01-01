@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 from collections import defaultdict
 from copy import deepcopy
+from datetime import datetime
 import hashlib
 import json
 import os
@@ -41,6 +42,12 @@ COLLECTOR = "ci-rechecks-manifest"
 SMOKE_BUILDS = {"build-quake-linux-runtime", "build-simple-tcp-runtime",
                 "build-steamcmd-linux-runtime", "build-wine-proton-runtime"}
 BUILDS = SMOKE_BUILDS | {"build-integration-image", "build-java-runtime"}
+RUN_OBSERVATION = ("id", "head_sha", "run_attempt", "created_at", "run_started_at")
+JOB_OBSERVATION = ("id", "run_id", "run_attempt", "head_sha", "name", "status", "conclusion",
+                   "created_at", "started_at", "completed_at", "runner_id", "steps")
+STEP_OBSERVATION = ("name", "number", "status", "conclusion", "started_at", "completed_at")
+EXECUTION_OBSERVATION = ("run_id", "head_sha", "name", "status", "conclusion",
+                         "started_at", "completed_at", "runner_id", "steps")
 
 
 def require(condition, message):
@@ -333,6 +340,121 @@ def read_documents(root):
     return docs
 
 
+def rest_timestamp(value):
+    require(isinstance(value, str) and re.fullmatch(r"[0-9]{4}(-[0-9]{2}){2}T[0-9]{2}(:[0-9]{2}){2}Z", value),
+            "missing or invalid REST execution timestamp")
+    return datetime.fromisoformat(value.removesuffix("Z") + "+00:00")
+
+
+def normalize_jobs(run_id, head, attempt, attempts, observations):
+    """New REST IDs can alias earlier executions; only an exact unique proof may inherit."""
+    require(type(run_id) is int and run_id > 0 and isinstance(head, str) and SHA.fullmatch(head)
+            and type(attempt) is int and attempt > 0, "invalid REST source run")
+    require(isinstance(attempts, list) and len(attempts) == attempt, "missing attempt execution boundaries")
+    boundaries = {}
+    for number, metadata in enumerate(attempts, 1):
+        require(isinstance(metadata, dict) and set(metadata) == {*RUN_OBSERVATION, "job_count"}
+                and type(metadata["id"]) is int and metadata["id"] == run_id
+                and metadata["head_sha"] == head and type(metadata["run_attempt"]) is int
+                and metadata["run_attempt"] == number and type(metadata["job_count"]) is int
+                and metadata["job_count"] >= 0, "wrong attempt execution boundary")
+        rest_timestamp(metadata["created_at"])
+        boundary = rest_timestamp(metadata["run_started_at"])
+        require(not boundaries or boundary > boundaries[number - 1], "unordered attempt execution boundaries")
+        boundaries[number] = boundary
+    require(isinstance(observations, list)
+            and all(isinstance(row, dict) and set(row) == set(JOB_OBSERVATION) for row in observations),
+            "missing raw REST job observation")
+    require(all(type(row["run_attempt"]) is int and 0 < row["run_attempt"] <= attempt for row in observations),
+            "wrong observed job attempt")
+    for metadata in attempts:
+        require(sum(row["run_attempt"] == metadata["run_attempt"] for row in observations) == metadata["job_count"],
+                "missing or duplicate REST job observations")
+    jobs, aliases = [], []
+    seen_ids, slots = set(), set()
+    for row in sorted(observations, key=lambda item: item["run_attempt"]):
+        number = row["run_attempt"]
+        require(type(row["id"]) is int and row["id"] > 0 and row["id"] not in seen_ids
+                and type(row["run_id"]) is int and row["run_id"] == run_id and row["head_sha"] == head
+                and isinstance(row["name"], str) and row["name"]
+                and (number, row["name"]) not in slots, "wrong or duplicate REST job identity")
+        seen_ids.add(row["id"])
+        slots.add((number, row["name"]))
+        boundary = boundaries[number]
+        require(rest_timestamp(row["created_at"]) >= boundary, "job predates its observed attempt")
+        require(isinstance(row["status"], str) and row["status"]
+                and (row["conclusion"] is None or isinstance(row["conclusion"], str))
+                and isinstance(row["steps"], list), "invalid REST execution state")
+        for step in row["steps"]:
+            require(isinstance(step, dict) and set(step) == set(STEP_OBSERVATION)
+                    and isinstance(step["name"], str) and step["name"]
+                    and type(step["number"]) is int and step["number"] > 0
+                    and isinstance(step["status"], str) and step["status"]
+                    and (step["conclusion"] is None or isinstance(step["conclusion"], str)),
+                    "invalid REST execution step")
+            for field in ("started_at", "completed_at"):
+                if step[field] is not None:
+                    rest_timestamp(step[field])
+        started = rest_timestamp(row["started_at"]) if row["started_at"] is not None else None
+        completed = rest_timestamp(row["completed_at"]) if row["completed_at"] is not None else None
+        # Empty skipped matrix placeholders have no runner execution. GitHub may
+        # reset their start while retaining an older completion time. Keep each
+        # scheduler record; validate_manifest_history still proves an empty route.
+        empty_skip = (row["status"] == "completed" and row["conclusion"] == "skipped"
+                      and row["runner_id"] is None and not row["steps"])
+        if not empty_skip:
+            if row["status"] == "completed" and row["conclusion"] in ("success", "failure"):
+                require(started is not None and completed is not None and completed >= started
+                        and type(row["runner_id"]) is int and row["runner_id"] > 0 and row["steps"]
+                        and all(step["status"] == "completed" and step["conclusion"] is not None
+                                and step["started_at"] is not None and step["completed_at"] is not None
+                                for step in row["steps"]), "incomplete REST execution proof")
+            if started is not None and started < boundary:
+                require(row["status"] == "completed" and completed is not None and completed < boundary
+                        and type(row["runner_id"]) is int and row["runner_id"] > 0 and row["steps"],
+                        "unproved inherited execution")
+                matches = [job for job in jobs if job["producer_attempt"] < number
+                           and all(job["observed"][key] == row[key] for key in EXECUTION_OBSERVATION)]
+                require(len(matches) == 1, "missing or ambiguous inherited execution")
+                prior, = matches
+                aliases.append({"observed": deepcopy(row), "job_id": prior["job_id"],
+                                "producer_attempt": prior["producer_attempt"]})
+                continue
+            require(started is None or started >= boundary, "execution predates its attempt")
+            require(completed is None or started is not None and completed >= started,
+                    "invalid REST execution interval")
+        jobs.append({"job_id": row["id"], "producer_attempt": number, "name": row["name"],
+                     "conclusion": row["conclusion"], "run_id": run_id, "observed": deepcopy(row)})
+    return jobs, aliases
+
+
+def validate_job_observations(inv):
+    """Reconstruct the producer view on read; audit entries never grant separate executions."""
+    audited = ("job_attempts" in inv or "job_aliases" in inv
+               or any("observed" in job for job in inv["jobs"]))
+    if not audited:
+        # Earlier indexes have no alias claims. Preserve their existing graph
+        # checks; incomplete REST input can never enter this path via acquisition.
+        return
+    require("job_attempts" in inv and isinstance(inv.get("job_aliases"), list)
+            and all("observed" in row for row in inv["jobs"])
+            and all(isinstance(row, dict) and set(row) == {"observed", "job_id", "producer_attempt"}
+                    and type(row["job_id"]) is int and row["job_id"] > 0
+                    and type(row["producer_attempt"]) is int and row["producer_attempt"] > 0
+                    for row in inv["job_aliases"]), "missing REST execution audit")
+    observations = [row["observed"] for row in inv["jobs"]] + [row["observed"] for row in inv["job_aliases"]]
+    jobs, aliases = normalize_jobs(inv["run_id"], inv["run_head_sha"], inv["attempt"],
+                                   inv["job_attempts"], observations)
+    require(inv["jobs"] == jobs and inv["job_aliases"] == aliases, "changed REST execution audit or producer identity")
+
+
+def job_snapshot(inv):
+    """Keep exactly the same execution proof in the index and native-outcome snapshot."""
+    validate_job_observations(inv)
+    fields = ("run_id", "attempt", "run_head_sha", "jobs", "job_attempts", "job_aliases")
+    return {key: deepcopy(inv[key]) for key in fields if key in inv}
+
+
 def fetch_inventory(run_id, get):
     """Read all artifact pages and each producer attempt, including failed jobs."""
     run = get("")
@@ -349,14 +471,18 @@ def fetch_inventory(run_id, get):
             require(data[field], "incomplete REST inventory")
         raise ValueError("REST page budget exceeded")
 
-    jobs = []
+    attempts, observations = [], []
     for number in range(1, run["run_attempt"] + 1):
-        for job in pages(f"attempts/{number}/jobs", "jobs"):
+        metadata = get(f"/attempts/{number}")
+        jobs = pages(f"attempts/{number}/jobs", "jobs")
+        attempts.append({**{key: metadata[key] for key in RUN_OBSERVATION}, "job_count": len(jobs)})
+        for job in jobs:
             require(job["run_id"] == run_id and job["run_attempt"] == number, "wrong job attempt")
-            jobs.append({"job_id": job["id"], "producer_attempt": number, "name": job["name"],
-                         "conclusion": job["conclusion"], "run_id": run_id})
+            observations.append({**{key: job[key] for key in JOB_OBSERVATION if key != "steps"},
+                                 "steps": [{key: step[key] for key in STEP_OBSERVATION} for step in job["steps"]]})
+    jobs, aliases = normalize_jobs(run_id, run["head_sha"], run["run_attempt"], attempts, observations)
     return {"run_id": run_id, "attempt": run["run_attempt"], "run_head_sha": run["head_sha"],
-            "jobs": jobs, "artifacts": pages("artifacts", "artifacts")}
+            "jobs": jobs, "job_attempts": attempts, "job_aliases": aliases, "artifacts": pages("artifacts", "artifacts")}
 
 
 def inventory(run_id):
@@ -638,6 +764,7 @@ def validate_graph(index, manifests):
             and SHA.fullmatch(index["run_head_sha"] or ""), "invalid execution index")
     expected = os.environ.get("SOURCE_RUN_ID") or os.environ.get("CI_EXPECTED_RUN_ID")
     require(not expected or str(index["run_id"]) == expected, "wrong indexed run")
+    validate_job_observations(index)
     jobs = index["jobs"]
     require(len({job["job_id"] for job in jobs}) == len(jobs)
             and all(job["run_id"] == index["run_id"] and type(job["job_id"]) is int and job["job_id"] > 0
@@ -720,6 +847,7 @@ def validate_graph(index, manifests):
 
 def materialize(inv, docs, raw, destination, metadata, collector=False):
     """Verify uploads in isolation. Promote the entire validated tree atomically."""
+    snapshot = job_snapshot(inv)
     def relevant(name):
         return name.startswith("integration-results-") if collector else "-results-" in name
 
@@ -752,7 +880,7 @@ def materialize(inv, docs, raw, destination, metadata, collector=False):
             checked_rows(doc, raw / physical)
         producers.append(doc)
     require(not actual, "unindexed report artifact")
-    index = {key: inv[key] for key in ("run_id", "attempt", "run_head_sha", "jobs")}
+    index = snapshot
     index.update(schema_version=1, producers=producers, selected=producer_references(selected_documents(producers)))
     selected = validate_graph(index, manifests)
     with tempfile.TemporaryDirectory(dir=destination.parent) as temporary:
@@ -880,7 +1008,7 @@ def main():
         inv = inventory(int(os.environ.get("SOURCE_RUN_ID") or os.environ["GITHUB_RUN_ID"]))
         Path("ci-inventory.json").write_text(json.dumps(inv))
         if not args.collector and not os.environ.get("SOURCE_RUN_ID"):
-            snapshot = {key: inv[key] for key in ("run_id", "attempt", "run_head_sha", "jobs")}
+            snapshot = job_snapshot(inv)
             Path("ci-job-outcomes.json").write_text(json.dumps({"schema_version": 1, **snapshot}))
         for key in (["routing"] if args.collector else ["routing", "rechecks"]):
             outputs[key] = manifest_name(inv, key)

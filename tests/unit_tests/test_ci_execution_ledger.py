@@ -219,8 +219,18 @@ def test_inventory_pages_and_attempt_jobs_use_the_source_run(ledger):
             return {"id": 102, "head_sha": "1" * 40, "run_attempt": 2}
         if path.startswith("/attempts/"):
             attempt = int(path.split("/")[2])
+            timestamp = f"2027-01-01T{attempt:02}:00:00Z"
+            if path == f"/attempts/{attempt}":
+                return {"id": 102, "head_sha": "1" * 40, "run_attempt": attempt,
+                        "created_at": timestamp, "run_started_at": timestamp}
             return {"total_count": 1, "jobs": [{"id": 72 + attempt, "run_attempt": attempt, "run_id": 102,
-                                                "name": "summarize-tests", "conclusion": "success"}]}
+                                                "head_sha": "1" * 40, "name": "summarize-tests",
+                                                "status": "completed", "conclusion": "success",
+                                                "created_at": timestamp, "started_at": timestamp,
+                                                "completed_at": timestamp, "runner_id": 100 + attempt,
+                                                "steps": [{"name": "Run summary", "number": 1,
+                                                           "status": "completed", "conclusion": "success",
+                                                           "started_at": timestamp, "completed_at": timestamp}]}]}
         assert path.startswith("/artifacts?")
         return {"total_count": 2, "artifacts": [{"id": int(path.split("=")[-1])}]}
 
