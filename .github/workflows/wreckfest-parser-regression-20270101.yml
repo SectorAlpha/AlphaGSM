@@ -18,9 +18,9 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: e442b81589b9be4d925341ad24202e6dea5026ad
+          ref: 2aa5b284878d2f5beefafc82ebd582fea992d771
           persist-credentials: false
-      - name: Record exact test-only regression source
+      - name: Record exact regression source
         run: git rev-parse HEAD
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
