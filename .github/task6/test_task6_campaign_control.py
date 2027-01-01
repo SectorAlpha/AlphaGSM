@@ -214,7 +214,7 @@ class ControllerControls(unittest.TestCase):
         self.assertEqual(set(trigger), {'push'})
         self.assertEqual(trigger['push']['paths'], ['.github/task6/trial.json'])
         self.assertEqual(document['permissions'], {'contents': 'read', 'packages': 'read'})
-        self.assertEqual(set(document['jobs']), {'prepare', 'campaign'})
+        self.assertEqual(set(document['jobs']), {'prepare', 'campaign', 'verify-publication'})
         self.assertEqual(document['jobs']['campaign']['concurrency']['cancel-in-progress'], False)
         for forbidden in ('workflow_run:', 'workflow_dispatch:', 'run_integration_batch_with_retry',
                           'collect_integration_rechecks', 'ci_game_failure_issues', 'diagnostics/*.json',
