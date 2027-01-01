@@ -57,6 +57,30 @@ def job_record(doc):
             "conclusion": "success", "producer_attempt": doc["producer_attempt"]}
 
 
+def fixed_producers(root):
+    """Index the same fixed reports the summary inspects, including all image inputs."""
+    from tests.unit_tests.test_ci_summary import backend
+
+    names = ("backend-integration-results-linux", "windows-native-unit-results-windows")
+    if not any((root / name).exists() for name in names):
+        backend(root)
+    documents = []
+    for number, name in enumerate(names, 9100):
+        job, files = ledger.contract(name)
+        builds = ("build-integration-image", "build-java-runtime", "build-quake-linux-runtime",
+                  "build-wine-proton-runtime", "build-simple-tcp-runtime", "build-steamcmd-linux-runtime")
+        doc = {"schema_version": 1, "run_id": 102, "producer_attempt": 1, "job_id": number,
+               "run_head_sha": "a" * 40, "tested_checkout_sha": "b" * 40, "workflow_sha": "c" * 40,
+               "canonical": name, "logical_job_key": job, "matrix_key": "single", "role": "initial",
+               "upstream": dict.fromkeys(builds, 1) if job == "backend-integration-test" else {},
+               "executions": [], "files": {file: ledger.digest((root / name / file).read_bytes()) for file in files}}
+        for offset, kind in enumerate(("result", "metadata")):
+            doc[kind + "_artifact"] = {"name": ledger.physical_name(doc, kind), "id": number * 2 + offset,
+                                      "digest": "sha256:" + "5" * 64}
+        documents.append(doc)
+    return documents
+
+
 def write_index(root, routing, routing_path, recheck_path=None):
     index = game_index(root, routing)
     index["jobs"] = [{"name": name, "run_id": 102, "producer_attempt": 1, "job_id": number,
@@ -75,6 +99,8 @@ def write_index(root, routing, routing_path, recheck_path=None):
         if name == ledger.COLLECTOR:
             doc["inputs"] = ledger.collector_inputs(index["producers"])
         index["producers"].append(doc)
+    if recheck_path is not None:
+        index["producers"].extend(fixed_producers(root))
     index["jobs"].extend(job_record(doc) for doc in index["producers"])
     index["selected"] = ledger.producer_references(index["producers"])
     path = root / "ci-index.json"

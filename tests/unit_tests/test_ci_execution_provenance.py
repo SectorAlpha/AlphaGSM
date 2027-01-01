@@ -9,7 +9,7 @@ import pytest
 
 from scripts import ci_execution_ledger as ledger
 from scripts import collect_integration_rechecks as collector
-from tests.ci_execution_fixtures import game_index
+from tests.ci_execution_fixtures import fixed_producers, game_index
 from tests.integration_tests import workshop_ci_plugin as plugin
 from tests.unit_tests import test_ci_summary as summary
 from tests.unit_tests.test_ci_workshop_runner import _finish_report_hook
@@ -78,6 +78,9 @@ def graph(root, *, failed=False, rerun=False, collecting=False):
         recheck_doc["inputs"] = ledger.producer_references([current, route_doc])
         artifact_links(recheck_doc, 142)
         selected.append(recheck_doc)
+        fixed = fixed_producers(root)
+        index["producers"].extend(fixed)
+        selected.extend(fixed)
     index["selected"] = ledger.producer_references(selected)
     for doc in index["producers"]:
         index["jobs"].append({"name": ledger.job_name(doc), "run_id": 102, "job_id": doc["job_id"],
@@ -300,3 +303,73 @@ def test_triage_prefers_earliest_readable_failure_over_pass_and_corrupt_report(t
     ledger.retain_triage_reports(raw, target)
     assert (target / SOURCE / "results.xml").read_bytes() == FAIL
     assert not (target / "ci-index.json").exists()
+
+
+FIXED_REPORTS = ("backend-integration-results-linux", "windows-native-unit-results-windows")
+
+
+@pytest.mark.parametrize("name", [ROUTING, COLLECTOR, *FIXED_REPORTS])
+@pytest.mark.parametrize("field", ["tested_checkout_sha", "workflow_sha"])
+def test_rerun_rejects_mismatched_producer_source(tmp_path, name, field):
+    needs, index = graph(tmp_path, rerun=True)
+    baseline = summary.gate(tmp_path, needs)
+    assert baseline.returncode == 0, baseline.stdout + baseline.stderr
+    assert "1 recovered after manual reruns" in baseline.stdout
+    doc = by_name(index, name)
+    # The PR head, checkout and workflow SHAs are intentionally distinct.
+    assert len({doc["run_head_sha"], doc["tested_checkout_sha"], doc["workflow_sha"]}) == 3
+    doc[field] = "f" * 40
+    (tmp_path / "ci-index.json").write_text(json.dumps(index))
+    result = summary.gate(tmp_path, needs)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "FLAKY RECOVERED" not in result.stdout
+
+
+@pytest.mark.parametrize("name", FIXED_REPORTS)
+@pytest.mark.parametrize("remove_job", [False, True], ids=["job-remains", "no-job"])
+def test_fixed_report_without_indexed_producer_cannot_authorize_a_pass(tmp_path, name, remove_job):
+    needs, index = graph(tmp_path, rerun=True)
+    baseline = summary.gate(tmp_path, needs)
+    assert baseline.returncode == 0, baseline.stdout + baseline.stderr
+    doc = by_name(index, name)
+    assert all((tmp_path / name / file).is_file() for file in doc["files"])
+    index["producers"].remove(doc)
+    del index["selected"][name]
+    if remove_job:
+        index["jobs"] = [job for job in index["jobs"] if job["job_id"] != doc["job_id"]]
+    (tmp_path / "ci-index.json").write_text(json.dumps(index))
+    result = summary.gate(tmp_path, needs)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "FLAKY RECOVERED" not in result.stdout
+
+
+@pytest.mark.parametrize(("name", "filename"), [
+    (FIXED_REPORTS[0], "backend-process-results.xml"),
+    (FIXED_REPORTS[0], "backend-docker-results.xml"),
+    (FIXED_REPORTS[1], "windows-native-unit-results.xml"),
+])
+def test_fixed_report_bytes_are_rechecked_after_staging(tmp_path, name, filename):
+    needs, index = graph(tmp_path, rerun=True)
+    baseline = summary.gate(tmp_path, needs)
+    assert baseline.returncode == 0, baseline.stdout + baseline.stderr
+    path = tmp_path / name / filename
+    assert ledger.digest(path.read_bytes()) == by_name(index, name)["files"][filename]
+    # Preserve valid XML, case identities and outcomes. Only the byte binding changes.
+    path.write_bytes(path.read_bytes() + b"\n")
+    result = summary.gate(tmp_path, needs)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "FLAKY RECOVERED" not in result.stdout
+
+
+@pytest.mark.parametrize("name", FIXED_REPORTS)
+@pytest.mark.parametrize("missing", ["selected", "document"])
+def test_fixed_producer_requires_both_document_and_selected_reference(tmp_path, name, missing):
+    needs, index = graph(tmp_path, rerun=True)
+    if missing == "selected":
+        del index["selected"][name]
+    else:
+        index["producers"].remove(by_name(index, name))
+    (tmp_path / "ci-index.json").write_text(json.dumps(index))
+    result = summary.gate(tmp_path, needs)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "FLAKY RECOVERED" not in result.stdout
