@@ -403,12 +403,16 @@ def normalize_jobs(run_id, head, attempt, attempts, observations):
         empty_skip = (row["status"] == "completed" and row["conclusion"] == "skipped"
                       and row["runner_id"] is None and not row["steps"])
         if not empty_skip:
-            if row["status"] == "completed" and row["conclusion"] in ("success", "failure"):
-                require(started is not None and completed is not None and completed >= started
+            if row["conclusion"] in ("success", "failure"):
+                require(row["status"] == "completed" and started is not None
+                        and completed is not None and completed >= started
                         and type(row["runner_id"]) is int and row["runner_id"] > 0 and row["steps"]
                         and all(step["status"] == "completed" and step["conclusion"] is not None
                                 and step["started_at"] is not None and step["completed_at"] is not None
                                 for step in row["steps"]), "incomplete REST execution proof")
+                require(all(started <= rest_timestamp(step["started_at"])
+                            <= rest_timestamp(step["completed_at"]) <= completed for step in row["steps"]),
+                        "step interval outside REST execution")
             if started is not None and started < boundary:
                 require(row["status"] == "completed" and completed is not None and completed < boundary
                         and type(row["runner_id"]) is int and row["runner_id"] > 0 and row["steps"],
