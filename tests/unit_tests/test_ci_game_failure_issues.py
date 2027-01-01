@@ -942,3 +942,16 @@ def test_rendering_overflow_preserves_unknown_history_and_body_limit():
     assert len(github.rows[1]["body"]) <= gi.MAX_BODY_CHARS
     run_stored(github, {"mumbleserver": passing("mumbleserver")}, "B")
     assert_summary_open(github)
+
+
+def test_same_game_pass_and_skip_keep_game_and_summary_pending():
+    game = "warbandserver"
+    issues = gi.OpenIssues({game: 7, "summary": 8})
+    issues.recovery = gi.RecoveryState(frozenset({game}))
+    mixed = gi.GameResult(passed=1, skipped=1, seen=set(gi.test_paths(ROOT, game)))
+
+    actions = gi.plan_actions({game: mixed}, issues, "RUN", ROOT, max_new=0)
+
+    assert not any(action.kind == "close" for action in actions)
+    summary = next(action for action in actions if action.key == "summary")
+    assert summary.kind == "update" and game in summary.recovery.pending
