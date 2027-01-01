@@ -87,12 +87,10 @@ def test_lifecycle_failure_snapshot_precedes_stop_even_through_imported_alias(tm
     from tests.integration_tests.conftest import capture_alphagsm_stop as cleanup_alias
 
     stop_calls = []
+    records_at_stop = []
 
     def run(_env, _server, operation, **_kwargs):
-        records = _failure_records(tmp_path)
-        assert records, 'cleanup must capture live evidence before invoking stop'
-        assert records[0]['phase'] == 'before_cleanup'
-        assert records[0]['exception_category'] == 'assertion'
+        records_at_stop.append(_failure_records(tmp_path))
         stop_calls.append(operation)
         return subprocess.CompletedProcess([], 0, '', '')
 
@@ -102,6 +100,10 @@ def test_lifecycle_failure_snapshot_precedes_stop_even_through_imported_alias(tm
     result = cleanup({'ALPHAGSM_DIAGNOSTICS_DIR': str(tmp_path)}, 'alpha', original)
     assert result.returncode == 0
     assert stop_calls == ['stop']
+    records, = records_at_stop
+    assert records, 'cleanup must capture live evidence before invoking stop'
+    assert records[0]['phase'] == 'before_cleanup'
+    assert records[0]['exception_category'] == 'assertion'
     assert str(original) == 'password=never-collect'
     assert 'never-collect' not in json.dumps(_failure_records(tmp_path))
 
