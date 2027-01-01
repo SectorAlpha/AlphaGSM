@@ -1,4 +1,4 @@
-FROM ubuntu:24.04 AS console-probe-build
+FROM ubuntu:26.04 AS console-probe-build
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64 \
@@ -7,6 +7,7 @@ COPY src/gamemodules/wreckfestserver/console_probe.c /tmp/console_probe.c
 RUN x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -Werror -municode -mwindows \
     /tmp/console_probe.c -o /tmp/wreckfest-console-probe.exe -lshell32
 
+# The integration image inherits this stage and needs Noble's libstdc++5:i386.
 FROM ubuntu:24.04
 
 ENV DEBIAN_FRONTEND=noninteractive
