@@ -114,7 +114,10 @@ def test_sniper_elite_4_smoke_captures_exited_container_diagnostics():
     diagnostics_call = 'capture_container_process_diagnostics "$SERVER_NAME"'
 
     assert "capture_container_process_diagnostics()" in helpers
-    assert "ExitCode: {{.State.ExitCode}}" in helpers
+    assert '"$REPO_ROOT/tests/integration_tests/runtime_diagnostics.py"' in helpers
+    assert '--failure-metadata' in helpers
+    collector = Path("tests/integration_tests/runtime_diagnostics.py").read_text(encoding="utf-8")
+    assert '"ExitCode"' in collector and '"Running"' in collector
     assert diagnostics_call in text
 
 
