@@ -10,7 +10,7 @@ import xml.etree.ElementTree as ET
 from collect_integration_rechecks import collect_failed_rechecks
 from collect_smoke_rechecks import collect_failed_rechecks as collect_smoke
 from ci_execution_ledger import describe
-from ci_recovery_evidence import (matrix_rows, outcome, parse_cases, pytest_nodeid_from_testcase,
+from ci_recovery_evidence import (has_smoke_recheck_evidence, matrix_rows, outcome, parse_cases, pytest_nodeid_from_testcase,
                                   read_bytes, read_manifest, routing_rows, smoke_record, strict_json,
                                   validate_rechecks, verified_history, verified_smoke_history)
 from run_ci_workshop_tests import WORKSHOP_SMOKE_FILES, WORKSHOP_TEST_FILES
@@ -165,7 +165,8 @@ def summarize(artifacts: Path, job_results: dict, routing: dict, outputs: dict,
     except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
         recovered.clear()
         errors.append(f'Invalid integration recheck evidence: {exc}')
-    if smoke_recheck_path is not None or 'collect-smoke-rechecks' in job_results:
+    if (smoke_recheck_path is not None or has_smoke_recheck_evidence(artifacts)
+            or job_results.get('collect-smoke-rechecks', 'missing') != 'missing'):
         require_job('collect-smoke-rechecks')
         smoke_rows = []
         try:
@@ -194,8 +195,6 @@ def summarize(artifacts: Path, job_results: dict, routing: dict, outputs: dict,
         except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
             errors.append(f'Invalid smoke recheck evidence: {exc}')
             recovered = {key for key in recovered if not key[0].startswith('smoke-')}
-    elif any(artifacts.glob('smoke-recheck-results-*')):
-        errors.append('Missing smoke recheck manifest')
     if expected_smoke != set(artifacts.glob('smoke-results-*')) or any(
             child.name != 'smoke-results.txt' for folder in expected_smoke if folder.is_dir()
             for child in folder.iterdir()):

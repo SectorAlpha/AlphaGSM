@@ -18,7 +18,7 @@ import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from run_ci_workshop_tests import WORKSHOP_SMOKE_FILES
-from ci_recovery_evidence import (eligible_rechecks, eligible_smoke_rechecks, live_smoke_failure,
+from ci_recovery_evidence import (eligible_rechecks, eligible_smoke_rechecks, has_smoke_recheck_evidence, live_smoke_failure,
                                   outcome, parse_cases, parse_manifest,
                                   pytest_nodeid_from_testcase, read_bytes, read_manifest, routing_rows,
                                   selected_sources, selected_smoke_sources, smoke_record, smoke_results,
@@ -1014,6 +1014,8 @@ def histories(artifacts, routing, routing_path, recheck_path=None, smoke_recheck
     if smoke_recheck_path is not None:
         manifests[SMOKE_COLLECTOR] = smoke_recheck_path
     collecting = recheck_path is None and smoke_recheck_path is None
+    require(collecting or smoke_recheck_path is not None or not has_smoke_recheck_evidence(artifacts),
+            "missing smoke recheck manifest")
     if collecting and collector_kind == "smoke":
         # A collector's namespace contains only routing and raw originals.
         # Other reports in a fake/library directory are not dispatch inputs.

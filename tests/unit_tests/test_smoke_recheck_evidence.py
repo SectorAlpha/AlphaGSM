@@ -251,7 +251,7 @@ def test_smoke_collector_gate_and_reporter_import_the_same_strict_shared_gate():
 @pytest.mark.parametrize("damage", ["none", "wrong-child", "hidden-child77", "missing-child", "required-skip"])
 @pytest.mark.parametrize("target", ["initial", "recheck"])
 def test_required_workshop_initial_and_recheck_keep_the_actual_child_exit(tmp_path, evidence, damage, target):
-    script = "tests/smoke_tests/run_gmod.sh"
+    script = "tests/smoke_tests/run_gmodserver.sh"
     routing, selected, paths, index = indexed_recovery(tmp_path, script=script)
     producer = next(doc for doc in index["producers"] if
                     (doc["canonical"] == SOURCE if target == "initial" else doc["canonical"].startswith("smoke-recheck-results-")))

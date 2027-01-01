@@ -178,7 +178,7 @@ def test_initial_required_workshop_pass_cannot_hide_a_child_skip_without_any_rec
 
     from tests.smoke_recheck_fixtures import outputs
 
-    script = "tests/smoke_tests/run_gmod.sh"
+    script = "tests/smoke_tests/run_gmodserver.sh"
     routing, _, paths, index = indexed_recovery(tmp_path, script=script)
     original = next(doc for doc in index["producers"] if doc["canonical"] == SOURCE)
     retry = next(doc for doc in index["producers"] if doc["canonical"].startswith("smoke-recheck-results-"))

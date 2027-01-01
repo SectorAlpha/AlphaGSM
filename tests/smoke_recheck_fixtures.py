@@ -182,6 +182,7 @@ def audit_index(index, *, failed_job=None, failed_step=None):
     """Retain actual REST-shaped step audits, including a failed post-upload step."""
     attempts = sorted({row["producer_attempt"] for row in index["jobs"]})
     index["job_attempts"] = [{"id": 102, "head_sha": "a" * 40, "run_attempt": number,
+                              "job_count": sum(job["producer_attempt"] == number for job in index["jobs"]),
                               "created_at": f"2027-01-01T0{number}:00:00Z",
                               "run_started_at": f"2027-01-01T0{number}:00:00Z"} for number in attempts]
     observations = []

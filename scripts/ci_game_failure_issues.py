@@ -43,7 +43,7 @@ import xml.etree.ElementTree as ET
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ci_recovery_evidence import (  # noqa: E402
-    matrix_rows, parse_cases, pytest_nodeid_from_testcase, read_manifest as read_ci_manifest,
+    has_smoke_recheck_evidence, matrix_rows, parse_cases, pytest_nodeid_from_testcase, read_manifest as read_ci_manifest,
     routing_rows, runtime_backend_from_artifact, smoke_record, verified_history, verified_smoke_history)
 from ci_execution_ledger import describe  # noqa: E402
 from collect_integration_rechecks import collect_failed_rechecks  # noqa: E402
@@ -283,7 +283,7 @@ def collect_results(artifacts: Path, routing_path: Path | None = None,
                     routing_path, recheck_manifest, smoke_recheck_manifest)
                 history.update(smoke_history)
                 recovered.update(smoke_recovered)
-            elif any(artifacts.glob("smoke-recheck-results-*")):
+            elif has_smoke_recheck_evidence(artifacts):
                 raise ValueError("missing smoke recheck manifest")
             for (_, case), item in history.items():
                 game = Path(case.split("::")[0]).stem.removeprefix("test_").removeprefix("run_")

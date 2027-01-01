@@ -310,6 +310,13 @@ def live_smoke_failure(row):
                 and row["required_skip"] is False)
 
 
+def has_smoke_recheck_evidence(artifacts):
+    """An omitted optional argument cannot hide a present smoke retry contract."""
+    return bool((artifacts / "ci-smoke-rechecks.json").exists()
+                or any(artifacts.glob("ci-smoke-rechecks-manifest*"))
+                or any(artifacts.glob("smoke-recheck-results-*")))
+
+
 def eligible_smoke_rechecks(rows, records):
     """Bind raw failed reports to observed live calls and actual runtime inputs."""
     from ci_execution_ledger import runtime_observed
