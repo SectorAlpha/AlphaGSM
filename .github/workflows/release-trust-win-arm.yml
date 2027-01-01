@@ -16,8 +16,8 @@ jobs:
     runs-on: windows-11-arm
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
           architecture: arm64
@@ -72,7 +72,7 @@ jobs:
                     'builderRevision':os.environ['GITHUB_SHA'], 'pythonVersion':platform.python_version()}
           Path('owned-verifier-wheel/provenance.json').write_text(json.dumps(record, indent=2)+'\n', encoding='utf-8')
           '@ | python -
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: native-windows-arm64-rfc3161-client
           path: owned-verifier-wheel/*
