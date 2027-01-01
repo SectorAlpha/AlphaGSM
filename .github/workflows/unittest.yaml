@@ -63,6 +63,15 @@ jobs:
         run: |
           bash ./lint.sh
 
+  system-install-test:
+    runs-on: ubuntu-24.04
+    name: system-install-test
+    steps:
+      - name: Checkout AlphaGSM code
+        uses: actions/checkout@v4
+      - name: Run system-wide install test in container
+        run: bash ./system_install_tests/run_system_install_in_container.sh
+
   unit-test:
     runs-on: ubuntu-24.04
     needs: build
@@ -1243,7 +1252,7 @@ jobs:
 
   summarize-tests:
     runs-on: ubuntu-24.04
-    needs: [build, lint, unit-test, windows-native-unit, coverage, binary-build-smoke, classify-changes, discover-smoke-tests, discover-integration-tests, build-integration-image, build-java-runtime, build-quake-linux-runtime, build-simple-tcp-runtime, build-steamcmd-linux-runtime, build-wine-proton-runtime, smoke-test-standard, smoke-test-heavy, integration-test-standard, integration-test-heavy, backend-smoke-test, backend-integration-test, windows-minecraft-integration, macos-minecraft-integration, collect-integration-rechecks, integration-flake-recheck]
+    needs: [build, lint, unit-test, windows-native-unit, coverage, system-install-test, binary-build-smoke, classify-changes, discover-smoke-tests, discover-integration-tests, build-integration-image, build-java-runtime, build-quake-linux-runtime, build-simple-tcp-runtime, build-steamcmd-linux-runtime, build-wine-proton-runtime, smoke-test-standard, smoke-test-heavy, integration-test-standard, integration-test-heavy, backend-smoke-test, backend-integration-test, windows-minecraft-integration, macos-minecraft-integration, collect-integration-rechecks, integration-flake-recheck]
     if: always()
     steps:
       - name: Checkout AlphaGSM code
@@ -1270,6 +1279,7 @@ jobs:
           CI_JOB_RESULTS_JSON: >-
             {
               "build": "${{ needs.build.result }}",
+              "system-install-test": "${{ needs.system-install-test.result }}",
               "lint": "${{ needs.lint.result }}",
               "unit-test": "${{ needs.unit-test.result }}",
               "windows-native-unit": "${{ needs.windows-native-unit.result }}",
