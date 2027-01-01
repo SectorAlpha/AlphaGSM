@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "mode": "execute",
+  "mode": "disabled",
   "campaign_id": "d47860879b544fe0be7695e3e650271c",
   "game": "ns2",
   "source_sha": "7fd1c00eb1c4b1d6b6a9d45f52ec3de30518f182",
