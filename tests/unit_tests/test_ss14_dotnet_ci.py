@@ -20,7 +20,7 @@ class Ss14DotnetCiTests(unittest.TestCase):
     def test_ss14_uses_official_setup_action_for_ga_dotnet10(self):
         for name, _job, step in self.jobs_with_ss14():
             with self.subTest(job=name):
-                self.assertEqual(step.get("uses"), "actions/setup-dotnet@v4")
+                self.assertEqual(step.get("uses"), "actions/setup-dotnet@v6")
                 self.assertEqual(step["with"]["dotnet-version"], "10.0.x")
                 self.assertEqual(step["with"]["dotnet-quality"], "ga")
                 self.assertEqual(step["env"]["DOTNET_INSTALL_DIR"], "${{ runner.temp }}/alphagsm-dotnet10")
