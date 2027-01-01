@@ -43,7 +43,7 @@ import xml.etree.ElementTree as ET
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ci_recovery_evidence import (  # noqa: E402
     matrix_rows, parse_cases, pytest_nodeid_from_testcase, read_manifest as read_ci_manifest,
-    runtime_backend_from_artifact, validate_rechecks)
+    routing_rows, runtime_backend_from_artifact, smoke_record, validate_rechecks)
 from collect_integration_rechecks import collect_failed_rechecks  # noqa: E402
 
 LABEL = "game-check"
@@ -63,7 +63,6 @@ MAX_RECOVERY_CHARS = 12000
 MAX_RECOVERY_GAMES = 2000
 RECOVERY_PREFIX = "<!-- alphagsm-game-check-recovery: "
 RECOVERY_KEY_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,199}")
-SMOKE_RE = re.compile(r"^tests/smoke_tests/run_([A-Za-z0-9_]+)\.sh$")
 INTEGRATION_RE = re.compile(r"^tests/integration_tests/test_([A-Za-z0-9_]+)\.py$")
 ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 TOKEN_RE = re.compile(r"\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b")
@@ -232,17 +231,16 @@ def collect_results(artifacts: Path, routing_path: Path | None = None,
             continue
         seen = reported_files.setdefault(path.parent.name, set())
         for line in lines:
-            status, _, script = line.partition(": ")
-            script = script.strip()
-            match = SMOKE_RE.match(script)
-            if not match:
-                problems.append("invalid smoke result path")
+            try:
+                status, script = smoke_record(line)
+            except ValueError:
+                problems.append("invalid smoke result")
                 continue
-            if status not in ("FAILED", "PASSED", "SKIPPED") or script in seen:
+            if script in seen:
                 problems.append("invalid or duplicate smoke result")
                 continue
             seen.add(script)
-            game = _game(results, match.group(1))
+            game = _game(results, Path(script).stem.removeprefix("run_"))
             game.seen.add(script)
             if status == "FAILED":
                 game.failures.append(Failure(script, "smoke", ""))
@@ -298,7 +296,7 @@ def collect_results(artifacts: Path, routing_path: Path | None = None,
 def selected_files(routing, kind, field):
     selected = {}
     for runner in ("standard", "heavy"):
-        for row in matrix_rows(routing[f"{kind}_{runner}_matrix"]):
+        for row in routing_rows(routing, f"{kind}_{runner}"):
             artifact = f"{kind}-results-{runner}-{row['label']}"
             files = set(row[field].split())
             if not files or artifact in selected:
@@ -312,8 +310,7 @@ def missing_artifacts(artifacts: Path, routing: dict) -> list[str]:
     missing = []
     for kind, filename in (("smoke", "smoke-results.txt"), ("integration", "results.xml")):
         for runner_class in ("standard", "heavy"):
-            matrix = routing.get(f"{kind}_{runner_class}_matrix") or '{"include": []}'
-            for row in matrix_rows(matrix):
+            for row in routing_rows(routing, f"{kind}_{runner_class}"):
                 name = f"{kind}-results-{runner_class}-{row['label']}"
                 if not (artifacts / name / filename).is_file():
                     missing.append(name)

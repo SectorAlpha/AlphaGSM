@@ -360,6 +360,8 @@ def routing_for(tmp_path, smoke_labels=(), integration_labels=(), *, selections=
     # The real shape written by scripts/ci_game_test_routing.py.
     routing.write_text(gi.json.dumps({"schema_version": 1, "outputs": {
         "game_test_mode": "all",
+        "has_smoke_standard_tests": str(bool(smoke_labels)).lower(), "has_smoke_heavy_tests": "false",
+        "has_integration_standard_tests": str(bool(integration_labels)).lower(), "has_integration_heavy_tests": "false",
         "smoke_standard_matrix": matrix(smoke_labels, "scripts"), "smoke_heavy_matrix": matrix([], "scripts"),
         "integration_standard_matrix": matrix(integration_labels, "files"), "integration_heavy_matrix": matrix([], "files"),
     }}))
@@ -489,6 +491,8 @@ def selected_routing(tmp_path, integration_rows):
     empty = gi.json.dumps({"include": []})
     routing.write_text(gi.json.dumps({"schema_version": 1, "outputs": {
         "game_test_mode": "all",
+        "has_smoke_standard_tests": "false", "has_smoke_heavy_tests": "false",
+        "has_integration_standard_tests": str(bool(integration_rows)).lower(), "has_integration_heavy_tests": "false",
         "smoke_standard_matrix": empty, "smoke_heavy_matrix": empty,
         "integration_standard_matrix": gi.json.dumps({"include": integration_rows}),
         "integration_heavy_matrix": empty,
@@ -962,11 +966,6 @@ def passing_routed_game(root, script="tests/smoke_tests/run_warbandserver.sh"):
     write_integration(artifacts, "integration-results-standard-a", [case("warbandserver")])
     write_smoke(artifacts, "smoke-results-standard-s", ["PASSED: " + script])
     routing = routing_for(root, ["s"], ["a"], selections=True)
-    document = gi.json.loads(routing.read_text())
-    for kind in ("smoke", "integration"):
-        for runner in ("standard", "heavy"):
-            document["outputs"][f"has_{kind}_{runner}_tests"] = "true" if runner == "standard" else "false"
-    routing.write_text(gi.json.dumps(document))
     return artifacts, routing
 
 

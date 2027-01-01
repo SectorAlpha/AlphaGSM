@@ -9,7 +9,7 @@ import xml.etree.ElementTree as ET
 
 from collect_integration_rechecks import collect_failed_rechecks
 from ci_recovery_evidence import (matrix_rows, outcome, parse_cases, pytest_nodeid_from_testcase,
-                                  read_bytes, read_manifest, strict_json, validate_rechecks)
+                                  read_bytes, read_manifest, routing_rows, smoke_record, strict_json, validate_rechecks)
 from run_ci_workshop_tests import WORKSHOP_SMOKE_FILES, WORKSHOP_TEST_FILES
 
 
@@ -67,10 +67,13 @@ def summarize(artifacts: Path, job_results: dict, routing: dict, outputs: dict) 
     for kind in ('smoke', 'integration'):
         for runner_class in ('standard', 'heavy'):
             lane = f'{kind}_{runner_class}'
-            rows = matrix_rows(routing[f'{lane}_matrix'])
+            try:
+                rows = routing_rows(routing, lane)
+            except ValueError as exc:
+                errors.append(str(exc))
+                # Still display the original results when the selection flag disagrees.
+                rows = matrix_rows(routing[f'{lane}_matrix'])
             selected = bool(rows)
-            if routing.get(f'has_{lane}_tests') != str(selected).lower():
-                errors.append(f'{lane}: matrix and selection flag disagree')
             if routing.get('game_test_mode') == 'skip' and selected:
                 errors.append(f'{lane}: docs routing has selected tests')
             require_job(f'{kind}-test-{runner_class}', 'success' if selected else 'skipped')
@@ -86,8 +89,8 @@ def summarize(artifacts: Path, job_results: dict, routing: dict, outputs: dict) 
                     try:
                         records = {}
                         for line in read_bytes(path).decode('utf-8').splitlines():
-                            status, separator, script = line.partition(': ')
-                            if not separator or status not in ('PASSED', 'SKIPPED', 'FAILED') or script in records:
+                            status, script = smoke_record(line)
+                            if script in records:
                                 raise ValueError('Invalid or duplicate smoke result')
                             records[script] = status
                         if set(records) != set(row['scripts'].split()):

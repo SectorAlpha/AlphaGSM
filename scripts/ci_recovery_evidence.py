@@ -55,6 +55,23 @@ def matrix_rows(payload):
     return matrix["include"]
 
 
+def routing_rows(routing, lane):
+    """Accept selected rows only when their routing flag agrees."""
+    rows = matrix_rows(routing[f"{lane}_matrix"])
+    if routing.get(f"has_{lane}_tests") != str(bool(rows)).lower():
+        raise ValueError(f"{lane}: matrix and selection flag disagree")
+    return rows
+
+
+def smoke_record(line):
+    """Preserve the reported script identity exactly as the smoke runner wrote it."""
+    status, separator, script = line.partition(": ")
+    if (not separator or status not in ('PASSED', 'SKIPPED', 'FAILED')
+            or not re.fullmatch(r"tests/smoke_tests/run_[A-Za-z0-9_]+\.sh", script)):
+        raise ValueError("invalid smoke result")
+    return status, script
+
+
 def pytest_nodeid_from_testcase(testcase: ET.Element) -> str:
     """Return the pytest node id represented by one JUnit testcase element."""
 
@@ -142,7 +159,8 @@ def outcome(case):
 def selected_sources(routing):
     sources = {}
     for runner in ("standard", "heavy"):
-        for row in matrix_rows(routing[f"integration_{runner}_matrix"]):
+        routing_rows(routing, f"smoke_{runner}")
+        for row in routing_rows(routing, f"integration_{runner}"):
             label = row["label"]
             if not isinstance(label, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,200}", label):
                 raise ValueError("invalid integration source")

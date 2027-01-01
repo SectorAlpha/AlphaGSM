@@ -171,6 +171,9 @@ def test_collect_rechecks_preserves_runner_class_from_routing(tmp_path):
     (tmp_path / artifact / "exit-code.txt").write_text("1")
     routing = {'integration_heavy_matrix': '{"include":[{"label":"alpha-process","runtime_backend":"process",'
                                            '"files":"tests/integration_tests/test_alpha.py"}]}',
+               'smoke_standard_matrix': '{"include":[]}', 'smoke_heavy_matrix': '{"include":[]}',
+               'has_smoke_standard_tests': 'false', 'has_smoke_heavy_tests': 'false',
+               'has_integration_standard_tests': 'false', 'has_integration_heavy_tests': 'true',
                'integration_standard_matrix': '{"include":[]}'}
     rows = collector.collect_failed_rechecks(tmp_path, routing=routing)
     assert rows[0]['runner_class'] == 'heavy'
@@ -192,6 +195,9 @@ def test_collector_reads_large_routing_from_file_and_writes_versioned_manifest(t
     routing = {'integration_heavy_matrix': json.dumps({'include': [
         {'label': 'alpha-process', 'runtime_backend': 'process',
          'files': 'tests/integration_tests/test_alpha.py ' * 5000}]}),
+        'smoke_standard_matrix': '{"include":[]}', 'smoke_heavy_matrix': '{"include":[]}',
+        'has_smoke_standard_tests': 'false', 'has_smoke_heavy_tests': 'false',
+        'has_integration_standard_tests': 'false', 'has_integration_heavy_tests': 'true',
         'integration_standard_matrix': '{"include":[]}'}
     payload = json.dumps(routing)
     assert len(payload) > 156_000
