@@ -118,7 +118,7 @@ class ControllerControls(unittest.TestCase):
             with self.subTest(game=game), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 config = configuration(game)
-                proof = {'synthetic': 'fixed-proof'}
+                proof = {'synthetic': 'fixed-proof', 'source_sha': config['source_sha']}
                 config['approved_proof_sha256'] = hashlib.sha256(helper.canonical(proof)).hexdigest()
                 config_path = root / 'trial.json'
                 config_path.write_text(json.dumps(config))
