@@ -117,7 +117,7 @@ def summarize(artifacts: Path, job_results: dict, routing: dict, outputs: dict) 
                 exit_path = artifacts / artifact / 'exit-code.txt'
                 expected_files.add(exit_path)
                 try:
-                    code = int(exit_path.read_text().strip())
+                    code = int(read_bytes(exit_path, 32).strip())
                     if code != (1 if failed or fixture_errors else 0):
                         raise ValueError(f'pytest exit {code} does not match report; only test failures can recover')
                 except (OSError, ValueError) as exc:
@@ -176,14 +176,20 @@ def main() -> int:
     parser.add_argument('--routing-manifest', type=Path, required=True)
     parser.add_argument('--recheck-manifest', type=Path, required=True)
     args = parser.parse_args()
+    errors = []
     try:
         job_results = strict_json(os.environ['CI_JOB_RESULTS_JSON'])
         if not isinstance(job_results, dict) or any(not isinstance(value, str) for value in job_results.values()):
             raise ValueError('Expected compact job name to result map')
-        errors = summarize(args.artifacts_dir, job_results, read_manifest(args.routing_manifest),
-                           read_manifest(args.recheck_manifest))
+        routing = read_manifest(args.routing_manifest)
+        try:
+            rechecks = read_manifest(args.recheck_manifest)
+        except (ValueError, OSError) as exc:
+            errors.append(f'Invalid or missing CI evidence: recheck manifest: {exc}')
+            rechecks = {}
+        errors.extend(summarize(args.artifacts_dir, job_results, routing, rechecks))
     except (KeyError, TypeError, ValueError, OSError, ET.ParseError) as exc:
-        errors = [f'Invalid or missing CI evidence: {exc}']
+        errors.append(f'Invalid or missing CI evidence: {exc}')
     for error in errors:
         print(f'FAIL: {error}')
     return int(bool(errors))

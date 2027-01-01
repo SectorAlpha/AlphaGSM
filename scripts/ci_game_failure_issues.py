@@ -9,13 +9,14 @@ keeps one open issue per failing game, so the failure can be picked up later
 * a game that fails and has no open issue gets a new one (at most
   ``--max-new`` per run, so a widespread outage cannot flood the board);
 * a game that fails again gets a comment on its open issue (once per run);
-* a game whose every test file reported this run, with no failures and at least
-  one pass, gets its issue closed;
+* a game gets its issue closed when every required file reports and every
+  observed case for that game passes. A skipped case keeps its issue open;
 * one summary issue lists every failing game and is closed when all pass.
 
 Nothing is closed and the summary is left alone unless the run is known to be
-complete: the routing manifest says every game was selected, every expected
-result artifact is present, and every report could be read.
+complete. The routing manifest must select every game, and the recheck manifest
+must match the original integration reports. Both manifests are required even
+when the recheck matrix is empty. The reported artifacts must match the selections.
 
 When one cause hits many games at once (``WIDESPREAD_MIN_GAMES`` or more, and at
 least half of the failing games), it is almost always the CI environment, such
