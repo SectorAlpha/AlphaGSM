@@ -16,7 +16,7 @@ import tempfile
 import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from ci_recovery_evidence import (eligible_rechecks, outcome, parse_cases, pytest_nodeid_from_testcase, read_bytes,
+from ci_recovery_evidence import (eligible_rechecks, matrix_rows, outcome, parse_cases, pytest_nodeid_from_testcase, read_bytes,
                                   read_manifest, routing_rows, selected_sources, smoke_record, strict_json,
                                   validate_rechecks)
 
@@ -461,6 +461,17 @@ def collector_inputs(docs):
                                 or doc["canonical"].startswith("integration-results-")])
 
 
+def unused_matrix_placeholder(label, manifests):
+    """Actions can skip an empty matrix before expanding the job's display name."""
+    if label == "integration-recheck (${{ matrix.runtime_backend }}: ${{ matrix.nodeid }})":
+        checks = read_manifest(manifests[COLLECTOR])
+        return checks.get("has_rechecks") == "false" and not matrix_rows(checks["matrix"])
+    job, _, suffix = label.partition(" (")
+    if suffix != "${{ matrix.label }})":
+        return False
+    return not routing_rows(read_manifest(manifests[ROUTING]), job.replace("-test-", "_"))
+
+
 def validate_graph(index, manifests):
     """Validate REST jobs, image producers and the collector's exact consumed set on every read."""
     collecting = COLLECTOR not in manifests
@@ -520,12 +531,12 @@ def validate_graph(index, manifests):
                     and row["matrix_key"] == (retry_key(logical, row["case"]) if source else game[3])
                     and row["report_file"] == files[0] and row["report_sha256"] == doc["files"][files[0]],
                     "wrong historical report binding")
-    for job in jobs:
-        label = job["name"].split(" / ")[-1]
-        if (label.startswith(("integration-test-standard (", "integration-test-heavy ("))
-                or not collecting and label.startswith(("smoke-test-standard (", "smoke-test-heavy (", "integration-recheck ("))):
-            require(job["job_id"] in bound_jobs, "missing historical producer")
-    require(set(manifests) <= set(index["selected"]), "missing manifest producer")
+    # PR head, tested merge and workflow can differ from one another. Compare
+    # each field across all producer attempts, including inherited manifests.
+    require(len({(doc["tested_checkout_sha"], doc["workflow_sha"]) for doc in docs}) == 1,
+            "producer checkout or workflow changed")
+    required = {ROUTING} if collecting else set(FIXED)
+    require(required <= set(index["selected"]), "missing required fixed producer")
     for doc in selected:
         name = doc["canonical"]
         job = checked_job(index, job_name(doc), doc["producer_attempt"], index["attempt"])
@@ -535,6 +546,13 @@ def validate_graph(index, manifests):
             require(digest(read_bytes(manifests[name])) == doc["files"][FIXED[name][1][0]], "manifest digest changed")
         if name == COLLECTOR:
             require(doc["inputs"] == collector_inputs(selected), "collector did not select current input producers")
+    for job in jobs:
+        label = job["name"].split(" / ")[-1]
+        if (label.startswith(("integration-test-standard (", "integration-test-heavy ("))
+                or not collecting and label.startswith(("smoke-test-standard (", "smoke-test-heavy (", "integration-recheck ("))):
+            require(job["job_id"] in bound_jobs
+                    or job["conclusion"] == "skipped" and unused_matrix_placeholder(label, manifests),
+                    "missing historical producer")
     return selected
 
 
@@ -622,7 +640,9 @@ def histories(artifacts, routing, routing_path, recheck_path=None):
             grouped[row["logical_source"], row["case"]].append(row)
     for doc in selected:
         name = doc["canonical"]
-        if GAME.fullmatch(name) or RETRY.fullmatch(name):
+        if name in FIXED and name not in manifests:
+            checked_rows(doc, artifacts / name)
+        elif GAME.fullmatch(name) or RETRY.fullmatch(name):
             require(name not in by_name, "duplicate canonical report")
             by_name[name] = doc
             checked_rows(doc, artifacts / name)
@@ -659,11 +679,17 @@ def retain_triage_reports(raw, destination):
         files = contract(name)[1]
         if not path.is_dir() or path.is_symlink():
             continue
-        try:
-            failed = any(status in ("failed", "error") for _, status in report_rows(path, files[0]))
-        except (OSError, ValueError, TypeError):
+        failures = []
+        for filename in files:
+            if filename == "exit-code.txt" or (path / filename).is_symlink():
+                continue
+            try:
+                failures.append(any(status in ("failed", "error") for _, status in report_rows(path, filename)))
+            except (OSError, ValueError, TypeError):
+                continue
+        if not failures:
             continue
-        rank = (not failed, number, path.name)
+        rank = (not any(failures), number, path.name)
         if name not in candidates or rank < candidates[name][0]:
             candidates[name] = rank, path
     for name, (_, folder) in candidates.items():
