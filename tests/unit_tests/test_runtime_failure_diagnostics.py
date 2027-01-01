@@ -288,3 +288,140 @@ def test_ci_debugger_image_survives_switch_to_test_user():
         block = re.split(r"\n  [a-z][a-z-]+:", workflow.split("\n  " + job + ":", 1)[1], maxsplit=1)[0]
         assert "ALPHAGSM_DIAGNOSTIC_IMAGE: ${{ needs.build-integration-image.outputs.image }}" in block
         assert "export ALPHAGSM_DIAGNOSTIC_IMAGE=" in block
+
+
+def test_container_state_excludes_error_text_health_commands_and_probe_payloads():
+    """Docker State contains operator data outside the safe state allowlist."""
+    state = {'Status': 'exited', 'Running': False, 'ExitCode': 139, 'OOMKilled': False,
+             'Pid': 0, 'StartedAt': '2027-01-01T00:00:00Z', 'FinishedAt': '2027-01-01T00:01:00Z',
+             'Error': 'credential-never-collect',
+             'Health': {'Log': [{'Output': 'packet-never-collect', 'Command': 'command-never-collect'}]}}
+
+    commands = []
+
+    def run(command, **_kwargs):
+        commands.append(command)
+        return subprocess.CompletedProcess(command, 0, json.dumps(state), '')
+
+    results = _helpers().collect_docker_runtime_diagnostics('actual-selected-container', run_command=run)
+    assert results
+    template = commands[0][commands[0].index('--format') + 1]
+    assert '{{json .State}}' not in template, 'request only safe state fields from Docker'
+    assert '.Error' not in template and '.Health' not in template
+    serialized = '\n'.join(result.stdout + result.stderr for _label, result in results)
+    assert 'credential-never-collect' not in serialized
+    assert 'packet-never-collect' not in serialized
+    assert 'command-never-collect' not in serialized
+    safe_state = json.loads(results[0][1].stdout)
+    assert safe_state['ExitCode'] == 139
+    assert safe_state['OOMKilled'] is False
+    assert set(safe_state) <= {'Status', 'Running', 'ExitCode', 'OOMKilled', 'Pid', 'StartedAt', 'FinishedAt'}
+
+
+def test_process_probe_adds_allowlisted_resource_snapshot(tmp_path):
+    (tmp_path / 'meminfo').write_text('MemTotal: 8192 kB\nMemAvailable: 2048 kB\nSecretField: never-collect\n')
+    (tmp_path / 'loadavg').write_text('0.25 0.50 0.75 1/100 private-process-id\n')
+    result = _helpers().collect_process_diagnostics(proc_root=tmp_path, home_roots=[])
+    assert result.get('resources') == {
+        'memory_total_kib': 8192, 'memory_available_kib': 2048,
+        'load_average': [0.25, 0.5, 0.75],
+    }
+    assert 'never-collect' not in json.dumps(result)
+    assert 'private-process-id' not in json.dumps(result)
+
+
+def _ns2_process_fixture(tmp_path):
+    proc = tmp_path / 'proc'
+    process = proc / '31'
+    process.mkdir(parents=True)
+    install = tmp_path / 'install'
+    (install / 'x64').mkdir(parents=True)
+    (install / 'x64' / 'server_linux').write_text('native-binary-fixture')
+    (process / 'comm').write_text('server_linux\n')
+    (process / 'cwd').symlink_to(install, target_is_directory=True)
+    (process / 'exe').symlink_to(install / 'x64' / 'server_linux')
+    (process / 'cmdline').write_bytes(
+        b'server_linux\0-map\0ns2_summit\0-mods\0'
+        b'7b9a2\0-webpassword\0credential-never-collect\0')
+    manifests = install / 'steamapps'
+    manifests.mkdir()
+    (manifests / 'appmanifest_4940.acf').write_text(
+        '"AppState" { "appid" "4940" "buildid" "123456" "LastOwner" "credential-never-collect" }')
+    return proc, process, install
+
+
+def test_ns2_metadata_preserves_build_map_mod_identity_without_full_launch_config(tmp_path):
+    proc, _process, install = _ns2_process_fixture(tmp_path)
+    (install / 'MapCycle.json').write_text('{"password":"configuration-never-collect"}')
+    result = _helpers().collect_process_diagnostics(proc_root=proc, home_roots=[])
+    identity = result['processes'][0].get('game_identity', {})
+    assert identity.get('module') == 'ns2server'
+    assert identity['build_id'] == '123456'
+    assert identity['map'] == 'ns2_summit'
+    assert identity['mod_ids'] == ['7b9a2']
+    # Syntax-safe identity is not proof that a map/mod loaded or caused a crash.
+    assert identity['map_mod_validation'] == 'unavailable'
+    assert 'credential-never-collect' not in json.dumps(result)
+    assert 'configuration-never-collect' not in json.dumps(result)
+
+
+def test_ns2_crash_evidence_is_presence_and_stat_metadata_never_dump_or_stack_content(tmp_path, monkeypatch):
+    proc, _process, install = _ns2_process_fixture(tmp_path)
+    files = [install / 'core.31', install / 'crash.dmp', install / 'server.stackdump']
+    for path in files:
+        path.write_text('raw-memory-and-stack-never-collect')
+    original_open = Path.open
+
+    def guarded_open(path, *args, **kwargs):
+        assert path not in files, 'crash and stack files must never be opened'
+        return original_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'open', guarded_open)
+    result = _helpers().collect_process_diagnostics(proc_root=proc, home_roots=[])
+    crash = result['processes'][0].get('crash_metadata')
+    assert crash, 'NS2 native crash presence must survive before teardown'
+    assert {row['kind'] for row in crash} == {'core', 'minidump', 'stack'}
+    assert all(row['present'] is True and row['size_bytes'] > 0 and row['mtime_ns'] > 0 for row in crash)
+    assert all(set(row) == {'kind', 'present', 'size_bytes', 'mtime_ns'} for row in crash)
+    assert 'raw-memory-and-stack-never-collect' not in json.dumps(result)
+
+
+def test_ns2_zombie_status_retains_observed_native_signal_without_inspecting_memory(tmp_path):
+    proc, process, _install = _ns2_process_fixture(tmp_path)
+    # /proc/PID/stat field 52 is the native wait status, available on a zombie.
+    fields = ['Z'] + ['0'] * 48 + ['11']
+    (process / 'stat').write_text('31 (server_linux) ' + ' '.join(fields) + '\n')
+    result = _helpers().collect_process_diagnostics(proc_root=proc, home_roots=[])
+    native = result['processes'][0].get('native_exit', {})
+    assert native.get('status') == 'observed'
+    assert native['signal'] == 11
+    assert native['exit_code'] is None
+
+
+def test_ns2_live_process_does_not_invent_exit_signal_or_build_identity(tmp_path):
+    proc, process, install = _ns2_process_fixture(tmp_path)
+    (process / 'status').write_text('State:\tS (sleeping)\n')
+    (install / 'steamapps' / 'appmanifest_4940.acf').unlink()
+    result = _helpers().collect_process_diagnostics(proc_root=proc, home_roots=[])
+    native = result['processes'][0].get('native_exit', {})
+    assert native.get('status') == 'unavailable'
+    assert native['signal'] is None
+    assert native['exit_code'] is None
+    assert result['processes'][0]['game_identity']['build_id'] is None
+
+
+def test_smoke_container_diagnostics_exclude_launch_arguments_and_full_configuration():
+    source = Path('tests/smoke_tests/steamcmd_helpers.sh').read_text()
+    body = source.split('capture_container_process_diagnostics() {', 1)[1].split('\n}\n', 1)[0]
+    for unsafe in ('{{.Config.Entrypoint}}', '{{.Config.Cmd}}', '{{range .Config.Env}}',
+                   'ps -eo pid,ppid,stat,comm,args', "sed -n '1,160p'"):
+        assert unsafe not in body, f'before-cleanup diagnostics expose operator data: {unsafe}'
+
+
+def test_ark_smoke_captures_safe_runtime_before_application_logs_or_doctor():
+    source = Path('tests/smoke_tests/run_arksurvivalascended.sh').read_text()
+    cleanup = source.split('cleanup() {', 1)[1].split('\n}\n', 1)[0]
+    assert 'capture_container_process_diagnostics "$SERVER_NAME"' in cleanup
+    assert cleanup.index('capture_container_process_diagnostics') < cleanup.index('capture_application_logs')
+    assert cleanup.index('capture_container_process_diagnostics') < cleanup.index('capture_runtime_diagnostics')
+    assert cleanup.index('capture_container_process_diagnostics') < cleanup.index('"$SERVER_NAME" stop')

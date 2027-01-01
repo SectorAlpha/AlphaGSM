@@ -179,3 +179,31 @@ def test_deadline_https_handler_supports_python312_without_check_hostname_keywor
     handler.https_open(urllib.request.Request('https://control.example/v1/agent/reports'))
     assert calls == [(budget, 'control.example', context, 1)]
     assert context.check_hostname is True and context.verify_mode == ssl.CERT_REQUIRED
+
+
+@pytest.mark.parametrize("via_proxy", [False, True], ids=["direct", "connect-proxy"])
+def test_deadline_tls_verifies_destination_hostname(monkeypatch, via_proxy):
+    """CONNECT changes the TCP peer, but TLS must still identify the origin."""
+    import http.client
+    from unittest.mock import Mock
+
+    from agent.http_deadline import DeadlineBudget, DeadlineHTTPSConnection
+
+    origin = "downloads.example"
+    raw = Mock(spec=socket.socket)
+    tls = Mock(spec=ssl.SSLSocket)
+    context = ssl.create_default_context()
+    wrap = Mock(return_value=tls)
+    monkeypatch.setattr(context, "wrap_socket", wrap)
+    monkeypatch.setattr(http.client.HTTPConnection, "connect", lambda conn: setattr(conn, "sock", raw))
+    budget = DeadlineBudget(2)
+    connection = DeadlineHTTPSConnection(budget, "proxy.example" if via_proxy else origin, context=context)
+    if via_proxy:
+        connection.set_tunnel(origin, 443)
+    try:
+        connection.connect()
+        wrap.assert_called_once_with(raw, server_hostname=origin, do_handshake_on_connect=False)
+        tls.do_handshake.assert_called_once_with()
+        assert context.check_hostname and context.verify_mode == ssl.CERT_REQUIRED
+    finally:
+        budget.cancel()

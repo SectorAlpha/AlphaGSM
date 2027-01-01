@@ -78,7 +78,7 @@ class DeadlineHTTPSConnection(http.client.HTTPSConnection):
         # Register the TLS socket before handshaking so cancellation also closes
         # an active TLS handshake, rather than only a detached raw socket.
         self.sock = self.budget.track(self._context.wrap_socket(
-            self.sock, server_hostname=self.host, do_handshake_on_connect=False))
+            self.sock, server_hostname=self._tunnel_host or self.host, do_handshake_on_connect=False))
         self.sock.settimeout(self.budget.remaining())
         self.sock.do_handshake()
 

@@ -29,6 +29,10 @@ TCP ping on the main port.
 # pylint: disable=too-many-lines,unidiomatic-typecheck
 
 import bz2
+import hashlib
+import os
+from pathlib import Path
+import uuid
 import zlib
 import json
 import re
@@ -121,6 +125,55 @@ def soldat_info(host, port, timeout=5.0):
     return result
 
 
+class _RconEvidence:
+    """Call-local, opt-in protocol metadata; never accept packet or command data."""
+
+    def __init__(self, started, deadline):
+        self.directory = os.environ.get("ALPHAGSM_PROTOCOL_DIAGNOSTICS_DIR")
+        self.started, self.deadline = started, deadline
+        self.stage = "connect"
+        self.category = "protocol"
+        self.events = 0
+        execution_id = uuid.uuid4().hex if self.directory else None
+        command = os.environ.get("ALPHAGSM_DIAGNOSTIC_COMMAND_ID", "")
+        command_id = command if re.fullmatch(r"[a-f0-9]{32}", command) else execution_id
+        operation = os.environ.get("ALPHAGSM_DIAGNOSTIC_OPERATION")
+        operation = operation if operation in ("info", "query") else "unknown"
+        checkout = os.environ.get("ALPHAGSM_DIAGNOSTIC_CHECKOUT_SHA", "")
+        checkout = checkout if re.fullmatch(r"[a-f0-9]{40}", checkout) else None
+        source_hash = None
+        if self.directory:
+            try:
+                with Path(__file__).open("rb") as handle:
+                    source = handle.read(1024 * 1024 + 1)
+                if len(source) <= 1024 * 1024:
+                    source_hash = hashlib.sha256(source).hexdigest()
+            except OSError:
+                pass
+        self.identity = {"command_id": command_id, "execution_id": execution_id,
+                         "protocol": "source_rcon", "operation": operation,
+                         "source_sha256": source_hash, "checkout_sha": checkout}
+
+    def emit(self, stage, status="completed", category=None):
+        """Bound event count and output size independently of response size."""
+        if not self.directory or self.events >= 16:
+            return
+        self.events += 1
+        try:
+            now = time.monotonic()
+            record = dict(self.identity, schema_version=1, stage=stage, status=status,
+                          exception_category=category, elapsed_seconds=max(0.0, now - self.started),
+                          remaining_seconds=max(0.0, self.deadline - now))
+            directory = Path(self.directory)
+            directory.mkdir(parents=True, exist_ok=True)
+            target = directory / (self.identity["command_id"] + "-" + self.identity["execution_id"] + ".protocol.jsonl")
+            flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0)
+            with os.fdopen(os.open(target, flags, 0o600), "a", encoding="utf-8") as handle:
+                handle.write(json.dumps(record, sort_keys=True) + "\n")
+        except Exception:  # Diagnostics never alter the protocol result or exception.
+            return
+
+
 def _source_rcon_command_once(host, port, password, timeout, command):
     """Run one bounded Source RCON authentication and command exchange.
 
@@ -132,11 +185,14 @@ def _source_rcon_command_once(host, port, password, timeout, command):
     if not password:
         raise QueryError("Source RCON password is not configured")
 
-    deadline = time.monotonic() + timeout
+    started = time.monotonic()
+    deadline = started + timeout
+    evidence = _RconEvidence(started, deadline)
 
     def remaining_time():
         remaining = deadline - time.monotonic()
         if remaining <= 0:
+            evidence.category = "timeout"
             raise QueryError("Source RCON query timed out")
         return remaining
 
@@ -152,17 +208,28 @@ def _source_rcon_command_once(host, port, password, timeout, command):
             chunk = sock.recv(length - len(chunks))
             remaining_time()
             if not chunk:
+                evidence.category = "incomplete"
                 raise QueryError("Source RCON response ended unexpectedly")
             chunks.extend(chunk)
         return bytes(chunks)
 
-    def recv_packet(sock, initial_header=b""):
+    def recv_packet(sock, initial_header=b"", *, authentication=False):
+        if authentication:
+            evidence.stage = "auth_header"
         header = initial_header + recv_exact(sock, 4 - len(initial_header))
+        if authentication:
+            evidence.emit("auth_header")
+            evidence.stage = "auth_body"
         size = struct.unpack("<i", header)[0]
         if size < 10 or size > 1024 * 1024:
+            evidence.category = "framing"
             raise QueryError("Source RCON returned an invalid packet length")
         payload = recv_exact(sock, size)
+        if authentication:
+            evidence.emit("auth_body")
+            evidence.stage = "auth_confirmation"
         if not payload.endswith(b"\x00\x00"):
+            evidence.category = "framing"
             raise QueryError("Source RCON returned malformed packet framing")
         request_id, packet_type = struct.unpack("<ii", payload[:8])
         body = payload[8:-2].decode("utf-8", errors="replace")
@@ -172,21 +239,29 @@ def _source_rcon_command_once(host, port, password, timeout, command):
         with socket.create_connection(
             (host, int(port)), timeout=remaining_time()
         ) as sock:
+            evidence.emit("connect")
             sock.settimeout(remaining_time())
+            evidence.stage = "auth_header"
             sock.sendall(packet(1, 3, password))
             authenticated = False
             for _ in range(4):
-                request_id, packet_type, _body, _size = recv_packet(sock)
+                request_id, packet_type, _body, _size = recv_packet(sock, authentication=True)
                 if request_id == -1:
+                    evidence.category = "authentication"
                     raise QueryError("Source RCON authentication failed")
                 if request_id == 1 and packet_type == 2:
                     authenticated = True
+                    evidence.emit("auth_confirmation")
                     break
             if not authenticated:
+                evidence.category = "authentication"
                 raise QueryError("Source RCON did not confirm authentication")
 
+            evidence.stage = "command_send"
             sock.settimeout(remaining_time())
             sock.sendall(packet(2, 2, command))
+            evidence.emit("command_send")
+            evidence.stage = "response_completion"
             response_parts = []
             response_size = 0
             for _ in range(4096):
@@ -205,17 +280,23 @@ def _source_rcon_command_once(host, port, password, timeout, command):
                     sock, initial_header
                 )
                 if request_id != 2 or packet_type != 0:
+                    evidence.category = "request_id"
                     raise QueryError("Source RCON returned an unexpected command response")
                 response_size += packet_size
                 if response_size > 1024 * 1024:
+                    evidence.category = "response_limit"
                     raise QueryError("Source RCON response exceeds 1 MiB limit")
                 response_parts.append(response_body)
             else:
+                evidence.category = "response_limit"
                 raise QueryError("Source RCON response has too many packets")
             body = "".join(response_parts)
+            evidence.emit("response_completion")
     except QueryError:
+        evidence.emit(evidence.stage, "failed", evidence.category)
         raise
     except OSError as exc:
+        evidence.emit(evidence.stage, "failed", "timeout" if isinstance(exc, socket.timeout) else "transport")
         raise QueryError("Source RCON query failed: " + str(exc)) from exc
 
     return body
