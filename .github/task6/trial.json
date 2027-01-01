@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "mode": "disabled",
+  "campaign_id": "REPLACE_WITH_ROOT_FROZEN_32HEX_CAMPAIGN_ID",
+  "game": "asa",
+  "source_sha": "REPLACE_WITH_FINAL_INSTRUMENTED_AND_GREEN_SOURCE_COMMIT",
+  "source_tree": "REPLACE_WITH_FINAL_INSTRUMENTED_SOURCE_TREE",
+  "unit_green_sha": "REPLACE_WITH_EXACT_REVIEWED_GREEN_SOURCE_COMMIT",
+  "job_image": "REPLACE_WITH_NEW_GIT_CAPABLE_INTEGRATION_IMAGE_AT_DIGEST",
+  "job_image_id": "REPLACE_WITH_NEW_PROVIDER_CONFIG_IMAGE_ID",
+  "game_image": "ghcr.io/sectoralpha/alphagsm-wine-proton-runtime@sha256:9daae401af716fef70c61be6a77e45acee825bef231c64fe02493c38fef5dee5",
+  "game_image_id": "sha256:a0e08d1ac302f75a4dd67638d4b5a6d09985ba0d34407f5476a915a2c94fba7f",
+  "approved_proof_sha256": null,
+  "trial": 0,
+  "trial_id": null,
+  "reserved_parent_sha": null,
+  "reservations": [],
+  "baseline": null
+}

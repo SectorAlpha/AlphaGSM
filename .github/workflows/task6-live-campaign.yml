@@ -1,0 +1,139 @@
+name: Bounded Task6 game diagnostics
+
+on:
+  push:
+    branches: [codex/task6-live-campaign-20270101]
+    paths: [.github/task6/trial.json]
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    if: github.repository == 'SectorAlpha/AlphaGSM' && github.run_attempt == 1
+    outputs:
+      enabled: ${{ steps.config.outputs.enabled }}
+      mode: ${{ steps.config.outputs.mode }}
+      source: ${{ steps.config.outputs.source }}
+      tool_image: ${{ steps.config.outputs.tool_image }}
+      game_image: ${{ steps.config.outputs.game_image }}
+      game: ${{ steps.config.outputs.game }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - id: config
+        name: Validate inert or reserved controller configuration
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import importlib.util, json, os
+          from pathlib import Path
+          path = Path('.github/task6/task6_campaign.py')
+          spec = importlib.util.spec_from_file_location('controller', path)
+          module = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(module)
+          config = module.validate_config(json.loads(Path('.github/task6/trial.json').read_text()))
+          enabled = config['mode'] != 'disabled'
+          if config['mode'] == 'execute':
+              module.validate_config(config, execute=True)
+              parent = module.reservation_parent('.')
+              if parent != config['reserved_parent_sha']:
+                  raise SystemExit('reservation_parent_mismatch')
+          output = {'enabled': str(enabled).lower()}
+          if enabled:
+              output.update(mode=config['mode'], source=config['source_sha'], tool_image=config['job_image'],
+                            game_image=config['game_image'], game=config['game'])
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as handle:
+              for key, value in output.items():
+                  handle.write(key + '=' + value + '\n')
+          PY
+
+  campaign:
+    needs: prepare
+    if: needs.prepare.outputs.enabled == 'true' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    concurrency:
+      group: task6-bounded-${{ needs.prepare.outputs.game }}
+      cancel-in-progress: false
+    container:
+      image: ${{ needs.prepare.outputs.tool_image }}
+      volumes:
+        - /var/run/docker.sock:/var/run/docker.sock
+    env:
+      TASK6_MODE: ${{ needs.prepare.outputs.mode }}
+      TASK6_GAME_IMAGE: ${{ needs.prepare.outputs.game_image }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: controller
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.source }}
+          path: source
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Validate helper controls without a live testcase
+        shell: bash
+        run: |
+          TASK6_CONTROL_SOURCE="$GITHUB_WORKSPACE/source" python3 -m unittest discover -s controller/.github/task6 -p test_task6_campaign_control.py -v
+      - name: Prepare exact pinned runtime and non-root access
+        shell: bash
+        run: |
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$(id -u gsmuser)" = 1001
+          sock_gid="$(stat -c '%g' /var/run/docker.sock)"
+          if ! getent group "$sock_gid" >/dev/null; then
+            groupadd -g "$sock_gid" dockerhost
+          fi
+          usermod -aG "$sock_gid" gsmuser
+          chown -R gsmuser:gsmuser "$GITHUB_WORKSPACE/source" "$GITHUB_WORKSPACE/controller"
+          mkdir -p "$RUNNER_TEMP/task6-work" "$RUNNER_TEMP/task6-output"
+          chown gsmuser:gsmuser "$RUNNER_TEMP/task6-work" "$RUNNER_TEMP/task6-output"
+          docker pull "$TASK6_GAME_IMAGE" >/dev/null 2>&1
+      - name: Prove metadata or execute one reserved case
+        env:
+          TASK6_JOB_CONTAINER_ID: ${{ job.container.id }}
+        shell: bash
+        run: |
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          su - gsmuser -c "
+            set -e
+            cd '$GITHUB_WORKSPACE/source'
+            export PYTHONPATH='$GITHUB_WORKSPACE/controller/.github/task6:.:src'
+            export GITHUB_ACTIONS='${GITHUB_ACTIONS}'
+            export GITHUB_SHA='${GITHUB_SHA}'
+            export GITHUB_RUN_ID='${GITHUB_RUN_ID}'
+            export GITHUB_RUN_ATTEMPT='${GITHUB_RUN_ATTEMPT}'
+            export GITHUB_JOB='${GITHUB_JOB}'
+            export TASK6_JOB_CONTAINER_ID='${TASK6_JOB_CONTAINER_ID}'
+            export ALPHAGSM_WORK_DIR='$RUNNER_TEMP/task6-work'
+            export WINEPREFIX=/opt/wine
+            export WINEDEBUG=-all
+            export WINEDLLOVERRIDES='winex11.drv='
+            export SDL_VIDEODRIVER=offscreen
+            export SDL_AUDIODRIVER=dummy
+            export DISPLAY=
+            python3 '$GITHUB_WORKSPACE/controller/.github/task6/task6_campaign.py' \
+              '${TASK6_MODE}' '$GITHUB_WORKSPACE/controller/.github/task6/trial.json' \
+              '$GITHUB_WORKSPACE/source' '$RUNNER_TEMP/task6-output/artifact'
+          "
+      - name: Upload only controller-fixed and source-validated metadata
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: task6-metadata-${{ github.run_id }}-attempt1-${{ needs.prepare.outputs.game }}
+          overwrite: false
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/task6-output/artifact/source-proof.json
+            ${{ runner.temp }}/task6-output/artifact/invocation.json
+            ${{ runner.temp }}/task6-output/artifact/prestart.json
+            ${{ runner.temp }}/task6-output/artifact/pytest-phases.json
+            ${{ runner.temp }}/task6-output/artifact/outcome.json
+            ${{ runner.temp }}/task6-output/artifact/validated/*.jsonl
