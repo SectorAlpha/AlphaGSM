@@ -191,6 +191,7 @@ def _enable_protocol_evidence(monkeypatch, directory, operation='info'):
     monkeypatch.setenv('ALPHAGSM_DIAGNOSTIC_COMMAND_ID', 'c' * 32)
     monkeypatch.setenv('ALPHAGSM_DIAGNOSTIC_OPERATION', operation)
     monkeypatch.setenv('GITHUB_SHA', 'a' * 40)
+    monkeypatch.setenv('ALPHAGSM_DIAGNOSTIC_CHECKOUT_SHA', 'a' * 40)
 
 
 def test_opt_in_protocol_evidence_captures_stages_without_credentials_command_or_response(tmp_path, monkeypatch):
@@ -366,6 +367,7 @@ def test_protocol_evidence_requires_explicit_opt_in_and_sink_failure_preserves_q
 def test_protocol_metadata_does_not_trust_arbitrary_operation_or_missing_checkout(tmp_path, monkeypatch):
     _enable_protocol_evidence(monkeypatch, tmp_path, operation='private-operation')
     monkeypatch.delenv('GITHUB_SHA', raising=False)
+    monkeypatch.delenv('ALPHAGSM_DIAGNOSTIC_CHECKOUT_SHA', raising=False)
     monkeypatch.setattr(query.socket, 'create_connection', lambda *_args, **_kwargs:
                         _Socket([_packet(1, 2, ''), _packet(2, 0, 'No Players Connected')]))
     assert query.source_rcon_info('host', 27020, 'secret') == {'players': 0}

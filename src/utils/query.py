@@ -139,7 +139,7 @@ class _RconEvidence:
         command_id = command if re.fullmatch(r"[a-f0-9]{32}", command) else execution_id
         operation = os.environ.get("ALPHAGSM_DIAGNOSTIC_OPERATION")
         operation = operation if operation in ("info", "query") else "unknown"
-        checkout = os.environ.get("GITHUB_SHA", "")
+        checkout = os.environ.get("ALPHAGSM_DIAGNOSTIC_CHECKOUT_SHA", "")
         checkout = checkout if re.fullmatch(r"[a-f0-9]{40}", checkout) else None
         source_hash = None
         if self.directory:

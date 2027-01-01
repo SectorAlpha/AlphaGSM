@@ -300,6 +300,33 @@ wait_for_glob_ready_strict() {
   wait_for_glob_ready "$log_glob" "$timeout_seconds" "$pattern" "required"
 }
 
+# run_observed_alphagsm SERVER OPERATION [ARG...]
+# Keep safe call-local identity independent of stdout and of cleanup traps.
+run_observed_alphagsm() {
+  if [[ -z "${ALPHAGSM_DIAGNOSTICS_DIR:-}" && -z "${ALPHAGSM_PROTOCOL_DIAGNOSTICS_DIR:-}" ]]; then
+    ALPHAGSM_CONFIG_LOCATION="$CONFIG_PATH" PYTHONPATH="$REPO_ROOT/src" \
+      "$PYTHON_BIN" "$ALPHAGSM_SCRIPT" "$@"
+    return $?
+  fi
+  local command_id checkout started context rc
+  context="$("$PYTHON_BIN" "$REPO_ROOT/tests/integration_tests/runtime_diagnostics.py" --command-context "${2:-unknown}")"
+  read -r command_id checkout started <<< "$context"
+  [[ "$checkout" == - ]] && checkout=""
+  if ALPHAGSM_DIAGNOSTIC_COMMAND_ID="$command_id" ALPHAGSM_DIAGNOSTIC_CHECKOUT_SHA="$checkout" \
+      ALPHAGSM_DIAGNOSTIC_OPERATION="${2:-unknown}" ALPHAGSM_CONFIG_LOCATION="$CONFIG_PATH" \
+      PYTHONPATH="$REPO_ROOT/src" "$PYTHON_BIN" "$ALPHAGSM_SCRIPT" "$@"; then
+    rc=0
+  else
+    rc=$?
+  fi
+  if [[ "$rc" -ne 0 && "${2:-}" != doctor && "${2:-}" != logs ]]; then
+    ALPHAGSM_DIAGNOSTIC_COMMAND_ID="$command_id" ALPHAGSM_DIAGNOSTIC_CHECKOUT_SHA="$checkout" \
+      ALPHAGSM_DIAGNOSTIC_OPERATION="${2:-unknown}" ALPHAGSM_DIAGNOSTIC_STARTED="$started" \
+      "$PYTHON_BIN" "$REPO_ROOT/tests/integration_tests/runtime_diagnostics.py" --failed-command || true
+  fi
+  return "$rc"
+}
+
 # capture_application_logs LOG_PATH [LOG_PATH...]
 # Preserve application logs from mounted server files before cleanup.
 capture_application_logs() {
@@ -353,8 +380,7 @@ wait_for_info_protocol() {
   while (( SECONDS < deadline )); do
     set +e
     last_output="$(
-      ALPHAGSM_CONFIG_LOCATION="$CONFIG_PATH" PYTHONPATH="$REPO_ROOT/src" \
-        "$PYTHON_BIN" "$ALPHAGSM_SCRIPT" "$server_name" info --json
+      run_observed_alphagsm "$server_name" info --json
     )"
     last_rc=$?
     set -e

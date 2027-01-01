@@ -7,6 +7,7 @@ from pathlib import Path
 import platform
 import re
 import subprocess
+import sys
 
 
 def _image_id(container):
@@ -18,7 +19,7 @@ def _image_id(container):
     return value if re.fullmatch(r"sha256:[a-f0-9]{64}", value) else None
 
 
-def observe_launch(*, process_backend=None, container=None, family=None):
+def observe_launch(*, process_backend=None, container=None, family=None, command=None, install_root=None):
     """Record only observed adapter or Docker config identity after a real launch."""
     directory = os.environ.get("ALPHAGSM_CI_OBSERVATIONS")
     if not directory or os.environ.get("GITHUB_ACTIONS") != "true":
@@ -50,6 +51,15 @@ def observe_launch(*, process_backend=None, container=None, family=None):
             selected["container_name"] = (
                 container if isinstance(container, str)
                 and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}", container) else None)
+            if command is not None and install_root is not None and not getattr(sys, "frozen", False):
+                # Only an opted-in CI source checkout has this stdlib-only bridge.
+                # Distributed applications must not depend on the test harness.
+                try:
+                    from tests.integration_tests.runtime_diagnostics import observe_native_install
+
+                    selected["native_identity"] = observe_native_install(command, install_root)
+                except (ImportError, OSError, ValueError):
+                    selected["native_identity"] = None
             destination = Path(diagnostics)
             destination.mkdir(parents=True, exist_ok=True)
             temporary = destination / ("launch-runtime-" + key + ".tmp")

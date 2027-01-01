@@ -2966,16 +2966,29 @@ class BaseRuntime:
         raise NotImplementedError
 
 
-def _observe_ci_launch(spec=None):
+def _observe_ci_launch(spec=None, *, command=None, cwd=None):
     """Never let the optional CI observer affect a successful server launch."""
     if os.environ.get("GITHUB_ACTIONS") != "true" or not os.environ.get("ALPHAGSM_CI_OBSERVATIONS"):
         return
     try:
         from server.ci_observation import observe_launch  # pylint: disable=import-outside-toplevel
         if spec is None:
-            observe_launch(process_backend=screen.get_backend)
+            observe_launch(process_backend=screen.get_backend, command=command, install_root=cwd)
         else:
-            observe_launch(container=spec["container_name"], family=spec.get("runtime_family"))
+            install_root = None
+            working = spec.get("working_dir")
+            for mount in (spec.get("mounts") or ())[:32]:
+                if not isinstance(mount, dict) or not isinstance(working, str):
+                    continue
+                source, target = mount.get("source"), mount.get("target")
+                if not isinstance(source, str) or not isinstance(target, str):
+                    continue
+                relative = posixpath.relpath(working, target)
+                if relative == "." or (not relative.startswith("../") and relative != ".."):
+                    install_root = os.path.join(source, relative)
+                    break
+            observe_launch(container=spec["container_name"], family=spec.get("runtime_family"),
+                           command=spec.get("command"), install_root=install_root)
     except Exception:  # pylint: disable=broad-exception-caught
         return
 
@@ -3004,7 +3017,7 @@ class ProcessRuntime(BaseRuntime):
             if input_encoding != "utf-8":
                 launch_options["input_encoding"] = input_encoding
         screen.start_screen(server.name, command, cwd=cwd, **launch_options)
-        _observe_ci_launch()
+        _observe_ci_launch(command=command, cwd=cwd)
 
     def is_running(self, server):
         return screen.check_screen_exists(server.name)

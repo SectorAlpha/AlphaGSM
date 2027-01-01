@@ -7,6 +7,13 @@ import subprocess
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def _verified_fixture_checkout(monkeypatch):
+    """These synthetic CLI responses represent a separately verified fixture tree."""
+    runtime = importlib.import_module('tests.integration_tests.runtime_diagnostics')
+    monkeypatch.setattr(runtime, 'verified_checkout', lambda *_args: 'a' * 40)
+
+
 @pytest.mark.parametrize('stage', ['create', 'setup', 'start', 'query', 'stop'])
 def test_command_failure_emits_diagnostic_artifact_without_masking_exit(tmp_path, monkeypatch, stage):
     helpers = importlib.import_module('tests.integration_tests.conftest')

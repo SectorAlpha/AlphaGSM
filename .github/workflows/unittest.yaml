@@ -218,6 +218,8 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJson(needs.discover-smoke-tests.outputs.standard_matrix) }}
     env:
+      ALPHAGSM_DIAGNOSTICS_DIR: ${{ github.workspace }}/diagnostics
+      ALPHAGSM_PROTOCOL_DIAGNOSTICS_DIR: ${{ github.workspace }}/diagnostics
       CI_BACKEND: script
       CI_REF_CLASSIFY_CHANGES: ${{ needs.discover-smoke-tests.outputs.routing_attempt }}
       CI_REF_BUILD_QUAKE_LINUX_RUNTIME: ${{ needs.build-quake-linux-runtime.outputs.producer_attempt }}
@@ -352,6 +354,16 @@ jobs:
           immutable: "true"
           name: ${{ steps.evidence.outputs.metadata }}
           path: ${{ steps.evidence.outputs.metadata }}.json
+      - name: Upload structured failure diagnostics
+        if: always()
+        uses: ./.github/actions/upload-test-artifact
+        with:
+          immutable: "true"
+          name: smoke-diagnostics-smoke-test-standard-${{ matrix.label }}
+          path: |
+            diagnostics/*.json
+            diagnostics/*.jsonl
+          if-no-files-found: ignore
 
   smoke-test-heavy:
     runs-on: ${{ fromJson(vars.ALPHAGSM_HEAVY_RUNNER_LABELS_JSON || '["ubuntu-24.04"]') }}
@@ -361,6 +373,8 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJson(needs.discover-smoke-tests.outputs.heavy_matrix) }}
     env:
+      ALPHAGSM_DIAGNOSTICS_DIR: ${{ github.workspace }}/diagnostics
+      ALPHAGSM_PROTOCOL_DIAGNOSTICS_DIR: ${{ github.workspace }}/diagnostics
       CI_BACKEND: script
       CI_REF_CLASSIFY_CHANGES: ${{ needs.discover-smoke-tests.outputs.routing_attempt }}
       CI_REF_BUILD_QUAKE_LINUX_RUNTIME: ${{ needs.build-quake-linux-runtime.outputs.producer_attempt }}
@@ -492,6 +506,16 @@ jobs:
           immutable: "true"
           name: ${{ steps.evidence.outputs.metadata }}
           path: ${{ steps.evidence.outputs.metadata }}.json
+      - name: Upload structured failure diagnostics
+        if: always()
+        uses: ./.github/actions/upload-test-artifact
+        with:
+          immutable: "true"
+          name: smoke-diagnostics-smoke-test-heavy-${{ matrix.label }}
+          path: |
+            diagnostics/*.json
+            diagnostics/*.jsonl
+          if-no-files-found: ignore
 
   discover-integration-tests:
     runs-on: ubuntu-24.04
@@ -813,6 +837,7 @@ jobs:
       CI_REF_BUILD_JAVA_RUNTIME: ${{ needs.build-java-runtime.outputs.producer_attempt }}
       CI_REF_BUILD_INTEGRATION_IMAGE: ${{ needs.build-integration-image.outputs.producer_attempt }}
       ALPHAGSM_DIAGNOSTICS_DIR: ${{ github.workspace }}/diagnostics
+      ALPHAGSM_PROTOCOL_DIAGNOSTICS_DIR: ${{ github.workspace }}/diagnostics
       ALPHAGSM_DIAGNOSTIC_IMAGE: ${{ needs.build-integration-image.outputs.image }}
       ALPHAGSM_BACKEND_DOCKER_IMAGE_JAVA: ${{ needs.build-java-runtime.outputs.image }}
       ALPHAGSM_BACKEND_DOCKER_IMAGE_QUAKE_LINUX: ${{ needs.build-quake-linux-runtime.outputs.image }}
@@ -855,12 +880,17 @@ jobs:
             set -e
             cd '$GITHUB_WORKSPACE'
             export ALPHAGSM_DIAGNOSTICS_DIR='${ALPHAGSM_DIAGNOSTICS_DIR}'
+            export ALPHAGSM_PROTOCOL_DIAGNOSTICS_DIR='${ALPHAGSM_PROTOCOL_DIAGNOSTICS_DIR}'
             export ALPHAGSM_DIAGNOSTIC_IMAGE='${ALPHAGSM_DIAGNOSTIC_IMAGE}'
             export PYTHONPATH=.:src
             export ALPHAGSM_CI_OBSERVATIONS='$GITHUB_WORKSPACE/ci-observations'
             export ALPHAGSM_RUN_INTEGRATION=1
             export ALPHAGSM_RUN_STEAMCMD=1
             export GITHUB_ACTIONS='${GITHUB_ACTIONS}'
+            export GITHUB_SHA='${GITHUB_SHA}'
+            export GITHUB_RUN_ID='${GITHUB_RUN_ID}'
+            export GITHUB_RUN_ATTEMPT='${GITHUB_RUN_ATTEMPT}'
+            export GITHUB_JOB='${GITHUB_JOB}'
             export ALPHAGSM_GITHUB_TOKEN='${ALPHAGSM_GITHUB_TOKEN}'
             export ALPHAGSM_TEST_RUNTIME_BACKEND='${{ matrix.runtime_backend || 'auto' }}'
             export ALPHAGSM_WORK_DIR='${RUNNER_TEMP}/alphagsm-work'
@@ -907,7 +937,9 @@ jobs:
         with:
           immutable: "true"
           name: integration-diagnostics-integration-test-standard-${{ matrix.label }}
-          path: diagnostics/*.json
+          path: |
+            diagnostics/*.json
+            diagnostics/*.jsonl
           if-no-files-found: ignore
 
   integration-test-heavy:
@@ -932,6 +964,7 @@ jobs:
       CI_REF_BUILD_JAVA_RUNTIME: ${{ needs.build-java-runtime.outputs.producer_attempt }}
       CI_REF_BUILD_INTEGRATION_IMAGE: ${{ needs.build-integration-image.outputs.producer_attempt }}
       ALPHAGSM_DIAGNOSTICS_DIR: ${{ github.workspace }}/diagnostics
+      ALPHAGSM_PROTOCOL_DIAGNOSTICS_DIR: ${{ github.workspace }}/diagnostics
       ALPHAGSM_DIAGNOSTIC_IMAGE: ${{ needs.build-integration-image.outputs.image }}
       ALPHAGSM_BACKEND_DOCKER_IMAGE_JAVA: ${{ needs.build-java-runtime.outputs.image }}
       ALPHAGSM_BACKEND_DOCKER_IMAGE_QUAKE_LINUX: ${{ needs.build-quake-linux-runtime.outputs.image }}
@@ -968,12 +1001,17 @@ jobs:
             set -e
             cd '$GITHUB_WORKSPACE'
             export ALPHAGSM_DIAGNOSTICS_DIR='${ALPHAGSM_DIAGNOSTICS_DIR}'
+            export ALPHAGSM_PROTOCOL_DIAGNOSTICS_DIR='${ALPHAGSM_PROTOCOL_DIAGNOSTICS_DIR}'
             export ALPHAGSM_DIAGNOSTIC_IMAGE='${ALPHAGSM_DIAGNOSTIC_IMAGE}'
             export PYTHONPATH=.:src
             export ALPHAGSM_CI_OBSERVATIONS='$GITHUB_WORKSPACE/ci-observations'
             export ALPHAGSM_RUN_INTEGRATION=1
             export ALPHAGSM_RUN_STEAMCMD=1
             export GITHUB_ACTIONS='${GITHUB_ACTIONS}'
+            export GITHUB_SHA='${GITHUB_SHA}'
+            export GITHUB_RUN_ID='${GITHUB_RUN_ID}'
+            export GITHUB_RUN_ATTEMPT='${GITHUB_RUN_ATTEMPT}'
+            export GITHUB_JOB='${GITHUB_JOB}'
             export ALPHAGSM_GITHUB_TOKEN='${ALPHAGSM_GITHUB_TOKEN}'
             export ALPHAGSM_TEST_RUNTIME_BACKEND='${{ matrix.runtime_backend || 'auto' }}'
             export ALPHAGSM_WORK_DIR='${RUNNER_TEMP}/alphagsm-work'
@@ -1021,7 +1059,9 @@ jobs:
         with:
           immutable: "true"
           name: integration-diagnostics-integration-test-heavy-${{ matrix.label }}
-          path: diagnostics/*.json
+          path: |
+            diagnostics/*.json
+            diagnostics/*.jsonl
           if-no-files-found: ignore
 
   backend-smoke-test:
@@ -1403,6 +1443,7 @@ jobs:
       CI_REF_BUILD_INTEGRATION_IMAGE: ${{ needs.build-integration-image.outputs.producer_attempt }}
       CI_REF_COLLECT_INTEGRATION_RECHECKS: ${{ needs.collect-integration-rechecks.outputs.producer_attempt }}
       ALPHAGSM_DIAGNOSTICS_DIR: ${{ github.workspace }}/diagnostics
+      ALPHAGSM_PROTOCOL_DIAGNOSTICS_DIR: ${{ github.workspace }}/diagnostics
       ALPHAGSM_DIAGNOSTIC_IMAGE: ${{ needs.build-integration-image.outputs.image }}
       ALPHAGSM_BACKEND_DOCKER_IMAGE_JAVA: ${{ needs.build-java-runtime.outputs.image }}
       ALPHAGSM_BACKEND_DOCKER_IMAGE_QUAKE_LINUX: ${{ needs.build-quake-linux-runtime.outputs.image }}
@@ -1439,12 +1480,17 @@ jobs:
             set -e
             cd '$GITHUB_WORKSPACE'
             export ALPHAGSM_DIAGNOSTICS_DIR='${ALPHAGSM_DIAGNOSTICS_DIR}'
+            export ALPHAGSM_PROTOCOL_DIAGNOSTICS_DIR='${ALPHAGSM_PROTOCOL_DIAGNOSTICS_DIR}'
             export ALPHAGSM_DIAGNOSTIC_IMAGE='${ALPHAGSM_DIAGNOSTIC_IMAGE}'
             export PYTHONPATH=.:src
             export ALPHAGSM_CI_OBSERVATIONS='$GITHUB_WORKSPACE/ci-observations'
             export ALPHAGSM_RUN_INTEGRATION=1
             export ALPHAGSM_RUN_STEAMCMD=1
             export GITHUB_ACTIONS='${GITHUB_ACTIONS}'
+            export GITHUB_SHA='${GITHUB_SHA}'
+            export GITHUB_RUN_ID='${GITHUB_RUN_ID}'
+            export GITHUB_RUN_ATTEMPT='${GITHUB_RUN_ATTEMPT}'
+            export GITHUB_JOB='${GITHUB_JOB}'
             export ALPHAGSM_GITHUB_TOKEN='${ALPHAGSM_GITHUB_TOKEN}'
             export ALPHAGSM_TEST_RUNTIME_BACKEND='${{ matrix.runtime_backend }}'
             export ALPHAGSM_WORK_DIR='${RUNNER_TEMP}/alphagsm-work'
@@ -1492,7 +1538,9 @@ jobs:
         with:
           immutable: "true"
           name: integration-diagnostics-recheck-${{ strategy.job-index }}
-          path: diagnostics/*.json
+          path: |
+            diagnostics/*.json
+            diagnostics/*.jsonl
           if-no-files-found: ignore
 
   summarize-tests:

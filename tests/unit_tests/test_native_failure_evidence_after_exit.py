@@ -19,6 +19,9 @@ def test_observed_ns2_install_identity_survives_native_exit(tmp_path, monkeypatc
 
     diagnostics = importlib.import_module('tests.integration_tests.runtime_diagnostics')
     proc, process, install = _ns2_process_fixture(tmp_path)
+    live_stat = ['S'] + ['0'] * 49
+    live_stat[19] = '42'  # Stable kernel start time binds the launch PID through exit.
+    (process / 'stat').write_text('31 (server_linux) ' + ' '.join(live_stat))
     directory = tmp_path / 'diagnostics'
     monkeypatch.setenv('GITHUB_ACTIONS', 'true')
     monkeypatch.setenv('ALPHAGSM_CI_OBSERVATIONS', str(tmp_path / 'launches'))
@@ -71,6 +74,7 @@ def test_observed_ns2_install_identity_survives_native_exit(tmp_path, monkeypatc
         (process / 'cwd').unlink()
         (process / 'cmdline').write_bytes(b'')
         fields = ['Z'] + ['0'] * 48 + ['11']
+        fields[19] = '42'
         (process / 'stat').write_text('31 (server_linux) ' + ' '.join(fields))
     original_open = Path.open
 

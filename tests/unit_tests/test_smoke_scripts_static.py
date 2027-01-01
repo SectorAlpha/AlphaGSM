@@ -215,9 +215,12 @@ def test_astroneer_smoke_captures_process_and_engine_config_before_cleanup():
     )
 
     assert "capture_container_process_diagnostics()" in helpers
-    assert "ExitCode: {{.State.ExitCode}}" in helpers
-    assert 'docker exec "$container_name" ps -eo pid,ppid,stat,comm,args' in helpers
-    assert "ALPHAGSM_PREFER_PROTON" in helpers
+    assert '"$REPO_ROOT/tests/integration_tests/runtime_diagnostics.py"' in helpers
+    assert '--failure-metadata' in helpers
+    assert 'ps -eo pid,ppid,stat,comm,args' not in helpers
+    assert '{{.Config.Cmd}}' not in helpers and '{{.Config.Entrypoint}}' not in helpers
+    assert '{{range .Config.Env}}' not in helpers
+    assert "sed -n '1,160p'" not in helpers
     assert diagnostics_call in text
     assert engine_config in text
     assert server_settings in text
