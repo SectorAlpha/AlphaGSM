@@ -371,10 +371,7 @@ def stage_metadata(config, env, output):
         for path in selected:
             if Path(path).name.endswith('.failure.jsonl'):
                 shutil.copyfile(path, candidate / Path(path).name)
-        evidence = ('validated_metadata_requires_root_review'
-                    if any(row.get('stream') == 'workshop-revision' for row in retained) and
-                       any(row.get('stream') == 'ns2-engine-http' for row in retained)
-                    else 'partial_metadata_stop')
+        evidence = 'partial_metadata_stop'
     # Required supplemental TDD contract: canonical Task4 protocol/failure schemas with actual
     # target_command_id, source SHA and source hash binding. NO fallback if absent/rejected.
     verified = helpers.metadata_artifact_paths(candidate, expected=expected)
@@ -393,6 +390,16 @@ def stage_metadata(config, env, output):
                 not any(row.get('protocol') == 'source_rcon' and row.get('operation') == 'query' and
                         row.get('command_id') == target for row in final_rows)):
             evidence = 'target_protocol_unavailable'
+    elif config['game'] == 'ns2':
+        required_phases = {'maplist', 'origin_check', 'change_map', 'map_query', 'finalorigin'}
+        succeeded_phases = {row.get('phase') for row in final_rows
+                            if row.get('stream') == 'ns2-engine-http' and row.get('outcome') == 'succeeded'}
+        observed_revision = any(row.get('stream') == 'workshop-revision' and
+                                row.get('published_revision', {}).get('status') == 'observed'
+                                for row in final_rows)
+        evidence = ('validated_metadata_requires_root_review'
+                    if observed_revision and required_phases <= succeeded_phases
+                    else 'partial_metadata_stop')
     return evidence
 
 
