@@ -1,0 +1,427 @@
+name: Supplemental merged-source native verification
+
+# Temporary corrective gate. For each future actual merge, replace BOTH source
+# axes below with the one actual merged commit; retain all three target configs.
+on:
+  push:
+    branches: [codex/merge-verifier-20261230]
+    paths: [.github/workflows/postmerge-supplemental-native-20270101.yml]
+
+concurrency:
+  group: supplemental-native-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: read
+  actions: read
+
+jobs:
+  wreckfest-console-probe:
+    name: ${{ matrix.source.label }} Windows x64 Wine console probe
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        source:
+          - label: m54
+            sha: 5c5b56ecfcb58c19574ddf820cecd7163800dcd2
+          - label: m53
+            sha: f2e5c82a393ce39cfd74fc81413d921e0c647765
+          - label: m16
+            sha: bc9f70ddc18326333ac7bbf2be17605cf03311ac
+    env:
+      SOURCE_SHA: ${{ matrix.source.sha }}
+      FRESH_WINE_IMAGE: alphagsm-wreckfest-supplemental:${{ matrix.source.label }}-${{ github.run_id }}-${{ github.run_attempt }}
+      INTEGRATION_TOOLS_IMAGE: ghcr.io/sectoralpha/alphagsm-integration-test:8ba30e7d8d51
+      ALPHAGSM_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Check out the actual merged source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ matrix.source.sha }}
+          persist-credentials: false
+
+      - name: Assert source and prepare proof paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(id -u)" = 1001
+          task_proof_dir="$RUNNER_TEMP/supplemental-native"
+          mkdir -p "$task_proof_dir"
+          echo "PROOF_DIR=$task_proof_dir" >> "$GITHUB_ENV"
+          echo "ALPHAGSM_WORK_DIR=$RUNNER_TEMP/alphagsm-work" >> "$GITHUB_ENV"
+          {
+            printf 'source_commit=%s\n' "$SOURCE_SHA"
+            printf 'source_blob=%s\n' "$(git rev-parse HEAD:src/gamemodules/wreckfestserver/console_probe.c)"
+            printf 'fresh_image_tag=%s\n' "$FRESH_WINE_IMAGE"
+            printf 'workflow_commit=%s\n' "$GITHUB_SHA"
+            sha256sum src/gamemodules/wreckfestserver/console_probe.c docker/wine-proton/Dockerfile
+          } | tee "$task_proof_dir/source.txt"
+
+      - name: Free disposable runner disk before loading images
+        shell: bash
+        run: |
+          set -euo pipefail
+          df -h /
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/share/swift
+          docker system prune -af
+          df -h /
+
+      - name: Log in for read-only image access
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      # The canonical Dockerfile retains -municode -mwindows and the runtime COPY.
+      # BuildKit's job log must show the compiler RUN executing, not CACHED.
+      - name: Compile the full helper freshly and load the canonical Wine image
+        id: wine
+        uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5
+        with:
+          context: .
+          file: docker/wine-proton/Dockerfile
+          push: false
+          load: true
+          no-cache-filters: console-probe-build
+          cache-from: type=gha,scope=alphagsm-wine-proton
+          tags: ${{ env.FRESH_WINE_IMAGE }}
+          secrets: |
+            gh_token=${{ secrets.GITHUB_TOKEN }}
+
+      - name: Record the nonempty Windows x64 helper from the fresh runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker image inspect "$FRESH_WINE_IMAGE" > "$PROOF_DIR/wine-image.json"
+          docker image inspect --format '{{.Id}}' "$FRESH_WINE_IMAGE" > "$PROOF_DIR/wine-image-id.txt"
+          task_container="$(docker create --entrypoint /bin/true "$FRESH_WINE_IMAGE")"
+          trap 'docker rm -f "$task_container" >/dev/null' EXIT
+          docker cp "$task_container:/usr/local/lib/alphagsm/wreckfest-console-probe.exe" \
+            "$PROOF_DIR/wreckfest-console-probe.exe"
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import struct
+
+          proof = Path(os.environ["PROOF_DIR"])
+          executable = proof / "wreckfest-console-probe.exe"
+          data = executable.read_bytes()
+          if len(data) < 64 or data[:2] != b"MZ":
+              raise SystemExit("Fresh helper is missing or is not a nonempty PE executable")
+          offset = struct.unpack_from("<I", data, 0x3C)[0]
+          if offset + 26 > len(data) or data[offset:offset + 4] != b"PE\0\0":
+              raise SystemExit("Fresh helper has no valid PE header")
+          machine = struct.unpack_from("<H", data, offset + 4)[0]
+          characteristics = struct.unpack_from("<H", data, offset + 22)[0]
+          optional_size = struct.unpack_from("<H", data, offset + 20)[0]
+          if machine != 0x8664 or not characteristics & 0x0002 or characteristics & 0x2000:
+              raise SystemExit("Fresh helper must be an executable Windows AMD64 PE, not a DLL")
+          if optional_size < 70 or offset + 24 + optional_size > len(data):
+              raise SystemExit("Fresh helper has a truncated optional PE header")
+          magic = struct.unpack_from("<H", data, offset + 24)[0]
+          subsystem = struct.unpack_from("<H", data, offset + 24 + 68)[0]
+          if magic != 0x20B or subsystem != 2:
+              raise SystemExit("Fresh helper must retain its PE32+ Windows GUI entrypoint")
+          digest = hashlib.sha256(data).hexdigest()
+          record = {
+              "sourceCommit": os.environ["SOURCE_SHA"],
+              "imageTag": os.environ["FRESH_WINE_IMAGE"],
+              "imageId": (proof / "wine-image-id.txt").read_text().strip(),
+              "executable": executable.name,
+              "bytes": len(data),
+              "sha256": digest,
+              "machine": "AMD64",
+              "subsystem": "Windows GUI",
+          }
+          (proof / "helper.json").write_text(json.dumps(record, indent=2) + "\n")
+          (proof / "helper.sha256").write_text(digest + "\n")
+          print(json.dumps(record, indent=2))
+          PY
+
+      - name: Execute the full fresh Windows GUI helper failure guards under Wine
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm --interactive --network none \
+            --mount "type=bind,source=$PROOF_DIR,target=/proof" \
+            --entrypoint /bin/bash "$FRESH_WINE_IMAGE" -s <<'BASH'
+          set -euo pipefail
+          export WINEPREFIX=/tmp/supplemental-wineprefix
+          export WINEDEBUG=-all
+          export WINEDLLOVERRIDES='winex11.drv='
+          export DISPLAY=
+          mkdir -p "$WINEPREFIX"
+          cp -a /opt/wine/. "$WINEPREFIX/"
+          trap 'wineserver --kill >/dev/null 2>&1 || true' EXIT
+          helper=/usr/local/lib/alphagsm/wreckfest-console-probe.exe
+          run_expect() {
+            expected="$1"
+            label="$2"
+            shift 2
+            set +e
+            timeout 90s wine "$helper" "$@" >"/proof/$label.log" 2>&1
+            actual=$?
+            set -e
+            printf '%s expected=%s actual=%s\n' "$label" "$expected" "$actual" \
+              | tee -a /proof/wine-guard-results.txt
+            if [ "$actual" -ne "$expected" ]; then
+              cat "/proof/$label.log"
+              return 1
+            fi
+          }
+          run_expect 2 no-arguments
+          run_expect 1 missing-process \
+            'Z:\__alphagsm_supplemental_missing__\Wreckfest_x64.exe' \
+            'Z:\proof\probe-failure.log'
+          python3 - <<'PY'
+          from pathlib import Path
+          expected = b"Native capture failed: expected exactly one matching Wreckfest executable\n"
+          evidence = Path("/proof/probe-failure.log")
+          if not evidence.is_file() or evidence.is_symlink() or evidence.read_bytes() != expected:
+              raise SystemExit("Full native helper did not write its exact missing-process failure")
+          PY
+          cp /proof/probe-failure.log /proof/probe-failure-before-reuse.log
+          run_expect 3 reused-output \
+            'Z:\__alphagsm_supplemental_missing__\Wreckfest_x64.exe' \
+            'Z:\proof\probe-failure.log'
+          python3 - <<'PY'
+          from pathlib import Path
+          before = Path("/proof/probe-failure-before-reuse.log").read_bytes()
+          after = Path("/proof/probe-failure.log").read_bytes()
+          if before != after:
+              raise SystemExit("CREATE_NEW guard overwrote existing native evidence")
+          PY
+          BASH
+
+      - name: Require the existing compiled header detector and real Wreckfest Workshop lifecycle
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -S /var/run/docker.sock
+          docker info >/dev/null
+          docker image inspect "$FRESH_WINE_IMAGE" >/dev/null
+          docker pull "$INTEGRATION_TOOLS_IMAGE"
+          docker image inspect "$INTEGRATION_TOOLS_IMAGE" > "$PROOF_DIR/integration-tools-image.json"
+          event_since="$(date +%s)"
+          # Stream creates while tests run; the daemon's finite event history
+          # must not lose a game create among later exec/cleanup events.
+          docker events --since "$event_since" --filter type=container --filter event=create \
+            --format '{{json .}}' > "$PROOF_DIR/docker-events.jsonl" &
+          event_pid=$!
+          trap 'kill "$event_pid" 2>/dev/null || true; wait "$event_pid" 2>/dev/null || true' EXIT
+          # Same absolute workspace and temp mounts keep every child game bind
+          # visible to the host daemon. Host networking preserves localhost probes.
+          docker run --rm --interactive --init --network host \
+            --mount "type=bind,source=$GITHUB_WORKSPACE,target=$GITHUB_WORKSPACE" \
+            --mount "type=bind,source=$RUNNER_TEMP,target=$RUNNER_TEMP" \
+            --mount type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock \
+            --workdir "$GITHUB_WORKSPACE" \
+            --env GITHUB_ACTIONS=true \
+            --env GITHUB_WORKSPACE --env RUNNER_TEMP --env PROOF_DIR \
+            --env SOURCE_SHA --env FRESH_WINE_IMAGE \
+            --env ALPHAGSM_GITHUB_TOKEN --env ALPHAGSM_WORK_DIR \
+            --entrypoint /bin/bash "$INTEGRATION_TOOLS_IMAGE" -s <<'CONTAINER'
+          set -euo pipefail
+          test "$(id -u gsmuser)" = 1001
+          sock_gid="$(stat -c '%g' /var/run/docker.sock)"
+          if ! getent group "$sock_gid" >/dev/null; then
+            groupadd -g "$sock_gid" dockerhost
+          fi
+          usermod -aG "$sock_gid" gsmuser
+          # The pinned image supplies tools only. Dependencies come from this M.
+          python3 -m pip install --break-system-packages -r requirements.txt
+          install -d -o 1001 -g 1001 "$ALPHAGSM_WORK_DIR" "$PROOF_DIR/diagnostics"
+          su --whitelist-environment=GITHUB_ACTIONS,GITHUB_WORKSPACE,RUNNER_TEMP,PROOF_DIR,SOURCE_SHA,FRESH_WINE_IMAGE,ALPHAGSM_GITHUB_TOKEN,ALPHAGSM_WORK_DIR \
+            - gsmuser -s /bin/bash -c '
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE"
+          export PYTHONPATH=.:src
+          export ALPHAGSM_RUN_INTEGRATION=1
+          export ALPHAGSM_RUN_STEAMCMD=1
+          export ALPHAGSM_TEST_RUNTIME_BACKEND=docker
+          export ALPHAGSM_BACKEND_DOCKER_IMAGE_WINE_PROTON="$FRESH_WINE_IMAGE"
+          export ALPHAGSM_PULL_RUNTIME_IMAGES=0
+          export ALPHAGSM_DIAGNOSTICS_DIR="$PROOF_DIR/diagnostics"
+          export ALPHAGSM_DIAGNOSTIC_IMAGE="$FRESH_WINE_IMAGE"
+          export WINEPREFIX=/opt/wine
+          export WINEDEBUG=-all
+          export WINEDLLOVERRIDES="winex11.drv="
+          export SDL_VIDEODRIVER=offscreen
+          export SDL_AUDIODRIVER=dummy
+          export DISPLAY=
+          command -v cc
+          docker info >/dev/null
+          docker image inspect "$FRESH_WINE_IMAGE" >/dev/null
+          python3 -m pytest -v --tb=short \
+            tests/unit_tests/gamemodules/test_wreckfest_native_console_probe.py::test_compiled_native_header_detector_accepts_only_one_prompt_in_an_exact_row \
+            --junit-xml="$PROOF_DIR/header-detector.xml"
+          python3 scripts/run_ci_workshop_tests.py python3 -m pytest -v --tb=short \
+            "tests/integration_tests/test_wreckfestserver.py::test_wreckfestserver_native_workshop[docker]" \
+            --junit-xml="$PROOF_DIR/wreckfest.xml"
+          '
+          CONTAINER
+          kill "$event_pid"
+          wait "$event_pid" || true
+          trap - EXIT
+          docker image inspect --format '{{.Id}}' "$FRESH_WINE_IMAGE" > "$PROOF_DIR/wine-image-id-after.txt"
+          docker run --rm --entrypoint sha256sum "$FRESH_WINE_IMAGE" \
+            /usr/local/lib/alphagsm/wreckfest-console-probe.exe > "$PROOF_DIR/runtime-helper.sha256"
+
+      - name: Require exact unskipped native proof cases and fresh runtime evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          import shutil
+          import xml.etree.ElementTree as ET
+
+          proof = Path(os.environ["PROOF_DIR"])
+          expected_cases = {
+              "header-detector.xml": "test_compiled_native_header_detector_accepts_only_one_prompt_in_an_exact_row",
+              "wreckfest.xml": "test_wreckfestserver_native_workshop[docker]",
+          }
+          for filename, expected in expected_cases.items():
+              cases = list(ET.parse(proof / filename).iter("testcase"))
+              if len(cases) != 1 or cases[0].get("name") != expected:
+                  raise SystemExit(f"{filename}: expected exactly the selected testcase")
+              if any(cases[0].find(tag) is not None for tag in ("skipped", "failure", "error")):
+                  raise SystemExit(f"{filename}: selected native proof must PASS without skips")
+          image_before = (proof / "wine-image-id.txt").read_text().strip()
+          image_after = (proof / "wine-image-id-after.txt").read_text().strip()
+          if not image_before or image_before != image_after:
+              raise SystemExit("Fresh runtime image identity changed during lifecycle")
+          helper_hash = (proof / "helper.sha256").read_text().strip()
+          runtime_hash = (proof / "runtime-helper.sha256").read_text().split()[0]
+          if helper_hash != runtime_hash:
+              raise SystemExit("Validated image does not contain the freshly recorded helper")
+          events = [
+              json.loads(line) for line in (proof / "docker-events.jsonl").read_text().splitlines()
+              if line.strip()
+          ]
+          created = [
+              event for event in events
+              if event.get("Action") == "create"
+              and event.get("Actor", {}).get("Attributes", {}).get("image") == os.environ["FRESH_WINE_IMAGE"]
+              and event.get("Actor", {}).get("Attributes", {}).get("name", "").startswith("alphagsm-itwreck")
+          ]
+          if not created:
+              raise SystemExit("No real Wreckfest game container used the exact fresh runtime tag")
+          evidence = Path(os.environ["ALPHAGSM_WORK_DIR"]) / "evidence" / "wreckfestserver-docker.log"
+          if not evidence.is_file() or evidence.is_symlink() or not evidence.stat().st_size:
+              raise SystemExit("Real Wreckfest lifecycle did not retain fresh native Tracks evidence")
+          shutil.copyfile(evidence, proof / "wreckfest-native-tracks.log")
+          (proof / "functional-pass.txt").write_text(
+              f"source_commit={os.environ['SOURCE_SHA']}\n"
+              f"image_id={image_before}\n"
+              f"helper_sha256={helper_hash}\n"
+              "header_detector=PASS\nfull_gui_failure_guards=PASS\n"
+              "real_wreckfest_native_workshop_docker=PASS\n"
+          )
+          PY
+
+      - name: Retain unsigned helper, source identity and functional evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: supplemental-wreckfest-${{ matrix.source.label }}-${{ matrix.source.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/supplemental-native/
+          if-no-files-found: error
+          retention-days: 7
+
+  native-pe-fixture:
+    name: ${{ matrix.source.label }} PE fixture ${{ matrix.target.architecture }}
+    runs-on: ${{ matrix.target.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        source:
+          - label: m54
+            sha: 5c5b56ecfcb58c19574ddf820cecd7163800dcd2
+          - label: m53
+            sha: f2e5c82a393ce39cfd74fc81413d921e0c647765
+          - label: m16
+            sha: bc9f70ddc18326333ac7bbf2be17605cf03311ac
+        target:
+          - runner: windows-2022
+            architecture: x86_64
+          - runner: windows-11-arm
+            architecture: aarch64
+    env:
+      SOURCE_SHA: ${{ matrix.source.sha }}
+      FIXTURE_ARCHITECTURE: ${{ matrix.target.architecture }}
+    steps:
+      - name: Check out the actual merged source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ matrix.source.sha }}
+          persist-credentials: false
+
+      - name: Assert merged source and record fixture inputs
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $actual = (git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $actual -ne $env:SOURCE_SHA) {
+            throw 'Checked-out source must equal the actual merged commit'
+          }
+          $proof = Join-Path $env:RUNNER_TEMP 'supplemental-native'
+          New-Item -ItemType Directory -Path $proof -Force | Out-Null
+          @(
+            "source_commit=$actual",
+            "target_architecture=$env:FIXTURE_ARCHITECTURE",
+            "workflow_commit=$env:GITHUB_SHA"
+          ) | Set-Content (Join-Path $proof 'source.txt')
+          $inputs = @(
+            'tests/fixtures/native-release/Program.cs',
+            'tests/fixtures/native-release/NativeRelease.csproj',
+            'tests/release_trust/native-verifier.ps1'
+          )
+          Get-FileHash -Algorithm SHA256 -LiteralPath $inputs |
+            Format-Table -AutoSize |
+            Out-String |
+            Add-Content (Join-Path $proof 'source.txt')
+
+      - name: Set up the canonical .NET 10 toolchain
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Freshly publish and validate the canonical disposable PE fixture
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $proof = Join-Path $env:RUNNER_TEMP 'supplemental-native'
+          & pwsh -NoProfile -NonInteractive -File ./tests/release_trust/native-verifier.ps1 -Architecture $env:FIXTURE_ARCHITECTURE |
+            Tee-Object -FilePath (Join-Path $proof 'native-verifier.log')
+          if ($LASTEXITCODE -ne 0) {
+            throw 'Canonical native PE fixture build or trust assertions failed'
+          }
+          "PASS source=$env:SOURCE_SHA architecture=$env:FIXTURE_ARCHITECTURE" |
+            Set-Content (Join-Path $proof 'functional-pass.txt')
+
+      # The canonical script deletes exe/certificate/private key. Logs only.
+      - name: Retain fixture build and native-verifier proof logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: supplemental-pe-fixture-${{ matrix.source.label }}-${{ matrix.target.architecture }}-${{ matrix.source.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/supplemental-native/
+          if-no-files-found: error
+          retention-days: 7
+
