@@ -1,5 +1,6 @@
 """Exercise the required CI gate with real artifact files and needs outcomes."""
 import errno
+import hashlib
 import json
 import os
 import re
@@ -223,15 +224,19 @@ def test_selected_integration_requires_complete_reports(tmp_path, damage):
     assert gate(tmp_path, needs).returncode == 1
 
 
-@pytest.mark.parametrize('recheck', ['pass', 'fail', 'skip', 'missing', 'wrong-lane', 'duplicate'])
+@pytest.mark.parametrize('recheck', ['pass', 'fail', 'skip', 'missing', 'wrong-lane', 'duplicate', 'fixture-error',
+                                    'missing-exit', 'nonzero-exit'])
 def test_one_matching_recheck_can_recover_initial_failure(tmp_path, recheck):
     needs = context()
     backend(tmp_path)
     artifact = select_integration(needs)
-    report(tmp_path, artifact, content='<testsuite>' + CASE.format('<failure message="timeout"/>') + '</testsuite>')
+    outcome = 'error' if recheck == 'fixture-error' else 'failure'
+    suite = f'<testsuite tests="1" errors="{int(outcome == "error")}" failures="{int(outcome == "failure")}">'
+    report(tmp_path, artifact, content=suite + CASE.format(f'<{outcome} message="timeout"/>') + '</testsuite>')
     report(tmp_path, artifact, 'exit-code.txt', '1')
     entry = {'source_artifact': artifact, 'nodeid': 'tests/integration_tests/test_alpha.py::test_lifecycle',
              'runtime_backend': 'process', 'runner_class': 'standard'}
+    entry['original_report_sha256'] = hashlib.sha256((tmp_path / artifact / 'results.xml').read_bytes()).hexdigest()
     needs['collect-integration-rechecks']['outputs'] = {'has_rechecks': 'true', 'matrix': json.dumps({'include': [entry]})}
     needs['integration-flake-recheck']['result'] = 'success' if recheck != 'fail' else 'failure'
     if recheck != 'missing':
@@ -239,6 +244,9 @@ def test_one_matching_recheck_can_recover_initial_failure(tmp_path, recheck):
         payload = {'fail': '<failure/>', 'skip': '<skipped/>'}.get(recheck, '')
         report(tmp_path, 'integration-recheck-results-' + source + '-0', 'recheck-results.xml',
                '<testsuite>' + CASE.format(payload) + '</testsuite>')
+        if recheck != 'missing-exit':
+            report(tmp_path, 'integration-recheck-results-' + source + '-0', 'exit-code.txt',
+                   '1' if recheck in ('nonzero-exit', 'fail') else '0')
         if recheck == 'duplicate':
             report(tmp_path, 'integration-recheck-results-' + source + '-1', 'recheck-results.xml')
     result = gate(tmp_path, needs)
@@ -358,10 +366,13 @@ def scheduled_context(root):
                     name + '"><failure/></testcase>' for name in names)
     report(root, artifact, content='<testsuite>' + cases + '</testsuite>')
     report(root, artifact, 'exit-code.txt', '1')
+    digest = hashlib.sha256((root / artifact / "results.xml").read_bytes()).hexdigest()
     rows = []
     for index, name in enumerate(names):
         rows.append({'nodeid': 'tests/integration_tests/test_alpha.py::' + name,
-                     'source_artifact': artifact, 'runtime_backend': 'process', 'runner_class': 'standard'})
+                     'source_artifact': artifact, 'runtime_backend': 'process', 'runner_class': 'standard',
+                     'original_report_sha256': digest})
+        report(root, f'integration-recheck-results-{artifact}-{index}', 'exit-code.txt', '0')
         report(root, f'integration-recheck-results-{artifact}-{index}', 'recheck-results.xml',
                '<testsuite><testcase classname="tests.integration_tests.test_alpha" name="' +
                name + '"/></testsuite>')
@@ -416,3 +427,28 @@ def test_system_install_required_job_must_succeed(tmp_path, outcome):
     result = gate(tmp_path, needs)
     assert result.returncode == 1, result.stdout + result.stderr
     assert 'system-install-test' in result.stdout, result.stdout
+
+
+@pytest.mark.parametrize("damage", ["missing", "malformed"])
+def test_unreadable_recheck_manifest_retains_original_failure_and_job_diagnostics(tmp_path, damage):
+    needs = context()
+    backend(tmp_path)
+    source = select_integration(needs)
+    report(tmp_path, source, content="<testsuite>" + CASE.format("<failure/>") + "</testsuite>")
+    report(tmp_path, source, "exit-code.txt", "1")
+    needs["lint"]["result"] = "failure"
+    needs["collect-integration-rechecks"]["result"] = "failure"
+    routing, rechecks = manifests(tmp_path, needs)
+    if damage == "missing":
+        rechecks.unlink()
+    else:
+        rechecks.write_text("{")
+
+    result = file_gate(tmp_path, needs, routing, rechecks)
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "Invalid or missing CI evidence" in result.stdout
+    assert "lint: expected success, got failure" in result.stdout
+    assert "collect-integration-rechecks: expected success, got failure" in result.stdout
+    assert f"FAILED tests/integration_tests/test_alpha.py::test_lifecycle [{source}] (initial failure retained)" in result.stdout
+    assert "0 recovered by one recheck" in result.stdout

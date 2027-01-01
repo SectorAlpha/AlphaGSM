@@ -7,6 +7,7 @@ Historical detail lives in git history. Keep this file focused on release-facing
  high-level milestones.
 
 2027-01-01
+- CI: keep integration fixture errors blocking and require matching original reports, recheck manifests and successful isolated test exits before crediting a recovery or closing weekly issues.
 - CI: recognize Wreckfest's native prompt redraw before track display names while still requiring the exact Workshop event.
 - Runtime images: update the Docker manager to Python 3.15 slim.
 - Runtime images: use Ubuntu 26.04 for Java, Quake, service-console, simple-TCP and the Wine probe builder; retain Ubuntu 24.04 for SteamCMD and the Wine runtime to preserve legacy libstdc++.so.5 dependencies.

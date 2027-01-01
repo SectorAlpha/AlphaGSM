@@ -1236,8 +1236,8 @@ current, so a failing game can be picked up later by a person or an agent:
   `query`, `start`, `setup`, `smoke` or `other`), where to look, and the
   `gh workflow run` command that re-runs only that game from a branch;
 - a game that still fails gets one comment per weekly run, and its issue is
-  closed once every one of its test files reported with no failures and at
-  least one pass (a game that only skipped stays open);
+  closed once every required file reports and every observed case for the game
+  passes. Any skipped case keeps that game’s issue open;
 - one summary issue lists every failing game and closes only after every tracked game passes again;
 - at most 15 new game issues are opened per run;
 - when one cause hits 10 or more games and at least half of the failures,
@@ -1245,9 +1245,10 @@ current, so a failing game can be picked up later by a person or an agent:
   environment: those games appear only in the summary.
 
 Nothing is closed and the summary is left alone unless the run is shown to be
-complete: only finished, uncancelled scheduled runs are read, the run's routing
-manifest must say every game was selected, every expected result artifact must
-be present, and every report must parse. GitHub writes are paced and rate
+complete. The reporter reads finished, uncancelled scheduled runs. It requires
+both the routing manifest and the recheck manifest, including an empty recheck
+matrix when no rechecks were selected. The routing must cover every game, and
+the result artifacts must match the selections in both manifests. GitHub writes are paced and rate
 limits retried; one failed request is reported without stopping the rest.
 The scheduled run has its own concurrency group, so a manual run on `master`
 cannot cancel it.
@@ -1264,7 +1265,7 @@ older one is used. The reporter is a separate workflow because
 issues. To report on a finished scheduled run again, start the workflow by hand with
 its `run_id`; comments already posted for that run are not repeated.
 Preview without touching GitHub:
-`python3 scripts/ci_game_failure_issues.py <artifacts> --run-url <url> --dry-run`.
+`python3 scripts/ci_game_failure_issues.py <artifacts> --run-url <url> --routing <ci-routing.json> --recheck-manifest <ci-rechecks.json> --dry-run`.
 
 ### State and process ownership
 

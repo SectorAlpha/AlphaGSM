@@ -1,5 +1,6 @@
 """Tests for collecting post-matrix integration rechecks from JUnit artifacts."""
 
+import hashlib
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
@@ -41,7 +42,7 @@ def test_collect_failed_rechecks_keeps_each_runtime_lane(tmp_path):
     )
     write_report(
         artifacts / "integration-results-batch-1-of-36-docker" / "results.xml",
-        [("tests.integration_tests.test_alpha", "test_lifecycle", "error")],
+        [("tests.integration_tests.test_alpha", "test_lifecycle", "failure")],
     )
     write_report(
         artifacts / "integration-results-batch-2-of-10" / "results.xml",
@@ -65,6 +66,18 @@ def test_collect_failed_rechecks_keeps_each_runtime_lane(tmp_path):
             "source_artifact": "integration-results-batch-2-of-10",
         },
     ]
+
+
+def test_fixture_error_is_excluded_while_call_failure_is_rechecked(tmp_path):
+    source = "integration-results-standard-batch-1-of-1-process"
+    write_report(tmp_path / source / "results.xml", [
+        ("tests.integration_tests.test_alpha", "test_setup_error", "error"),
+        ("tests.integration_tests.test_alpha", "test_live_call", "failure"),
+    ])
+
+    rows = load_collector_module().collect_failed_rechecks(tmp_path)
+
+    assert [row["nodeid"] for row in rows] == ["tests/integration_tests/test_alpha.py::test_live_call"]
 
 
 def test_collect_failed_rechecks_rejects_malformed_junit_reports(tmp_path):
@@ -155,7 +168,12 @@ def test_collect_rechecks_preserves_runner_class_from_routing(tmp_path):
     artifact = 'integration-results-heavy-alpha-process'
     write_report(tmp_path / artifact / 'results.xml',
                  [('tests.integration_tests.test_alpha', 'test_lifecycle', 'failure')])
-    routing = {'integration_heavy_matrix': '{"include":[{"label":"alpha-process","runtime_backend":"process"}]}',
+    (tmp_path / artifact / "exit-code.txt").write_text("1")
+    routing = {'integration_heavy_matrix': '{"include":[{"label":"alpha-process","runtime_backend":"process",'
+                                           '"files":"tests/integration_tests/test_alpha.py"}]}',
+               'smoke_standard_matrix': '{"include":[]}', 'smoke_heavy_matrix': '{"include":[]}',
+               'has_smoke_standard_tests': 'false', 'has_smoke_heavy_tests': 'false',
+               'has_integration_standard_tests': 'false', 'has_integration_heavy_tests': 'true',
                'integration_standard_matrix': '{"include":[]}'}
     rows = collector.collect_failed_rechecks(tmp_path, routing=routing)
     assert rows[0]['runner_class'] == 'heavy'
@@ -172,9 +190,14 @@ def test_collector_reads_large_routing_from_file_and_writes_versioned_manifest(t
     artifacts = tmp_path / 'artifacts'
     write_report(artifacts / 'integration-results-heavy-alpha-process' / 'results.xml',
                  [('tests.integration_tests.test_alpha', 'test_lifecycle', 'failure')])
+    source = artifacts / 'integration-results-heavy-alpha-process'
+    (source / 'exit-code.txt').write_text('1')
     routing = {'integration_heavy_matrix': json.dumps({'include': [
         {'label': 'alpha-process', 'runtime_backend': 'process',
          'files': 'tests/integration_tests/test_alpha.py ' * 5000}]}),
+        'smoke_standard_matrix': '{"include":[]}', 'smoke_heavy_matrix': '{"include":[]}',
+        'has_smoke_standard_tests': 'false', 'has_smoke_heavy_tests': 'false',
+        'has_integration_standard_tests': 'false', 'has_integration_heavy_tests': 'true',
         'integration_standard_matrix': '{"include":[]}'}
     payload = json.dumps(routing)
     assert len(payload) > 156_000
@@ -199,7 +222,8 @@ def test_collector_reads_large_routing_from_file_and_writes_versioned_manifest(t
     assert json.loads(saved['outputs']['matrix']) == {'include': [{
         'nodeid': 'tests/integration_tests/test_alpha.py::test_lifecycle',
         'runtime_backend': 'process', 'runner_class': 'heavy',
-        'source_artifact': 'integration-results-heavy-alpha-process'}]}
+        'source_artifact': 'integration-results-heavy-alpha-process',
+        'original_report_sha256': hashlib.sha256((source / 'results.xml').read_bytes()).hexdigest()}]}
 
 
 @pytest.mark.parametrize('content', [None, '{', '{"schema_version":2,"outputs":{}}',

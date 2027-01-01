@@ -267,7 +267,9 @@ def test_workflow_reports_smoke_skips_separately_from_passes_and_failures():
     assert text.count('if [ "$rc" -eq 77 ]; then') == 2
     assert "scripts/summarize_tests.py artifacts" in text
     summary = Path("scripts/summarize_tests.py").read_text(encoding="utf-8")
-    assert "('PASSED', 'SKIPPED', 'FAILED')" in summary
+    assert "smoke_record(line)" in summary
+    parser = Path("scripts/ci_recovery_evidence.py").read_text(encoding="utf-8")
+    assert "('PASSED', 'SKIPPED', 'FAILED')" in parser
 
 
 def test_strict_glob_readiness_alias_reuses_required_helper():
