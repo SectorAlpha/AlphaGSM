@@ -6,6 +6,9 @@ server support, CI, packaging, or workflow defaults.
 Historical detail lives in git history. Keep this file focused on release-facing notes and
  high-level milestones.
 
+2027-01-01
+- CI: retain unresolved weekly-summary games across runs until they pass again, including capped or widespread failures; skipped results and missing or malformed recovery history cannot close the summary.
+
 2026-12-31
 - CI: retain valid underscores in parametrized native Workshop fixture suffixes so Docker lifecycle checks use legal, distinct server names.
 - TeamSpeak 3: follow the published archive format and launch 3.15 through its bundled argument adapter, while preserving custom executable overrides.
@@ -13,6 +16,7 @@ Historical detail lives in git history. Keep this file focused on release-facing
 - CI: allow up to 20 minutes for progressing hosted Ubuntu TF2 runner preparation downloads, while keeping the 60-minute job budget and real built-executable game acceptance required.
 
 2026-12-30
+- CI: refuse historical weekly-report writes, require selected files to report in each runtime lane before closing issues, bound artifact parsing and issue bodies, and keep rejected-input diagnostics free of untrusted paths.
 - Security: initialize shared install caches as the downloader account through no-follow descriptors; refuse linked cache paths without root writes or recursive home ownership changes.
 - Install: add Linux local-user and system-wide source installers, preserve existing config and shared downloads, and validate sudoers before publication. Installed copies omit checkout metadata and private local state; refresh them from a trusted checkout.
 - CI: require the containerized Linux install-layout check in the final PR gate.
@@ -20,6 +24,9 @@ Historical detail lives in git history. Keep this file focused on release-facing
 - Restore recovery: retain originals and name their recovery folder if an interrupted restore cannot roll back; refuse archive collisions with excluded live files or their parent folders before losing current data.
 - Backup safety: retain relative target/exclusion restrictions in Python ZIP backups; refuse colon paths, Windows junctions/reparse traversal, and backup targets reached through linked parents.
 - Windows process runtime: stop and restart wait for the old supervisor to release its log before clearing session state or rotating logs; a shutdown timeout preserves the session for inspection.
+
+2026-12-25
+- CI: when the weekly full-fleet run finishes, a new workflow keeps one `game-check` GitHub issue per failing game server (failed tests, first failure message, likely area and a re-run command), comments once per run while it still fails, closes it once every test file for the game passes in a complete run, and keeps one summary issue; at most 15 new issues per run, and a cause hitting many games at once (such as SteamCMD unable to reach Steam) is listed only in the summary. The weekly scheduled run now has its own concurrency group, so a manual run on master can no longer cancel it.
 
 2026-12-24
 - Restore: the hidden restore folder is removed even when the replaced files include read-only folders or files, so later backups no longer warn that a restore was interrupted; if it still can't be removed, restore says `Restore finished, but couldn't remove <folder>. You can delete it.` and later runs only note it. Links in backups written on Windows are now marked so they restore as links, and a link to another drive counts as outside the server folder.
