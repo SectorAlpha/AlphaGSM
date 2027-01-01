@@ -41,8 +41,9 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from collect_integration_rechecks import (  # noqa: E402
-    pytest_nodeid_from_testcase, runtime_backend_from_artifact)
+from ci_recovery_evidence import (  # noqa: E402
+    parse_cases, pytest_nodeid_from_testcase, runtime_backend_from_artifact, validate_rechecks)
+from collect_integration_rechecks import collect_failed_rechecks  # noqa: E402
 
 LABEL = "game-check"
 LABEL_COLOR = "d93f0b"
@@ -63,7 +64,6 @@ RECOVERY_PREFIX = "<!-- alphagsm-game-check-recovery: "
 RECOVERY_KEY_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,199}")
 SMOKE_RE = re.compile(r"^tests/smoke_tests/run_([A-Za-z0-9_]+)\.sh$")
 INTEGRATION_RE = re.compile(r"^tests/integration_tests/test_([A-Za-z0-9_]+)\.py$")
-RECHECK_RE = re.compile(r"^integration-recheck-results-(.+)-\d+$")
 ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 TOKEN_RE = re.compile(r"\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b")
 UNSAFE_NAME_RE = re.compile(r"[^A-Za-z0-9_./:\[\]=,+-]")
@@ -210,32 +210,15 @@ def _cases(path: Path, problems: list[str]) -> list[ET.Element]:
     if data is None:
         return []
     try:
-        if b"<!DOCTYPE" in data.upper() or b"<!ENTITY" in data.upper():
-            raise ValueError("DTD is not permitted")
-        root = ET.fromstring(data)
-        cases = list(root.iter("testcase"))
-        if not cases or len(cases) > MAX_REPORT_CASES:
-            raise ValueError("invalid case count")
-        identities = [pytest_nodeid_from_testcase(case) for case in cases]
-        if len(set(identities)) != len(identities):
-            raise ValueError("duplicate testcase identities")
-        for suite in root.iter():
-            if suite.tag not in ("testsuite", "testsuites"):
-                continue
-            children = list(suite.iter("testcase"))
-            counts = {"tests": len(children)}
-            for counter, tag in (("failures", "failure"), ("errors", "error"), ("skipped", "skipped")):
-                counts[counter] = sum(case.find(tag) is not None for case in children)
-            if any(int(suite.attrib[key]) != count for key, count in counts.items() if key in suite.attrib):
-                raise ValueError("declared count differs")
-        return cases
+        return parse_cases(data, MAX_REPORT_CASES)
     except (ET.ParseError, ValueError):
         problems.append("unreadable report: invalid or incomplete XML")
         print("Warning: skipping unreadable report: invalid or incomplete XML")
         return []
 
 
-def collect_results(artifacts: Path) -> Collection:
+def collect_results(artifacts: Path, routing_path: Path | None = None,
+                    recheck_manifest: Path | None = None) -> Collection:
     """Group smoke and integration outcomes by game, ignoring recovered flakes."""
     results: dict[str, GameResult] = {}
     problems: list[str] = []
@@ -247,13 +230,15 @@ def collect_results(artifacts: Path) -> Collection:
         artifacts.glob(pattern) for pattern in patterns), MAX_REPORT_FILES + 1))
     if len(reports) > MAX_REPORT_FILES:
         return Collection({}, ["report count budget exceeded"])
-    for report in sorted(path for path in reports if path.name == "recheck-results.xml"):
-        match = RECHECK_RE.match(report.parent.name)
-        if not match:
-            continue
-        for case in _cases(report, problems):
-            if not any(case.find(tag) is not None for tag in ("failure", "error", "skipped")):
-                recovered.add((match.group(1), pytest_nodeid_from_testcase(case)))
+    recovery_problem = "unverified integration recheck evidence"
+    evidence_verified = False
+    if routing_path is not None and recheck_manifest is not None:
+        try:
+            originals = collect_failed_rechecks(artifacts, read_manifest(routing_path))
+            recovered, _ = validate_rechecks(artifacts, read_manifest(recheck_manifest), originals)
+            evidence_verified = True
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            pass
 
     for path in sorted(path for path in reports if path.name == "smoke-results.txt"):
         data = _read_report(path, problems)
@@ -305,6 +290,8 @@ def collect_results(artifacts: Path) -> Collection:
                 game.passed += 1
             else:
                 game.skipped += 1
+    if not evidence_verified:
+        problems.append(recovery_problem)
     return Collection(results, problems, reported_files)
 
 
@@ -710,6 +697,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-new", type=int, default=15)
     parser.add_argument("--routing", type=Path,
                         help="the run's ci-routing.json; without it nothing is closed and the summary is left alone")
+    parser.add_argument("--recheck-manifest", type=Path, help="the run's ci-rechecks.json")
     parser.add_argument("--dry-run", action="store_true", help="print the planned actions without calling GitHub")
     args = parser.parse_args(argv)
     root = Path(__file__).resolve().parents[1]
@@ -721,7 +709,7 @@ def main(argv: list[str] | None = None) -> int:
         if mode == "skip":
             print("The run tested no games; filing nothing.")
             return 0
-    collection = collect_results(args.artifacts)
+    collection = collect_results(args.artifacts, args.routing, args.recheck_manifest)
     if not collection.results:
         print("No game results found; filing nothing.")
         return 0

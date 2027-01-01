@@ -1,0 +1,162 @@
+"""Validate original integration reports and their isolated CI rechecks."""
+
+import hashlib
+import json
+import re
+import xml.etree.ElementTree as ET
+
+
+MAX_REPORT_BYTES = 16 * 1024 * 1024
+MAX_REPORT_CASES = 50000
+
+
+def read_bytes(path, limit=MAX_REPORT_BYTES):
+    with path.open("rb") as handle:
+        data = handle.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError("report byte budget exceeded")
+    return data
+
+
+def pytest_nodeid_from_testcase(testcase: ET.Element) -> str:
+    """Return the pytest node id represented by one JUnit testcase element."""
+
+    classname = testcase.attrib.get("classname", "")
+    name = testcase.attrib.get("name", "")
+    if not classname:
+        return name.replace(".", "/") + ".py" if name.startswith("tests.") else name
+
+    parts = classname.split(".")
+    module_index = next(
+        (index for index, part in enumerate(parts) if part.startswith("test_")),
+        None,
+    )
+    if module_index is None:
+        module_parts, class_parts = parts, []
+    else:
+        module_parts, class_parts = parts[: module_index + 1], parts[module_index + 1 :]
+
+    segments = ["/".join(module_parts) + ".py"] if module_parts else []
+    segments.extend(class_parts)
+    if name:
+        segments.append(name)
+    return "::".join(segments)
+
+
+def runtime_backend_from_artifact(artifact_name: str) -> str:
+    """Return the runtime setting that produced an integration artifact."""
+
+    if artifact_name.endswith("-docker"):
+        return "docker"
+    if artifact_name.endswith("-process"):
+        return "process"
+    return "auto"
+
+
+def parse_cases(data, max_cases=MAX_REPORT_CASES):
+    """Preserve error versus call failure and reject ambiguous positive evidence."""
+    if b"<!DOCTYPE" in data.upper() or b"<!ENTITY" in data.upper() or b"\0" in data:
+        raise ValueError("unsupported JUnit input")
+    try:
+        root = ET.fromstring(data)
+    except ET.ParseError as exc:
+        raise ValueError("Malformed JUnit report") from exc
+    if root.tag not in ("testsuite", "testsuites"):
+        raise ValueError("invalid JUnit root")
+    cases = list(root.iter("testcase"))
+    if not 0 < len(cases) <= max_cases:
+        raise ValueError("invalid JUnit case count")
+    identities = set()
+    for case in cases:
+        nodeid = pytest_nodeid_from_testcase(case)
+        if not nodeid or not case.get("name") or not case.get("classname") or nodeid in identities:
+            raise ValueError("missing or duplicate testcase identity")
+        identities.add(nodeid)
+        if sum(child.tag in ("failure", "error", "skipped") for child in case) > 1:
+            raise ValueError("ambiguous JUnit outcome")
+    for suite in root.iter():
+        if suite.tag in ("testsuite", "testsuites"):
+            children = list(suite.iter("testcase"))
+            counts = {"tests": len(children)}
+            for key, tag in (("failures", "failure"), ("errors", "error"), ("skipped", "skipped")):
+                counts[key] = sum(case.find(tag) is not None for case in children)
+            if any(int(suite.get(key)) != count for key, count in counts.items() if key in suite.attrib):
+                raise ValueError("Inconsistent JUnit counts")
+    return cases
+
+
+def outcome(case):
+    for tag, status in (("error", "error"), ("failure", "failed"), ("skipped", "skipped")):
+        if case.find(tag) is not None:
+            return status
+    return "passed"
+
+
+def selected_sources(routing):
+    sources = {}
+    for runner in ("standard", "heavy"):
+        for row in json.loads(routing[f"integration_{runner}_matrix"])["include"]:
+            label = row["label"]
+            if not isinstance(label, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,200}", label):
+                raise ValueError("invalid integration source")
+            source = f"integration-results-{runner}-{label}"
+            backend = row.get("runtime_backend", "auto")
+            if source in sources or backend not in ("auto", "process", "docker"):
+                raise ValueError("invalid integration routing")
+            sources[source] = (runner, backend, set(row["files"].split()))
+    return sources
+
+
+def failed_rows(source, data, cases, selection):
+    files = {pytest_nodeid_from_testcase(case).split("::")[0] for case in cases}
+    metadata = {"runtime_backend": runtime_backend_from_artifact(source)}
+    if selection is not None:
+        runner, backend, selected_files = selection
+        if files != selected_files:
+            raise ValueError("missing or unexpected integration test files")
+        metadata.update(runtime_backend=backend, runner_class=runner,
+                        original_report_sha256=hashlib.sha256(data).hexdigest())
+    return [{"source_artifact": source, "nodeid": pytest_nodeid_from_testcase(case), **metadata}
+            for case in cases if outcome(case) == "failed"]
+
+
+def validate_rechecks(artifacts, outputs, expected_rows):
+    """Match the entire manifest and artifact inventory before crediting any pass."""
+    matrix = json.loads(outputs["matrix"])
+    rows = matrix["include"]
+    if not isinstance(rows, list) or rows != expected_rows:
+        raise ValueError("Recheck matrix does not match original failures and runner metadata")
+    if outputs.get("has_rechecks") != str(bool(rows)).lower():
+        raise ValueError("Recheck matrix and selection flag disagree")
+    folders = [artifacts / f"integration-recheck-results-{row['source_artifact']}-{index}"
+               for index, row in enumerate(rows)]
+    remaining = set(folders)
+    for folder in artifacts.glob("integration-recheck-results-*"):
+        if folder not in remaining:
+            raise ValueError("unexpected integration recheck artifact")
+        remaining.remove(folder)
+    if remaining:
+        raise ValueError("missing or unexpected integration recheck artifacts")
+    recovered = set()
+    expected_files = set()
+    original_exits = {}
+    for row, folder in zip(rows, folders):
+        source = row["source_artifact"]
+        if source not in original_exits:
+            original_exits[source] = read_bytes(artifacts / source / "exit-code.txt", 32).strip()
+        xml = folder / "recheck-results.xml"
+        status = folder / "exit-code.txt"
+        if any(path not in (xml, status) for path in folder.iterdir()):
+            raise ValueError("missing or unexpected recheck evidence")
+        expected_files.update((xml, status))
+        cases = parse_cases(read_bytes(xml))
+        if (original_exits[source] != b"1" or len(cases) != 1
+                or pytest_nodeid_from_testcase(cases[0]) != row["nodeid"]):
+            raise ValueError("recheck did not report exactly the requested test")
+        status_value = read_bytes(status, 32).strip()
+        result = outcome(cases[0])
+        if result == "passed" and status_value == b"0":
+            recovered.add((source, row["nodeid"]))
+        elif result not in ("failed", "error") or status_value != b"1":
+            raise ValueError("recheck outcome or exit status is invalid")
+    return recovered, expected_files

@@ -74,6 +74,14 @@ jobs:
           github-token: ${{ github.token }}
           name: ci-routing-manifest
           path: ci-metadata
+      - name: Download recheck manifest
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          run-id: ${{ env.SOURCE_RUN_ID }}
+          github-token: ${{ github.token }}
+          name: ci-rechecks-manifest
+          path: ci-metadata
       - name: File, update and close game failure issues
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -81,3 +89,4 @@ jobs:
         run: >-
           python3 scripts/ci_game_failure_issues.py artifacts
           --run-url "$RUN_URL" --routing ci-metadata/ci-routing.json
+          --recheck-manifest ci-metadata/ci-rechecks.json

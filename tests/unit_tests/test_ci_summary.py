@@ -1,5 +1,6 @@
 """Exercise the required CI gate with real artifact files and needs outcomes."""
 import errno
+import hashlib
 import json
 import os
 import re
@@ -235,6 +236,7 @@ def test_one_matching_recheck_can_recover_initial_failure(tmp_path, recheck):
     report(tmp_path, artifact, 'exit-code.txt', '1')
     entry = {'source_artifact': artifact, 'nodeid': 'tests/integration_tests/test_alpha.py::test_lifecycle',
              'runtime_backend': 'process', 'runner_class': 'standard'}
+    entry['original_report_sha256'] = hashlib.sha256((tmp_path / artifact / 'results.xml').read_bytes()).hexdigest()
     needs['collect-integration-rechecks']['outputs'] = {'has_rechecks': 'true', 'matrix': json.dumps({'include': [entry]})}
     needs['integration-flake-recheck']['result'] = 'success' if recheck != 'fail' else 'failure'
     if recheck != 'missing':
@@ -364,10 +366,13 @@ def scheduled_context(root):
                     name + '"><failure/></testcase>' for name in names)
     report(root, artifact, content='<testsuite>' + cases + '</testsuite>')
     report(root, artifact, 'exit-code.txt', '1')
+    digest = hashlib.sha256((root / artifact / "results.xml").read_bytes()).hexdigest()
     rows = []
     for index, name in enumerate(names):
         rows.append({'nodeid': 'tests/integration_tests/test_alpha.py::' + name,
-                     'source_artifact': artifact, 'runtime_backend': 'process', 'runner_class': 'standard'})
+                     'source_artifact': artifact, 'runtime_backend': 'process', 'runner_class': 'standard',
+                     'original_report_sha256': digest})
+        report(root, f'integration-recheck-results-{artifact}-{index}', 'exit-code.txt', '0')
         report(root, f'integration-recheck-results-{artifact}-{index}', 'recheck-results.xml',
                '<testsuite><testcase classname="tests.integration_tests.test_alpha" name="' +
                name + '"/></testsuite>')

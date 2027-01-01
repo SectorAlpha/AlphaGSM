@@ -1,6 +1,7 @@
 """Weekly game check: turn CI game results into GitHub issue actions."""
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 import sys
 
@@ -31,8 +32,27 @@ def case(game, name="lifecycle", message=None, skipped=False):
 def write_integration(artifacts: Path, artifact: str, cases: list[str]) -> None:
     folder = artifacts / artifact
     folder.mkdir(parents=True)
+    code = "1" if any("<failure " in item or "<error " in item for item in cases) else "0"
+    (folder / "exit-code.txt").write_text(code)
     (folder / "results.xml").write_text(
         f'<testsuites><testsuite name="pytest">{"".join(cases)}</testsuite></testsuites>', encoding="utf-8")
+
+
+def recheck_manifest(root, rows=()):
+    manifest = root / "ci-rechecks.json"
+    manifest.write_text(gi.json.dumps({"schema_version": 1, "outputs": {
+        "has_rechecks": str(bool(rows)).lower(), "matrix": gi.json.dumps({"include": list(rows)})}}))
+    return manifest
+
+
+def recheck_metadata(root, source, game):
+    test_file = f"tests/integration_tests/test_{game}.py"
+    routing = selected_routing(root, [{"label": source.removeprefix("integration-results-standard-"),
+                                       "files": test_file, "runtime_backend": "docker"}])
+    row = {"source_artifact": source, "nodeid": f"{test_file}::test_{game}_lifecycle",
+           "runner_class": "standard", "runtime_backend": "docker",
+           "original_report_sha256": hashlib.sha256((root / source / "results.xml").read_bytes()).hexdigest()}
+    return routing, recheck_manifest(root, [row])
 
 
 def write_smoke(artifacts: Path, artifact: str, lines: list[str]) -> None:
@@ -74,7 +94,9 @@ def test_collect_counts_a_case_that_passed_its_recheck_as_passed(tmp_path):
     folder.mkdir()
     (folder / "recheck-results.xml").write_text(f"<testsuites><testsuite>{case('tf2')}</testsuite></testsuites>")
 
-    results = gi.collect_results(tmp_path).results
+    (folder / "exit-code.txt").write_text("0")
+    (tmp_path / source / "exit-code.txt").write_text("1")
+    results = gi.collect_results(tmp_path, *recheck_metadata(tmp_path, source, "tf2")).results
 
     assert (results["tf2"].failures, results["tf2"].passed) == ([], 1)
 
@@ -96,7 +118,9 @@ def test_invalid_recheck_keeps_original_failure_and_issue_open(tmp_path, recheck
         suite = f'<testsuite tests="{len(rows)}" failures="{int(recheck == "extra-failure")}" errors="0">'
         (folder / "recheck-results.xml").write_text(suite + "".join(rows) + "</testsuite>", encoding="utf-8")
 
-    results = gi.collect_results(tmp_path).results
+        (folder / "exit-code.txt").write_text("0")
+    (tmp_path / source / "exit-code.txt").write_text("1")
+    results = gi.collect_results(tmp_path, *recheck_metadata(tmp_path, source, game)).results
     actions = gi.plan_actions(results, {game: 7}, "RUN", ROOT, max_new=15)
 
     assert [(action.kind, action.number) for action in actions if action.key == game] == [("comment", 7)]
@@ -105,7 +129,7 @@ def test_invalid_recheck_keeps_original_failure_and_issue_open(tmp_path, recheck
 
 
 @pytest.mark.parametrize("damage", ["missing-manifest", "wrong-index", "wrong-runtime", "wrong-runner",
-                                    "nonzero-original-exit", "missing-exit", "nonzero-exit"])
+                                    "nonzero-original-exit", "missing-exit", "nonzero-exit", "wrong-digest"])
 def test_unverified_single_case_recheck_cannot_close_issue(tmp_path, damage):
     artifacts = tmp_path / "artifacts"
     metadata = tmp_path / "ci-metadata"
@@ -119,10 +143,12 @@ def test_unverified_single_case_recheck_cannot_close_issue(tmp_path, damage):
     row = {"source_artifact": source, "nodeid": f"{test_file}::test_{game}_lifecycle",
            "runtime_backend": "process" if damage == "wrong-runtime" else "docker",
            "runner_class": "heavy" if damage == "wrong-runner" else "standard"}
-    if damage != "missing-manifest":
-        (metadata / "ci-rechecks.json").write_text(gi.json.dumps({"schema_version": 1, "outputs": {
-            "matrix": gi.json.dumps({"include": [row]}), "has_rechecks": "true"}}), encoding="utf-8")
     write_integration(artifacts, source, [case(game, message=QUERY)])
+    row["original_report_sha256"] = hashlib.sha256((artifacts / source / "results.xml").read_bytes()).hexdigest()
+    if damage == "wrong-digest":
+        row["original_report_sha256"] = "0" * 64
+    if damage != "missing-manifest":
+        recheck_manifest(metadata, [row])
     (artifacts / source / "exit-code.txt").write_text("2" if damage == "nonzero-original-exit" else "1")
     folder = artifacts / f"integration-recheck-results-{source}-{int(damage == 'wrong-index')}"
     folder.mkdir()
@@ -130,7 +156,7 @@ def test_unverified_single_case_recheck_cannot_close_issue(tmp_path, damage):
     if damage != "missing-exit":
         (folder / "exit-code.txt").write_text("1" if damage == "nonzero-exit" else "0")
 
-    results = gi.collect_results(artifacts).results
+    results = gi.collect_results(artifacts, metadata / "ci-routing.json", metadata / "ci-rechecks.json").results
     actions = gi.plan_actions(results, {game: 7}, "RUN", ROOT, max_new=15)
 
     assert [(action.kind, action.number) for action in actions if action.key == game] == [("comment", 7)]
@@ -344,9 +370,10 @@ def test_a_run_is_complete_only_with_a_full_manifest_and_every_artifact(tmp_path
     artifacts = tmp_path / "artifacts"
     write_integration(artifacts, "integration-results-standard-a", [case("warbandserver")])
     write_smoke(artifacts, "smoke-results-standard-s", ["PASSED: tests/smoke_tests/run_warbandserver.sh"])
-    collection = gi.collect_results(artifacts)
+    routing = routing_for(tmp_path, ["s"], ["a"], selections=True)
+    collection = gi.collect_results(artifacts, routing, recheck_manifest(tmp_path))
 
-    assert gi.run_is_complete(artifacts, routing_for(tmp_path, ["s"], ["a"], selections=True), collection) == (True, "")
+    assert gi.run_is_complete(artifacts, routing, collection) == (True, "")
     complete, reason = gi.run_is_complete(artifacts, routing_for(tmp_path, ["s"], ["a", "b"]), collection)
     assert not complete and "integration-results-standard-b" in reason
     assert not gi.run_is_complete(artifacts, tmp_path / "absent.json", collection)[0]
@@ -486,7 +513,8 @@ def test_empty_backend_report_cannot_close_a_game_that_passed_in_another_lane(tm
              "files": "tests/integration_tests/test_warbandserver.py"}
             for backend in ("process", "docker")]
 
-    assert_no_destructive_plan(artifacts, selected_routing(tmp_path, rows), gi.collect_results(artifacts))
+    routing = selected_routing(tmp_path, rows)
+    assert_no_destructive_plan(artifacts, routing, gi.collect_results(artifacts, routing, recheck_manifest(tmp_path)))
 
 
 def test_a_report_missing_a_selected_file_cannot_authorize_closure(tmp_path):
@@ -495,7 +523,8 @@ def test_a_report_missing_a_selected_file_cannot_authorize_closure(tmp_path):
     rows = [{"label": "a", "files": "tests/integration_tests/test_warbandserver.py "
              "tests/integration_tests/test_mumbleserver.py"}]
 
-    assert_no_destructive_plan(artifacts, selected_routing(tmp_path, rows), gi.collect_results(artifacts))
+    routing = selected_routing(tmp_path, rows)
+    assert_no_destructive_plan(artifacts, routing, gi.collect_results(artifacts, routing, recheck_manifest(tmp_path)))
 
 
 def test_valid_xml_with_missing_declared_cases_cannot_authorize_closure(tmp_path):
@@ -507,15 +536,16 @@ def test_valid_xml_with_missing_declared_cases_cannot_authorize_closure(tmp_path
         f'{case("warbandserver")}</testsuite></testsuites>', encoding="utf-8")
     rows = [{"label": "a", "files": "tests/integration_tests/test_warbandserver.py"}]
 
-    assert_no_destructive_plan(artifacts, selected_routing(tmp_path, rows), gi.collect_results(artifacts))
+    routing = selected_routing(tmp_path, rows)
+    assert_no_destructive_plan(artifacts, routing, gi.collect_results(artifacts, routing, recheck_manifest(tmp_path)))
 
 
 def test_missing_matrix_selection_metadata_cannot_authorize_closure(tmp_path):
     artifacts = tmp_path / "artifacts"
     write_integration(artifacts, "integration-results-standard-a", [case("warbandserver")])
 
-    assert_no_destructive_plan(artifacts, routing_for(tmp_path, integration_labels=["a"]),
-                               gi.collect_results(artifacts))
+    routing = routing_for(tmp_path, integration_labels=["a"])
+    assert_no_destructive_plan(artifacts, routing, gi.collect_results(artifacts, routing, recheck_manifest(tmp_path)))
 
 
 def test_an_older_manual_replay_does_not_write_over_a_newer_scheduled_run(tmp_path, monkeypatch):
@@ -645,9 +675,19 @@ def test_complete_reports_from_both_selected_backends_authorize_recovery(tmp_pat
         write_integration(artifacts, f"integration-results-standard-{backend}", [case("warbandserver")])
         rows.append({"label": backend, "runtime_backend": backend,
                      "files": "tests/integration_tests/test_warbandserver.py"})
-    complete, reason = gi.run_is_complete(artifacts, selected_routing(tmp_path, rows),
-                                          gi.collect_results(artifacts))
+    routing = selected_routing(tmp_path, rows)
+    collection = gi.collect_results(artifacts, routing, recheck_manifest(tmp_path))
+    complete, reason = gi.run_is_complete(artifacts, routing, collection)
     assert complete and not reason
+
+
+def test_direct_pass_without_recheck_manifest_cannot_authorize_closure(tmp_path):
+    artifacts = tmp_path / "artifacts"
+    write_integration(artifacts, "integration-results-standard-process", [case("warbandserver")])
+    routing = selected_routing(tmp_path, [{"label": "process", "runtime_backend": "process",
+                                          "files": "tests/integration_tests/test_warbandserver.py"}])
+
+    assert_no_destructive_plan(artifacts, routing, gi.collect_results(artifacts, routing))
 
 
 def test_latest_scheduled_run_is_allowed_and_unknown_source_is_refused():

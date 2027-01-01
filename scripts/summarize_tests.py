@@ -8,7 +8,8 @@ import os
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
-from collect_integration_rechecks import collect_failed_rechecks, pytest_nodeid_from_testcase, read_manifest
+from collect_integration_rechecks import collect_failed_rechecks, read_manifest
+from ci_recovery_evidence import outcome, parse_cases, pytest_nodeid_from_testcase, read_bytes, validate_rechecks
 from run_ci_workshop_tests import WORKSHOP_SMOKE_FILES, WORKSHOP_TEST_FILES
 
 
@@ -30,32 +31,7 @@ WINDOWS_NATIVE_CASES = {
 
 def read_report(path: Path) -> dict[str, str]:
     """Reject missing, malformed, empty, duplicate, or truncated JUnit reports."""
-    root = ET.parse(path).getroot()
-    if root.tag not in ('testsuites', 'testsuite'):
-        raise ValueError(f'Invalid JUnit root: {path}')
-    cases = list(root.iter('testcase'))
-    if not cases:
-        raise ValueError(f'Empty JUnit report: {path}')
-    for suite in root.iter('testsuite'):
-        suite_cases = list(suite.iter('testcase'))
-        counts = {'tests': len(suite_cases)}
-        for attribute, tag in (('failures', 'failure'), ('errors', 'error'), ('skipped', 'skipped')):
-            counts[attribute] = sum(case.find(tag) is not None for case in suite_cases)
-        for attribute, count in counts.items():
-            if attribute in suite.attrib and int(suite.attrib[attribute]) != count:
-                raise ValueError(f'Inconsistent JUnit {attribute} count: {path}')
-    results = {}
-    for case in cases:
-        nodeid = pytest_nodeid_from_testcase(case)
-        if not nodeid or nodeid in results:
-            raise ValueError(f'Missing or duplicate testcase identity: {path}: {nodeid}')
-        outcome = 'passed'
-        if case.find('failure') is not None or case.find('error') is not None:
-            outcome = 'failed'
-        elif case.find('skipped') is not None:
-            outcome = 'skipped'
-        results[nodeid] = outcome
-    return results
+    return {pytest_nodeid_from_testcase(case): outcome(case) for case in parse_cases(read_bytes(path))}
 
 
 def summarize(artifacts: Path, job_results: dict, routing: dict, outputs: dict) -> list[str]:
@@ -74,7 +50,7 @@ def summarize(artifacts: Path, job_results: dict, routing: dict, outputs: dict) 
         expected_files.add(path)
         try:
             results = read_report(path)
-            counts = {status: list(results.values()).count(status) for status in ('passed', 'skipped', 'failed')}
+            counts = {status: list(results.values()).count(status) for status in ('passed', 'skipped', 'failed', 'error')}
             print(f'{artifact}/{filename}: {counts}')
             return results
         except (OSError, ValueError, ET.ParseError) as exc:
@@ -125,19 +101,21 @@ def summarize(artifacts: Path, job_results: dict, routing: dict, outputs: dict) 
                               for nodeid, status in results.items()
                               if status == 'skipped' and nodeid.split('::')[0] in WORKSHOP_TEST_FILES)
                 failed = {nodeid for nodeid, status in results.items() if status == 'failed'}
+                fixture_errors = {nodeid for nodeid, status in results.items() if status == 'error'}
+                errors.extend(f'{artifact}: integration error {nodeid}' for nodeid in sorted(fixture_errors))
                 initial_failures.update((artifact, nodeid) for nodeid in failed)
                 exit_path = artifacts / artifact / 'exit-code.txt'
                 expected_files.add(exit_path)
                 try:
                     code = int(exit_path.read_text().strip())
-                    if code != (1 if failed else 0):
+                    if code != (1 if failed or fixture_errors else 0):
                         raise ValueError(f'pytest exit {code} does not match report; only test failures can recover')
                 except (OSError, ValueError) as exc:
                     errors.append(f'{exit_path}: {exc}')
 
     for filename in ('backend-process-results.xml', 'backend-docker-results.xml'):
         results = read('backend-integration-results-linux', filename)
-        errors.extend(f'{filename}: FAILED {nodeid}' for nodeid, status in results.items() if status == 'failed')
+        errors.extend(f'{filename}: FAILED {nodeid}' for nodeid, status in results.items() if status in ('failed', 'error'))
 
     windows = read('windows-native-unit-results-windows', 'windows-native-unit-results.xml')
     if set(windows) != WINDOWS_NATIVE_CASES or any(status != 'passed' for status in windows.values()):
@@ -148,7 +126,7 @@ def summarize(artifacts: Path, job_results: dict, routing: dict, outputs: dict) 
         if not isinstance(matrix, dict) or not isinstance(matrix.get('include'), list):
             raise ValueError('expected a JSON object with an include array')
         rechecks = matrix['include']
-        required_fields = ('source_artifact', 'nodeid', 'runtime_backend', 'runner_class')
+        required_fields = ('source_artifact', 'nodeid', 'runtime_backend', 'runner_class', 'original_report_sha256')
         if any(not isinstance(row, dict)
                or any(not isinstance(row.get(key), str) or not row[key] for key in required_fields)
                for row in rechecks):
@@ -156,23 +134,14 @@ def summarize(artifacts: Path, job_results: dict, routing: dict, outputs: dict) 
     except (KeyError, TypeError, ValueError) as exc:
         errors.append(f'collect-integration-rechecks: missing or invalid recheck matrix output ({exc})')
         rechecks = []
-    # Recompute from the original reports: a collector omission or tampered lane
-    # cannot erase an initial failure or retry a passing test.
-    recomputed = collect_failed_rechecks(artifacts, routing=routing)
-    if rechecks != recomputed:
-        errors.append('Recheck matrix does not match original failures and runner metadata')
-    if outputs.get('has_rechecks') != str(bool(rechecks)).lower():
-        errors.append('Recheck matrix and selection flag disagree')
     require_job('integration-flake-recheck', 'success' if rechecks else 'skipped')
     recovered = set()
-    for index, row in enumerate(rechecks):
-        source = row['source_artifact']
-        nodeid = row['nodeid']
-        results = read(f'integration-recheck-results-{source}-{index}', 'recheck-results.xml')
-        if results == {nodeid: 'passed'}:
-            recovered.add((source, nodeid))
-        else:
-            errors.append(f'{source}: recheck did not pass exactly the requested testcase {nodeid}')
+    try:
+        original_rows = collect_failed_rechecks(artifacts, routing=routing)
+        recovered, recheck_files = validate_rechecks(artifacts, outputs, original_rows)
+        expected_files.update(recheck_files)
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        errors.append(f'Invalid integration recheck evidence: {exc}')
     for source, nodeid in sorted(initial_failures):
         label = 'FLAKY RECOVERED' if (source, nodeid) in recovered else 'FAILED'
         print(f'{label} {nodeid} [{source}] (initial failure retained)')

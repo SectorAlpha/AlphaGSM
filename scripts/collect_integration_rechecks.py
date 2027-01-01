@@ -5,8 +5,12 @@ from __future__ import annotations
 
 import argparse
 import json
-import xml.etree.ElementTree as ET
+import sys
 from pathlib import Path
+
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from ci_recovery_evidence import failed_rows, outcome, parse_cases, read_bytes, selected_sources  # noqa: E402
 
 
 def parse_args() -> argparse.Namespace:
@@ -18,83 +22,23 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def pytest_nodeid_from_testcase(testcase: ET.Element) -> str:
-    """Return the pytest node id represented by one JUnit testcase element."""
-
-    classname = testcase.attrib.get("classname", "")
-    name = testcase.attrib.get("name", "")
-    if not classname:
-        return name.replace(".", "/") + ".py" if name.startswith("tests.") else name
-
-    parts = classname.split(".")
-    module_index = next(
-        (index for index, part in enumerate(parts) if part.startswith("test_")),
-        None,
-    )
-    if module_index is None:
-        module_parts, class_parts = parts, []
-    else:
-        module_parts, class_parts = parts[: module_index + 1], parts[module_index + 1 :]
-
-    segments = ["/".join(module_parts) + ".py"] if module_parts else []
-    segments.extend(class_parts)
-    if name:
-        segments.append(name)
-    return "::".join(segments)
-
-
-def runtime_backend_from_artifact(artifact_name: str) -> str:
-    """Return the runtime setting that produced an integration artifact."""
-
-    if artifact_name.endswith("-docker"):
-        return "docker"
-    if artifact_name.endswith("-process"):
-        return "process"
-    return "auto"
-
-
 def collect_failed_rechecks(artifacts_dir: Path, routing: dict | None = None) -> list[dict[str, str]]:
-    """Return failed integration cases with their original runtime selection."""
-
-    sources = {}
-    if routing is not None:
-        for runner_class in ("standard", "heavy"):
-            matrix = json.loads(routing[f"integration_{runner_class}_matrix"])
-            for entry in matrix["include"]:
-                artifact = f"integration-results-{runner_class}-{entry['label']}"
-                sources[artifact] = {
-                    "runner_class": runner_class,
-                    "runtime_backend": entry.get("runtime_backend", "auto"),
-                }
-    collected: list[dict[str, str]] = []
-    seen: set[tuple[str, str, str]] = set()
-    for report_path in sorted(artifacts_dir.glob("integration-results-*/*.xml")):
-        try:
-            root = ET.parse(report_path).getroot()
-        except ET.ParseError as exc:
-            raise ValueError(f"Malformed JUnit report: {report_path}") from exc
-        artifact_name = report_path.parent.name
-        if routing is not None and artifact_name not in sources:
-            raise ValueError(f"Unexpected integration artifact: {artifact_name}")
-        runtime_backend = runtime_backend_from_artifact(artifact_name)
-        metadata = sources.get(artifact_name, {})
-        for testcase in root.iter("testcase"):
-            if testcase.find("failure") is None and testcase.find("error") is None:
-                continue
-            nodeid = pytest_nodeid_from_testcase(testcase)
-            key = (nodeid, runtime_backend, artifact_name)
-            if not nodeid or key in seen:
-                continue
-            seen.add(key)
-            collected.append(
-                {
-                    "nodeid": nodeid,
-                    "runtime_backend": runtime_backend,
-                    "source_artifact": artifact_name,
-                    **metadata,
-                }
-            )
-    return collected
+    """Select only call failures from the original matrix reports."""
+    sources = selected_sources(routing) if routing is not None else None
+    reports = sorted(artifacts_dir.glob("integration-results-*/results.xml"))
+    if sources is not None and {path.parent.name for path in reports} != set(sources):
+        raise ValueError("missing or unexpected integration artifacts")
+    rows = []
+    for path in reports:
+        source = path.parent.name
+        data = read_bytes(path)
+        cases = parse_cases(data)
+        if sources is not None:
+            expected = b"1" if any(outcome(case) in ("failed", "error") for case in cases) else b"0"
+            if read_bytes(path.parent / "exit-code.txt", 32).strip() != expected:
+                raise ValueError("original integration exit status disagrees with report")
+        rows.extend(failed_rows(source, data, cases, sources[source] if sources is not None else None))
+    return rows
 
 
 def partition_integration_failures(
