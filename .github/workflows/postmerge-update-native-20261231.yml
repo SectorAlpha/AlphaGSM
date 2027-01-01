@@ -14,7 +14,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: f2e5c82a393ce39cfd74fc81413d921e0c647765
+          ref: bc9f70ddc18326333ac7bbf2be17605cf03311ac
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -34,7 +34,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: f2e5c82a393ce39cfd74fc81413d921e0c647765
+          ref: bc9f70ddc18326333ac7bbf2be17605cf03311ac
       - uses: actions/setup-python@v5
         with:
           python-version: '3.10'
@@ -46,7 +46,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: f2e5c82a393ce39cfd74fc81413d921e0c647765
+          ref: bc9f70ddc18326333ac7bbf2be17605cf03311ac
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -75,7 +75,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: f2e5c82a393ce39cfd74fc81413d921e0c647765
+          ref: bc9f70ddc18326333ac7bbf2be17605cf03311ac
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -148,7 +148,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: f2e5c82a393ce39cfd74fc81413d921e0c647765
+          ref: bc9f70ddc18326333ac7bbf2be17605cf03311ac
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
