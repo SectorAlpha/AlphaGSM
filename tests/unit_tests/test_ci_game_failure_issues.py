@@ -770,6 +770,12 @@ def test_invalid_recovery_history_is_never_upgraded_to_known_empty():
     metadata = '<!-- alphagsm-game-check-recovery: '
     invalid_bodies = [
         marker,
+        marker + '\n' + metadata + '[["version",1],["pending",[]],["unknown",false]] -->',
+        marker + '\n' + metadata + '{"version":1,"pending":["ark"],"pending":[],"unknown":false} -->',
+        marker + '\n' + metadata + '{"version":true,"pending":[],"unknown":false} -->',
+        marker + '\n' + metadata + '{"version":1,"pending":[],"unknown":"false"} -->',
+        marker + '\n' + metadata + '{"version":1,"pending":{},"unknown":false} -->',
+        marker + '\n' + metadata + '{"version":1,"pending":[],"unknown":false} -->\n' + 'x' * 60000,
         marker + '\n' + metadata + '{broken} -->',
         marker + '\n' + metadata + '{"version":99,"pending":[],"unknown":false} -->',
         marker + '\n' + metadata + '{"version":1,"pending":["ark","ark"],"unknown":false} -->',
