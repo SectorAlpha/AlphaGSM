@@ -57,6 +57,10 @@ MAX_REPORT_BYTES = 16 * 1024 * 1024
 MAX_REPORT_CASES = 50000
 MAX_REPORT_FILES = 2000
 MAX_BODY_CHARS = 60000
+MAX_RECOVERY_CHARS = 12000
+MAX_RECOVERY_GAMES = 2000
+RECOVERY_PREFIX = "<!-- alphagsm-game-check-recovery: "
+RECOVERY_KEY_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,199}")
 SMOKE_RE = re.compile(r"^tests/smoke_tests/run_([A-Za-z0-9_]+)\.sh$")
 INTEGRATION_RE = re.compile(r"^tests/integration_tests/test_([A-Za-z0-9_]+)\.py$")
 RECHECK_RE = re.compile(r"^integration-recheck-results-(.+)-\d+$")
@@ -379,11 +383,69 @@ def game_issue_body(game: str, result: GameResult, run_url: str, root: Path) -> 
     return bounded_body("\n".join(lines))
 
 
+@dataclass(frozen=True)
+class RecoveryState:
+    pending: frozenset[str] = frozenset()
+    unknown: bool = False
+
+
+class OpenIssues(dict):
+    """Issue numbers with recovery history from the same oldest summary."""
+    recovery: RecoveryState = RecoveryState(unknown=True)
+
+
+def read_recovery(body: str) -> RecoveryState:
+    """Accept only complete bounded versioned history; legacy bodies stay unknown."""
+    unknown = RecoveryState(unknown=True)
+    if not isinstance(body, str) or len(body) > MAX_BODY_CHARS:
+        return unknown
+    lines = body.splitlines()
+    if (len(lines) < 2 or lines[0] != MARKER.format(key=SUMMARY_KEY)
+            or body.count(RECOVERY_PREFIX) != 1):
+        return unknown
+    line = lines[1]
+    if (not line.startswith(RECOVERY_PREFIX) or not line.endswith(" -->")
+            or len(line) > MAX_RECOVERY_CHARS):
+        return unknown
+    try:
+        # Reject repeated JSON fields as well as repeated game targets.
+        pairs = json.loads(line[len(RECOVERY_PREFIX):-4], object_pairs_hook=list)
+        if not isinstance(pairs, list) or len(pairs) != 3:
+            return unknown
+        data = dict(pairs)
+        if (set(data) != {"version", "pending", "unknown"}
+                or type(data["version"]) is not int or data["version"] != 1
+                or type(data["unknown"]) is not bool or not isinstance(data["pending"], list)):
+            return unknown
+        pending = data["pending"]
+        if (len(pending) > MAX_RECOVERY_GAMES
+                or any(not isinstance(game, str) or game == SUMMARY_KEY
+                       or not RECOVERY_KEY_RE.fullmatch(game) for game in pending)
+                or len(set(pending)) != len(pending)):
+            return unknown
+        return RecoveryState(frozenset(pending), data["unknown"])
+    except (ValueError, TypeError, RecursionError):
+        return unknown
+
+
+def recovery_line(state: RecoveryState) -> str:
+    """Overflow is explicitly unknown, never a truncated apparently empty history."""
+    pending = sorted(state.pending)
+    valid = (len(pending) <= MAX_RECOVERY_GAMES
+             and all(game != SUMMARY_KEY and RECOVERY_KEY_RE.fullmatch(game) for game in pending))
+    data = {"version": 1, "pending": pending if valid else [], "unknown": state.unknown or not valid}
+    line = RECOVERY_PREFIX + json.dumps(data, separators=(",", ":")) + " -->"
+    if len(line) > MAX_RECOVERY_CHARS:
+        return RECOVERY_PREFIX + '{"version":1,"pending":[],"unknown":true} -->'
+    return line
+
+
 def summary_body(failing: dict[str, GameResult], tested: int, run_url: str, issues: dict[str, int],
-                 root: Path) -> str:
+                 root: Path, recovery: RecoveryState | None = None) -> str:
     widespread = widespread_category(failing)
     lines = [
         MARKER.format(key=SUMMARY_KEY),
+        recovery_line(recovery if recovery is not None else RecoveryState(frozenset(failing))),
         f"The weekly CI run found **{len(failing)} of {tested}** tested game servers failing. ([run]({run_url}))",
     ]
     if widespread:
@@ -419,6 +481,7 @@ class Action:
     title: str = ""
     body: str = ""
     number: int | None = None
+    recovery: RecoveryState | None = None
 
 
 def _fixed(root: Path, game: str, result: GameResult | None) -> bool:
@@ -463,15 +526,22 @@ def plan_actions(
         if game != SUMMARY_KEY and _fixed(root, game, results.get(game)):
             actions.append(Action("close", game, number=number,
                                   body=f"All tests for **{game}** passed in the weekly run ({run_url}). Closing."))
-    if failing:
+    prior = (getattr(open_issues, "recovery", RecoveryState(unknown=True))
+             if SUMMARY_KEY in open_issues else RecoveryState())
+    targets = prior.pending | (set(open_issues) - {SUMMARY_KEY}) | set(failing)
+    recovery = RecoveryState(frozenset(game for game in targets
+                                      if not _fixed(root, game, results.get(game))), prior.unknown)
+    recovered = (not failing and any(result.passed for result in results.values())
+                 and not recovery.pending and not recovery.unknown)
+    if SUMMARY_KEY in open_issues and recovered:
+        actions.append(Action("close", SUMMARY_KEY, number=open_issues[SUMMARY_KEY],
+                              body=f"Every previously failing game server passed in {run_url}. Closing."))
+    elif failing or SUMMARY_KEY in open_issues:
         title = f"Weekly game check: {len(failing)} of {tested} game servers failing"
         if SUMMARY_KEY in open_issues:
-            actions.append(Action("update", SUMMARY_KEY, title=title, number=open_issues[SUMMARY_KEY]))
+            actions.append(Action("update", SUMMARY_KEY, title=title, number=open_issues[SUMMARY_KEY], recovery=recovery))
         else:
-            actions.append(Action("create", SUMMARY_KEY, title=title))
-    elif SUMMARY_KEY in open_issues:
-        actions.append(Action("close", SUMMARY_KEY, number=open_issues[SUMMARY_KEY],
-                              body=f"Every tested game server passed in {run_url}. Closing."))
+            actions.append(Action("create", SUMMARY_KEY, title=title, recovery=recovery))
     return actions
 
 
@@ -513,9 +583,9 @@ class GitHub:
             if exc.code != 422:  # 422: the label already exists
                 raise
 
-    def open_issues(self) -> dict[str, int]:
+    def open_issues(self) -> OpenIssues:
         """Map each marker to its oldest open issue."""
-        found: dict[str, int] = {}
+        found = OpenIssues()
         page = 1
         while True:
             issues = self.request("GET", f"/issues?labels={LABEL}&state=open&per_page=100&page={page}")
@@ -523,7 +593,10 @@ class GitHub:
                 match = MARKER_RE.search(issue.get("body") or "")
                 if match and "pull_request" not in issue:
                     key = match.group(1)
-                    found[key] = min(found.get(key, issue["number"]), issue["number"])
+                    if key not in found or issue["number"] < found[key]:
+                        found[key] = issue["number"]
+                        if key == SUMMARY_KEY:
+                            found.recovery = read_recovery(issue.get("body") or "")
             if len(issues) < 100:
                 return found
             page += 1
@@ -569,7 +642,7 @@ def apply_actions(github, actions: list[Action], results: dict[str, GameResult],
     if summary is not None:
         failing = {game: result for game, result in results.items() if result.failures}
         tested = sum(1 for result in results.values() if result.failures or result.passed)
-        body = summary_body(failing, tested, run_url, numbers, root)
+        body = summary_body(failing, tested, run_url, numbers, root, summary.recovery)
         try:
             if summary.kind == "update":
                 github.request("PATCH", f"/issues/{summary.number}", {"title": summary.title, "body": body})
