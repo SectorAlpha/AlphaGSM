@@ -39,7 +39,7 @@ def test_runtime_pins_bounded_dns_library():
     root = Path(__file__).resolve().parents[3]
     lines = (root / 'requirements-runtime.txt').read_text().splitlines()
     assert 'dnspython==2.9.2; python_version >= "3.11"' in lines
-    assert 'dnspython==2.7.0; python_version < "3.11"' in lines
+    assert 'dnspython==2.8.0; python_version < "3.11"' in lines
 
 
 def test_local_expected_ips_are_validated_optional_and_preserved_on_rerun(tmp_path):
