@@ -955,3 +955,38 @@ def test_same_game_pass_and_skip_keep_game_and_summary_pending():
     assert not any(action.kind == "close" for action in actions)
     summary = next(action for action in actions if action.key == "summary")
     assert summary.kind == "update" and game in summary.recovery.pending
+
+
+def passing_routed_game(root, script="tests/smoke_tests/run_warbandserver.sh"):
+    artifacts = root / "artifacts"
+    write_integration(artifacts, "integration-results-standard-a", [case("warbandserver")])
+    write_smoke(artifacts, "smoke-results-standard-s", ["PASSED: " + script])
+    routing = routing_for(root, ["s"], ["a"], selections=True)
+    document = gi.json.loads(routing.read_text())
+    for kind in ("smoke", "integration"):
+        for runner in ("standard", "heavy"):
+            document["outputs"][f"has_{kind}_{runner}_tests"] = "true" if runner == "standard" else "false"
+    routing.write_text(gi.json.dumps(document))
+    return artifacts, routing
+
+
+@pytest.mark.parametrize("lane", ["smoke_standard", "integration_standard", "smoke_heavy", "integration_heavy"])
+@pytest.mark.parametrize("damage", ["missing", "contradictory"])
+def test_missing_or_contradictory_selection_flag_blocks_weekly_closure(tmp_path, lane, damage):
+    artifacts, routing = passing_routed_game(tmp_path)
+    document = gi.json.loads(routing.read_text())
+    flag = f"has_{lane}_tests"
+    if damage == "missing":
+        del document["outputs"][flag]
+    else:
+        document["outputs"][flag] = "false" if document["outputs"][flag] == "true" else "true"
+    routing.write_text(gi.json.dumps(document))
+
+    assert_no_destructive_plan(artifacts, routing, gi.collect_results(artifacts, routing, recheck_manifest(tmp_path)))
+
+
+@pytest.mark.parametrize("script", [" tests/smoke_tests/run_warbandserver.sh", "tests/smoke_tests/run_warbandserver.sh "])
+def test_unselected_whitespace_in_smoke_script_blocks_weekly_closure(tmp_path, script):
+    artifacts, routing = passing_routed_game(tmp_path, script)
+
+    assert_no_destructive_plan(artifacts, routing, gi.collect_results(artifacts, routing, recheck_manifest(tmp_path)))
