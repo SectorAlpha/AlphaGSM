@@ -63,7 +63,7 @@ jobs:
         run: git diff --exit-code
       - name: Preserve isolated capacity-control evidence
         if: always()
-        uses: actions/upload-artifact@v8
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: macos15-capacity-control-${{ github.run_id }}-a${{ github.run_attempt }}
           path: |
