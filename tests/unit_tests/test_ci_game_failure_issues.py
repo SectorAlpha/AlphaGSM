@@ -104,6 +104,39 @@ def test_invalid_recheck_keeps_original_failure_and_issue_open(tmp_path, recheck
     assert results[game].passed == 0
 
 
+@pytest.mark.parametrize("damage", ["missing-manifest", "wrong-index", "wrong-runtime", "wrong-runner",
+                                    "nonzero-original-exit", "missing-exit", "nonzero-exit"])
+def test_unverified_single_case_recheck_cannot_close_issue(tmp_path, damage):
+    artifacts = tmp_path / "artifacts"
+    metadata = tmp_path / "ci-metadata"
+    metadata.mkdir()
+    game = "mumbleserver"
+    label = "batch-1-of-1-docker"
+    source = "integration-results-standard-" + label
+    test_file = f"tests/integration_tests/test_{game}.py"
+    routing = selected_routing(metadata, [{"label": label, "runtime_backend": "docker", "files": test_file}])
+    routing.rename(metadata / "ci-routing.json")
+    row = {"source_artifact": source, "nodeid": f"{test_file}::test_{game}_lifecycle",
+           "runtime_backend": "process" if damage == "wrong-runtime" else "docker",
+           "runner_class": "heavy" if damage == "wrong-runner" else "standard"}
+    if damage != "missing-manifest":
+        (metadata / "ci-rechecks.json").write_text(gi.json.dumps({"schema_version": 1, "outputs": {
+            "matrix": gi.json.dumps({"include": [row]}), "has_rechecks": "true"}}), encoding="utf-8")
+    write_integration(artifacts, source, [case(game, message=QUERY)])
+    (artifacts / source / "exit-code.txt").write_text("2" if damage == "nonzero-original-exit" else "1")
+    folder = artifacts / f"integration-recheck-results-{source}-{int(damage == 'wrong-index')}"
+    folder.mkdir()
+    (folder / "recheck-results.xml").write_text(f'<testsuite tests="1">{case(game)}</testsuite>')
+    if damage != "missing-exit":
+        (folder / "exit-code.txt").write_text("1" if damage == "nonzero-exit" else "0")
+
+    results = gi.collect_results(artifacts).results
+    actions = gi.plan_actions(results, {game: 7}, "RUN", ROOT, max_new=15)
+
+    assert [(action.kind, action.number) for action in actions if action.key == game] == [("comment", 7)]
+    assert results[game].passed == 0
+
+
 def test_categorize_reads_the_message_not_the_traceback(tmp_path):
     write_integration(tmp_path, "integration-results-heavy-batch-1-of-1", [case("terraria_vanilla", message=QUERY)])
 

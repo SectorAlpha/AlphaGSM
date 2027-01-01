@@ -223,7 +223,8 @@ def test_selected_integration_requires_complete_reports(tmp_path, damage):
     assert gate(tmp_path, needs).returncode == 1
 
 
-@pytest.mark.parametrize('recheck', ['pass', 'fail', 'skip', 'missing', 'wrong-lane', 'duplicate', 'fixture-error'])
+@pytest.mark.parametrize('recheck', ['pass', 'fail', 'skip', 'missing', 'wrong-lane', 'duplicate', 'fixture-error',
+                                    'missing-exit', 'nonzero-exit'])
 def test_one_matching_recheck_can_recover_initial_failure(tmp_path, recheck):
     needs = context()
     backend(tmp_path)
@@ -241,6 +242,9 @@ def test_one_matching_recheck_can_recover_initial_failure(tmp_path, recheck):
         payload = {'fail': '<failure/>', 'skip': '<skipped/>'}.get(recheck, '')
         report(tmp_path, 'integration-recheck-results-' + source + '-0', 'recheck-results.xml',
                '<testsuite>' + CASE.format(payload) + '</testsuite>')
+        if recheck != 'missing-exit':
+            report(tmp_path, 'integration-recheck-results-' + source + '-0', 'exit-code.txt',
+                   '1' if recheck in ('nonzero-exit', 'fail') else '0')
         if recheck == 'duplicate':
             report(tmp_path, 'integration-recheck-results-' + source + '-1', 'recheck-results.xml')
     result = gate(tmp_path, needs)
