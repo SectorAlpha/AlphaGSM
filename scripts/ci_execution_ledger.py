@@ -381,7 +381,8 @@ def normalize_jobs(run_id, head, attempt, attempts, observations):
         seen_ids.add(row["id"])
         slots.add((number, row["name"]))
         boundary = boundaries[number]
-        require(rest_timestamp(row["created_at"]) >= boundary, "job predates its observed attempt")
+        created = rest_timestamp(row["created_at"])
+        require(created >= boundary, "job predates its observed attempt")
         require(isinstance(row["status"], str) and row["status"]
                 and (row["conclusion"] is None or isinstance(row["conclusion"], str))
                 and isinstance(row["steps"], list), "invalid REST execution state")
@@ -413,20 +414,25 @@ def normalize_jobs(run_id, head, attempt, attempts, observations):
                 require(all(started <= rest_timestamp(step["started_at"])
                             <= rest_timestamp(step["completed_at"]) <= completed for step in row["steps"]),
                         "step interval outside REST execution")
+            matches = [job for job in jobs if job["producer_attempt"] < number
+                       and all(job["observed"][key] == row[key] for key in EXECUTION_OBSERVATION)]
             if started is not None and started < boundary:
-                require(row["status"] == "completed" and completed is not None and completed < boundary
+                # API clocks have second precision: completion can tie the next
+                # attempt's start when this exact execution began earlier.
+                require(row["status"] == "completed" and completed is not None and completed <= boundary
                         and type(row["runner_id"]) is int and row["runner_id"] > 0 and row["steps"],
                         "unproved inherited execution")
-                matches = [job for job in jobs if job["producer_attempt"] < number
-                           and all(job["observed"][key] == row[key] for key in EXECUTION_OBSERVATION)]
                 require(len(matches) == 1, "missing or ambiguous inherited execution")
                 prior, = matches
                 aliases.append({"observed": deepcopy(row), "job_id": prior["job_id"],
                                 "producer_attempt": prior["producer_attempt"]})
                 continue
-            require(started is None or started >= boundary, "execution predates its attempt")
+            require(started != boundary or not matches, "ambiguous execution at attempt boundary")
+            require(started is None or started >= created, "execution predates its creation")
             require(completed is None or started is not None and completed >= started,
                     "invalid REST execution interval")
+            require(completed is None or number == attempt or completed <= boundaries[number + 1],
+                    "execution exceeds its observed attempt window")
         jobs.append({"job_id": row["id"], "producer_attempt": number, "name": row["name"],
                      "conclusion": row["conclusion"], "run_id": run_id, "observed": deepcopy(row)})
     return jobs, aliases
