@@ -38,7 +38,12 @@ def strict_json(data):
 
 
 def read_manifest(path, limit=MAX_REPORT_BYTES):
-    manifest = strict_json(read_bytes(path, limit))
+    return parse_manifest(read_bytes(path, limit))
+
+
+def parse_manifest(data):
+    """Use the same strict schema for downloaded and historical manifest bytes."""
+    manifest = strict_json(data)
     if (not isinstance(manifest, dict) or set(manifest) != {"schema_version", "outputs"}
             or type(manifest["schema_version"]) is not int or manifest["schema_version"] != 1
             or not isinstance(manifest["outputs"], dict)):
@@ -185,13 +190,19 @@ def failed_rows(source, data, cases, selection):
             for case in cases if outcome(case) == "failed"]
 
 
-def validate_rechecks(artifacts, outputs, expected_rows):
-    """Match the entire manifest and artifact inventory before crediting any pass."""
+def validate_recheck_matrix(outputs, expected_rows):
+    """Validate the same ordered dispatch contract for archived and downloaded manifests."""
     rows = matrix_rows(outputs["matrix"])
     if not isinstance(rows, list) or rows != expected_rows:
         raise ValueError("Recheck matrix does not match original failures and runner metadata")
     if outputs.get("has_rechecks") != str(bool(rows)).lower():
         raise ValueError("Recheck matrix and selection flag disagree")
+    return rows
+
+
+def validate_rechecks(artifacts, outputs, expected_rows):
+    """Match the entire manifest and artifact inventory before crediting any pass."""
+    rows = validate_recheck_matrix(outputs, expected_rows)
     folders = [artifacts / f"integration-recheck-results-{row['source_artifact']}-{index}"
                for index, row in enumerate(rows)]
     remaining = set(folders)
@@ -224,3 +235,29 @@ def validate_rechecks(artifacts, outputs, expected_rows):
         elif result not in ("failed", "error") or status_value != b"1":
             raise ValueError("recheck outcome or exit status is invalid")
     return recovered, expected_files
+
+
+def eligible_rechecks(rows, records):
+    """A failed XML case alone cannot establish an observed, retryable call."""
+    eligible = []
+    for row in rows:
+        history = records[row["source_artifact"], row["nodeid"]]
+        original = next(item for item in reversed(history["executions"])
+                        if item["logical_job_key"] != "integration-flake-recheck")
+        if (history["verified"] and original["phase"] == "call" and original["required_skip"] is False
+                and original["outcome"] == "failed" and original["raw_exit"] == 1
+                and original["report_sha256"] == row["original_report_sha256"]):
+            eligible.append(row)
+    return eligible
+
+
+def verified_history(artifacts, routing, outputs, originals, routing_path, recheck_path):
+    """Require the same collector inputs and eligibility in the gate and weekly reporter."""
+    from ci_execution_ledger import histories
+    records = histories(artifacts, routing, routing_path, recheck_path)
+    recovered, files = validate_rechecks(artifacts, outputs, eligible_rechecks(originals, records))
+    for key in recovered:
+        history = records[key]
+        if not history["verified"] or history["classification"] != "passed-after-retry":
+            raise ValueError("unverified isolated recheck")
+    return records, recovered, files

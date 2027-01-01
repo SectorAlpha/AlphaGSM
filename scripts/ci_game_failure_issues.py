@@ -44,7 +44,8 @@ import xml.etree.ElementTree as ET
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ci_recovery_evidence import (  # noqa: E402
     matrix_rows, parse_cases, pytest_nodeid_from_testcase, read_manifest as read_ci_manifest,
-    routing_rows, runtime_backend_from_artifact, smoke_record, validate_rechecks)
+    routing_rows, runtime_backend_from_artifact, smoke_record, verified_history)
+from ci_execution_ledger import describe  # noqa: E402
 from collect_integration_rechecks import collect_failed_rechecks  # noqa: E402
 
 LABEL = "game-check"
@@ -102,6 +103,8 @@ class GameResult:
     passed: int = 0
     skipped: int = 0
     seen: set[str] = field(default_factory=set)  # test files that reported this run
+    history: list[str] = field(default_factory=list)
+    unverified_pass: bool = False
 
 
 @dataclass
@@ -262,10 +265,19 @@ def collect_results(artifacts: Path, routing_path: Path | None = None,
                    for child in (artifacts / name).iterdir()):
                 raise ValueError("unexpected smoke result file")
             originals = collect_failed_rechecks(artifacts, routing)
-            recovered, _ = validate_rechecks(artifacts, read_manifest(recheck_manifest), originals)
+            history, recovered, _ = verified_history(
+                artifacts, routing, read_manifest(recheck_manifest), originals, routing_path, recheck_manifest)
+            for (_, case), item in history.items():
+                game = Path(case.split("::")[0]).stem.removeprefix("test_").removeprefix("run_")
+                result = _game(results, game)
+                entry = f"{safe_name(case)} {describe(item)}"
+                result.history.append(entry)
+                print(entry)
+                if not item["verified"] and item["executions"][-1]["outcome"] == "passed":
+                    result.unverified_pass = True
             evidence_verified = True
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
-            pass
+            recovered.clear()
 
     for path in sorted(path for path in reports if path.name == "results.xml"):
         artifact = path.parent.name
@@ -352,6 +364,8 @@ def game_issue_body(game: str, result: GameResult, run_url: str, root: Path) -> 
         "**Failed tests:**",
     ]
     lines += [f"- `{safe_name(failure.test)}` ({failure.backend})" for failure in result.failures]
+    if result.history:
+        lines += ["", "**Execution history**", *[f"- {line}" for line in result.history]]
     excerpts = [failure for failure in result.failures if failure.message.strip()]
     if excerpts:
         lines += ["", "**First failure message:**", "", "```text", clean_excerpt(excerpts[0].message), "```"]
@@ -483,7 +497,7 @@ class Action:
 
 def _fixed(root: Path, game: str, result: GameResult | None) -> bool:
     """Require every game file to report and every observed case to pass."""
-    if result is None or result.failures or result.skipped or not result.passed:
+    if result is None or result.failures or result.skipped or result.unverified_pass or not result.passed:
         return False
     return all(path in result.seen for path in test_paths(root, game))
 
@@ -522,13 +536,14 @@ def plan_actions(
     for game, number in sorted(open_issues.items()):
         if game != SUMMARY_KEY and _fixed(root, game, results.get(game)):
             actions.append(Action("close", game, number=number,
-                                  body=f"All tests for **{game}** passed in the weekly run ({run_url}). Closing."))
+                                  body=bounded_body(f"All tests for **{game}** passed in the weekly run ({run_url}). Closing."
+                                                    + "\n".join(["", *results[game].history]))))
     prior = (getattr(open_issues, "recovery", RecoveryState(unknown=True))
              if SUMMARY_KEY in open_issues else RecoveryState())
     targets = prior.pending | (set(open_issues) - {SUMMARY_KEY}) | set(failing)
     recovery = RecoveryState(frozenset(game for game in targets
                                       if not _fixed(root, game, results.get(game))), prior.unknown)
-    recovered = (not failing and any(result.passed for result in results.values())
+    recovered = (not failing and any(result.passed and not result.unverified_pass for result in results.values())
                  and not recovery.pending and not recovery.unknown)
     if SUMMARY_KEY in open_issues and recovered:
         actions.append(Action("close", SUMMARY_KEY, number=open_issues[SUMMARY_KEY],

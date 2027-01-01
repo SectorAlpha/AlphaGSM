@@ -7,6 +7,7 @@ Historical detail lives in git history. Keep this file focused on release-facing
  high-level milestones.
 
 2027-01-01
+- CI: retain reports across workflow reruns, show actual execution counts and require matching source and runtime evidence for game recoveries and weekly issue closure.
 - CI: keep integration fixture errors blocking and require matching original reports, recheck manifests and successful isolated test exits before crediting a recovery or closing weekly issues.
 - CI: recognize Wreckfest's native prompt redraw before track display names while still requiring the exact Workshop event.
 - Runtime images: update the Docker manager to Python 3.15 slim.

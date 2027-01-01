@@ -7,6 +7,8 @@ import sys
 
 import pytest
 
+from tests.ci_execution_fixtures import write_index
+
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 
@@ -96,7 +98,9 @@ def test_collect_counts_a_case_that_passed_its_recheck_as_passed(tmp_path):
 
     (folder / "exit-code.txt").write_text("0")
     (tmp_path / source / "exit-code.txt").write_text("1")
-    results = gi.collect_results(tmp_path, *recheck_metadata(tmp_path, source, "tf2")).results
+    routing, manifest = recheck_metadata(tmp_path, source, "tf2")
+    write_index(tmp_path, gi.read_manifest(routing), routing, manifest)
+    results = gi.collect_results(tmp_path, routing, manifest).results
 
     assert (results["tf2"].failures, results["tf2"].passed) == ([], 1)
 
@@ -373,7 +377,9 @@ def test_a_run_is_complete_only_with_a_full_manifest_and_every_artifact(tmp_path
     write_integration(artifacts, "integration-results-standard-a", [case("warbandserver")])
     write_smoke(artifacts, "smoke-results-standard-s", ["PASSED: tests/smoke_tests/run_warbandserver.sh"])
     routing = routing_for(tmp_path, ["s"], ["a"], selections=True)
-    collection = gi.collect_results(artifacts, routing, recheck_manifest(tmp_path))
+    manifest = recheck_manifest(tmp_path)
+    write_index(artifacts, gi.read_manifest(routing), routing, manifest)
+    collection = gi.collect_results(artifacts, routing, manifest)
 
     assert gi.run_is_complete(artifacts, routing, collection) == (True, "")
     complete, reason = gi.run_is_complete(artifacts, routing_for(tmp_path, ["s"], ["a", "b"]), collection)
@@ -680,7 +686,9 @@ def test_complete_reports_from_both_selected_backends_authorize_recovery(tmp_pat
         rows.append({"label": backend, "runtime_backend": backend,
                      "files": "tests/integration_tests/test_warbandserver.py"})
     routing = selected_routing(tmp_path, rows)
-    collection = gi.collect_results(artifacts, routing, recheck_manifest(tmp_path))
+    manifest = recheck_manifest(tmp_path)
+    write_index(artifacts, gi.read_manifest(routing), routing, manifest)
+    collection = gi.collect_results(artifacts, routing, manifest)
     complete, reason = gi.run_is_complete(artifacts, routing, collection)
     assert complete and not reason
 
@@ -989,3 +997,110 @@ def test_unselected_whitespace_in_smoke_script_blocks_weekly_closure(tmp_path, s
     artifacts, routing = passing_routed_game(tmp_path, script)
 
     assert_no_destructive_plan(artifacts, routing, gi.collect_results(artifacts, routing, recheck_manifest(tmp_path)))
+
+
+@pytest.mark.parametrize("rechecked", [False, True])
+def test_unindexed_reports_are_triage_only_even_with_complete_manifests(tmp_path, rechecked):
+    game = "warbandserver"
+    source = "integration-results-standard-batch-1-of-1-docker"
+    write_integration(tmp_path, source, [case(game, message=QUERY if rechecked else None)])
+    routing, manifest = recheck_metadata(tmp_path, source, game)
+    if rechecked:
+        retry = tmp_path / f"integration-recheck-results-{source}-0"
+        retry.mkdir()
+        (retry / "recheck-results.xml").write_text(f"<testsuite>{case(game)}</testsuite>")
+        (retry / "exit-code.txt").write_text("0")
+    else:
+        manifest = recheck_manifest(tmp_path)
+
+    collection = gi.collect_results(tmp_path, routing, manifest)
+
+    result = collection.results[game]
+    if rechecked:
+        assert result.failures and result.passed == 0
+        assert result.failures[0].message == QUERY.replace("\n", " ")
+    else:
+        assert result.passed == 1
+    assert_no_destructive_plan(tmp_path, routing, collection)
+
+
+@pytest.mark.parametrize("damage", ["runtime", "source", "original", "bytes", "duplicate"])
+def test_indexed_retry_cannot_erase_original_failure_when_history_changes(tmp_path, damage):
+    source = "integration-results-standard-alpha-docker"
+    game = "warbandserver"
+    write_integration(tmp_path, source, [case(game, message=QUERY)])
+    retry = tmp_path / f"integration-recheck-results-{source}-0"
+    retry.mkdir()
+    (retry / "recheck-results.xml").write_text(f"<testsuite>{case(game)}</testsuite>")
+    (retry / "exit-code.txt").write_text("0")
+    routing, manifest = recheck_metadata(tmp_path, source, game)
+    path = write_index(tmp_path, gi.read_manifest(routing), routing, manifest)
+    index = gi.json.loads(path.read_text())
+    doc = next(item for item in index["producers"] if item["canonical"] == retry.name)
+    row = doc["executions"][0]
+    if damage == "runtime":
+        row["runtime"]["game_image_id"] = "sha256:" + "7" * 64
+    elif damage == "source":
+        row["tested_checkout_sha"] = doc["tested_checkout_sha"] = "8" * 40
+    elif damage == "original":
+        row["original_execution_id"] = "9" * 64
+    elif damage == "bytes":
+        (retry / "recheck-results.xml").write_text(f"<testsuite>{case(game)}</testsuite>\n")
+    else:
+        index["producers"].append(doc)
+    path.write_text(gi.json.dumps(index))
+    collection = gi.collect_results(tmp_path, routing, manifest)
+    assert collection.results[game].failures and collection.results[game].passed == 0
+    assert_no_destructive_plan(tmp_path, routing, collection)
+
+
+@pytest.mark.parametrize("scenario", ["cli-only", "same-game", "missing-index", "changed-report"])
+def test_weekly_unobserved_pass_is_scoped_to_its_game(tmp_path, scenario):
+    game = "warbandserver"
+    other = game if scenario == "same-game" else "first_run_tour"
+    artifacts = tmp_path / "artifacts"
+    source = "integration-results-standard-a"
+    command = "test_piped_invocation_keeps_help_behavior_without_state"
+    second = f'<testcase classname="tests.integration_tests.test_{other}" name="{command}"/>'
+    write_integration(artifacts, source, [case(game), second])
+    write_smoke(artifacts, "smoke-results-standard-s", ["PASSED: tests/smoke_tests/run_warbandserver.sh"])
+    routing = routing_for(tmp_path, ["s"], ["a"], selections=True)
+    payload = gi.json.loads(routing.read_text())
+    outputs = payload["outputs"]
+    matrix = gi.json.loads(outputs["integration_standard_matrix"])
+    if other != game:
+        matrix["include"][0]["files"] += " tests/integration_tests/test_first_run_tour.py"
+    outputs["integration_standard_matrix"] = gi.json.dumps(matrix)
+    routing.write_text(gi.json.dumps(payload))
+    manifest = recheck_manifest(tmp_path)
+    path = write_index(artifacts, outputs, routing, manifest)
+    index = gi.json.loads(path.read_text())
+    doc = next(item for item in index["producers"] if item["canonical"] == source)
+    row = next(item for item in doc["executions"] if item["case"].endswith("::" + command))
+    row["effective_backend"] = None
+    row["runtime"] = {key: value if key == "job_image_id" else None for key, value in row["runtime"].items()}
+    path.write_text(gi.json.dumps(index))
+    if scenario == "missing-index":
+        path.unlink()
+    elif scenario == "changed-report":
+        report = artifacts / source / "results.xml"
+        report.write_bytes(report.read_bytes() + b"\n")
+
+    collection = gi.collect_results(artifacts, routing, manifest)
+    complete, reason = gi.run_is_complete(artifacts, routing, collection)
+    issues = gi.OpenIssues({game: 7, "summary": 8})
+    if other != game:
+        issues[other] = 9
+    issues.recovery = gi.RecoveryState(frozenset({game, other}))
+    actions = gi.plan_actions(collection.results, issues, "RUN", ROOT, max_new=0, complete=complete)
+    if scenario in ("missing-index", "changed-report"):
+        assert not complete and collection.problems
+        assert not any(action.kind in ("close", "update") for action in actions)
+        return
+    assert complete and not collection.problems, reason
+    assert collection.results[other].passed >= 1  # Preserve the raw CLI result.
+    assert any(command in entry and "unverified" in entry.lower() for entry in collection.results[other].history)
+    closed = {action.key for action in actions if action.kind == "close"}
+    assert closed == ({game} if other != game else set())
+    update, = [action for action in actions if action.key == "summary"]
+    assert update.kind == "update" and update.recovery.pending == frozenset({other})

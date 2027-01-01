@@ -2966,6 +2966,20 @@ class BaseRuntime:
         raise NotImplementedError
 
 
+def _observe_ci_launch(spec=None):
+    """Never let the optional CI observer affect a successful server launch."""
+    if os.environ.get("GITHUB_ACTIONS") != "true" or not os.environ.get("ALPHAGSM_CI_OBSERVATIONS"):
+        return
+    try:
+        from server.ci_observation import observe_launch  # pylint: disable=import-outside-toplevel
+        if spec is None:
+            observe_launch(process_backend=screen.get_backend)
+        else:
+            observe_launch(container=spec["container_name"], family=spec.get("runtime_family"))
+    except Exception:  # pylint: disable=broad-exception-caught
+        return
+
+
 class ProcessRuntime(BaseRuntime):
     """Adapter over the existing screen/tmux/subprocess facade."""
 
@@ -2990,6 +3004,7 @@ class ProcessRuntime(BaseRuntime):
             if input_encoding != "utf-8":
                 launch_options["input_encoding"] = input_encoding
         screen.start_screen(server.name, command, cwd=cwd, **launch_options)
+        _observe_ci_launch()
 
     def is_running(self, server):
         return screen.check_screen_exists(server.name)
@@ -3913,6 +3928,7 @@ class ContainerRuntime(BaseRuntime):
         command.append(spec["image"])
         command.extend(launch_command)
         self._run_check_output(command, text=True)
+        _observe_ci_launch(spec)
 
     def is_running(self, server):
         name = resolve_runtime_metadata(server).get("container_name", "alphagsm-" + server.name)

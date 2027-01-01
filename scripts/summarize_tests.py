@@ -8,8 +8,9 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 
 from collect_integration_rechecks import collect_failed_rechecks
+from ci_execution_ledger import describe
 from ci_recovery_evidence import (matrix_rows, outcome, parse_cases, pytest_nodeid_from_testcase,
-                                  read_bytes, read_manifest, routing_rows, smoke_record, strict_json, validate_rechecks)
+                                  read_bytes, read_manifest, routing_rows, smoke_record, strict_json, validate_rechecks, verified_history)
 from run_ci_workshop_tests import WORKSHOP_SMOKE_FILES, WORKSHOP_TEST_FILES
 
 
@@ -34,7 +35,8 @@ def read_report(path: Path) -> dict[str, str]:
     return {pytest_nodeid_from_testcase(case): outcome(case) for case in parse_cases(read_bytes(path))}
 
 
-def summarize(artifacts: Path, job_results: dict, routing: dict, outputs: dict) -> list[str]:
+def summarize(artifacts: Path, job_results: dict, routing: dict, outputs: dict,
+              routing_path: Path, recheck_path: Path) -> list[str]:
     """Return blocking errors; retain initial failures in the printed audit trail."""
     errors = []
     expected_files = set()
@@ -143,11 +145,22 @@ def summarize(artifacts: Path, job_results: dict, routing: dict, outputs: dict) 
         rechecks = []
     require_job('integration-flake-recheck', 'success' if rechecks else 'skipped')
     recovered = set()
+    history = {}
     try:
         original_rows = collect_failed_rechecks(artifacts, routing=routing)
-        recovered, recheck_files = validate_rechecks(artifacts, outputs, original_rows)
+        if initial_failures or (artifacts / "ci-index.json").exists() or os.environ.get("CI_EXPECTED_RUN_ID"):
+            history, recovered, recheck_files = verified_history(
+                artifacts, routing, outputs, original_rows, routing_path, recheck_path)
+            for (source, case), item in sorted(history.items()):
+                print(f'{case} [{source}] {describe(item)}')
+                if item["classification"] == "passed-after-retry":
+                    initial_failures.add((source, case))
+                    recovered.add((source, case))
+        else:
+            recovered, recheck_files = validate_rechecks(artifacts, outputs, original_rows)
         expected_files.update(recheck_files)
-    except (OSError, ValueError, TypeError, KeyError) as exc:
+    except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+        recovered.clear()
         errors.append(f'Invalid integration recheck evidence: {exc}')
     if expected_smoke != set(artifacts.glob('smoke-results-*')) or any(
             child.name != 'smoke-results.txt' for folder in expected_smoke if folder.is_dir()
@@ -165,8 +178,10 @@ def summarize(artifacts: Path, job_results: dict, routing: dict, outputs: dict) 
     actual_files = {path for path in artifacts.glob('*-results-*/*') if path.is_file()}
     for path in sorted(actual_files - expected_files):
         errors.append(f'Unexpected result artifact file: {path}')
+    automatic = sum(history[key]["execution_count"] == 2 and history[key]["executions"][-1]["role"] == "recheck"
+                    for key in recovered)
     print(f'Checked {len(expected_files)} expected artifact files; {len(initial_failures)} initial failures; '
-          f'{len(recovered)} recovered by one recheck')
+          f'{automatic} recovered by one recheck, {len(recovered) - automatic} recovered after manual reruns')
     return errors
 
 
@@ -181,13 +196,29 @@ def main() -> int:
         job_results = strict_json(os.environ['CI_JOB_RESULTS_JSON'])
         if not isinstance(job_results, dict) or any(not isinstance(value, str) for value in job_results.values()):
             raise ValueError('Expected compact job name to result map')
-        routing = read_manifest(args.routing_manifest)
+        try:
+            routing = read_manifest(args.routing_manifest)
+        except (ValueError, OSError) as exc:
+            errors.append(f'Invalid or missing CI evidence: routing manifest: {exc}')
+            for job in REQUIRED_JOBS:
+                if job_results.get(job) != 'success':
+                    errors.append(f"{job}: expected success, got {job_results.get(job, 'missing')}")
+            for path in sorted(args.artifacts_dir.glob("integration-results-*/results.xml")):
+                try:
+                    for case, status in read_report(path).items():
+                        if status in ("failed", "error"):
+                            print(f"FAILED {case} [{path.parent.name}] (initial failure retained)")
+                except (OSError, ValueError):
+                    errors.append(f"{path.parent.name}: invalid original report")
+            routing = None
         try:
             rechecks = read_manifest(args.recheck_manifest)
         except (ValueError, OSError) as exc:
             errors.append(f'Invalid or missing CI evidence: recheck manifest: {exc}')
             rechecks = {}
-        errors.extend(summarize(args.artifacts_dir, job_results, routing, rechecks))
+        if routing is not None:
+            errors.extend(summarize(args.artifacts_dir, job_results, routing, rechecks,
+                                    args.routing_manifest, args.recheck_manifest))
     except (KeyError, TypeError, ValueError, OSError, ET.ParseError) as exc:
         errors.append(f'Invalid or missing CI evidence: {exc}')
     for error in errors:

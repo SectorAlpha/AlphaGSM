@@ -180,12 +180,15 @@ def test_collect_rechecks_preserves_runner_class_from_routing(tmp_path):
     assert rows[0]['runtime_backend'] == 'process'
 
 
-def test_collector_reads_large_routing_from_file_and_writes_versioned_manifest(tmp_path):
+@pytest.mark.parametrize("indexed", [True, False], ids=["verified", "missing-index"])
+def test_collector_reads_large_routing_from_file_and_writes_versioned_manifest(tmp_path, indexed):
     import errno
     import json
     import os
     import subprocess
     import sys
+
+    from tests.ci_execution_fixtures import write_index
 
     artifacts = tmp_path / 'artifacts'
     write_report(artifacts / 'integration-results-heavy-alpha-process' / 'results.xml',
@@ -212,13 +215,26 @@ def test_collector_reads_large_routing_from_file_and_writes_versioned_manifest(t
     output = tmp_path / 'github-output'
     env = dict(os.environ)
     env.pop('CI_ROUTING_JSON', None)
+    if indexed:
+        index = json.loads(write_index(artifacts, routing, routing_file).read_text())
     result = subprocess.run([sys.executable, str(SCRIPT_PATH), str(artifacts), '--routing-manifest',
                              str(routing_file), '--manifest', str(manifest), '--github-output', str(output)],
                             text=True, capture_output=True, env=env, check=False)
+    if not indexed:
+        assert result.returncode != 0
+        assert not manifest.exists() and not output.exists()
+        return
     assert result.returncode == 0, result.stdout + result.stderr
     saved = json.loads(manifest.read_text())
     assert saved['schema_version'] == 1
-    assert saved['outputs'] == dict(line.split('=', 1) for line in output.read_text().splitlines())
+    dispatched = dict(line.split('=', 1) for line in output.read_text().splitlines())
+    assert set(dispatched) == set(saved['outputs']) == {'has_rechecks', 'matrix'}
+    assert dispatched['has_rechecks'] == saved['outputs']['has_rechecks'] == 'true'
+    original, = index['producers'][0]['executions']
+    saved_row, = json.loads(saved['outputs']['matrix'])['include']
+    assert json.loads(dispatched['matrix']) == {'include': [{
+        **saved_row, 'original_execution_id': original['execution_id'],
+        'original_producer_attempt': original['producer_attempt']}]}
     assert json.loads(saved['outputs']['matrix']) == {'include': [{
         'nodeid': 'tests/integration_tests/test_alpha.py::test_lifecycle',
         'runtime_backend': 'process', 'runner_class': 'heavy',
