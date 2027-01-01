@@ -2966,7 +2966,7 @@ class BaseRuntime:
         raise NotImplementedError
 
 
-def _observe_ci_launch(spec=None, *, command=None, cwd=None):
+def _observe_ci_launch(spec=None, *, command=None, cwd=None, server=None):
     """Never let the optional CI observer affect a successful server launch."""
     if os.environ.get("GITHUB_ACTIONS") != "true" or not os.environ.get("ALPHAGSM_CI_OBSERVATIONS"):
         return
@@ -2978,6 +2978,10 @@ def _observe_ci_launch(spec=None, *, command=None, cwd=None):
             # Keep the manager-visible install source separate from Docker-host
             # mount paths and the game's container-visible working directory.
             install_root = cwd
+            if install_root is None and server is not None:
+                data = getattr(server, "data", None)
+                if hasattr(data, "get"):
+                    install_root = data.get("dir")
             working = spec.get("working_dir")
             for mount in (spec.get("mounts") or ())[:32]:
                 if install_root is not None:
@@ -3945,7 +3949,7 @@ class ContainerRuntime(BaseRuntime):
         command.append(spec["image"])
         command.extend(launch_command)
         self._run_check_output(command, text=True)
-        _observe_ci_launch(spec, cwd=server.data.get("dir"))
+        _observe_ci_launch(spec, server=server)
 
     def is_running(self, server):
         name = resolve_runtime_metadata(server).get("container_name", "alphagsm-" + server.name)

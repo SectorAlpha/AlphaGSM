@@ -3232,8 +3232,39 @@ def test_asa_and_astroneer_assert_stop_after_finally_before_shutdown_checks():
             statement for statement in lifecycle.body if isinstance(statement, ast.Try)
         )
         stop_index, stop_result_name = _captured_stop(main_try)
+        helper_logs_stop = False
+        if stop_index is None and filename == "test_arksurvivalascended.py":
+            captures = [
+                (index, result_name, call)
+                for index, statement in enumerate(main_try.finalbody)
+                if (assigned := _direct_assigned_call(statement))
+                and (result_name := assigned[0])
+                and (call := assigned[1]) is not None
+                and _call_name(call) == "capture_alphagsm_stop"
+            ]
+            assert len(captures) == 1, f"{path}: finally must capture exactly one canonical stop helper"
+            stop_index, stop_result_name, capture = captures[0]
+            assert ast.unparse(_call_argument(capture, 0, "env")) == "env"
+            assert ast.unparse(_call_argument(capture, 1, "server_name")) == "server_name"
+            assert ast.unparse(_call_argument(capture, 2, "lifecycle_exception")) == "sys.exc_info()[1]"
+            module = ast.parse(path.read_text(encoding="utf-8"))
+            assert any(
+                isinstance(node, ast.ImportFrom) and node.module == "conftest"
+                and any(alias.name == "capture_alphagsm_stop" and alias.asname is None for alias in node.names)
+                for node in module.body
+            ), f"{path}: stop capture must use the real integration helper"
+            helpers = ast.parse((INTEGRATION_TEST_DIR / "conftest.py").read_text(encoding="utf-8"))
+            helper = next(node for node in helpers.body if isinstance(node, ast.FunctionDef)
+                          and node.name == "capture_alphagsm_stop")
+            calls = [node for node in ast.walk(helper) if isinstance(node, ast.Call)]
+            assert any(_alphagsm_command(call) == "stop" for call in calls)
+            helper_logs_stop = any(
+                _call_name(call) == "log_command_result"
+                and any(isinstance(node, ast.Name) and node.id == "stop_result" for node in ast.walk(call))
+                for call in calls
+            )
         assert stop_result_name == "stop_result", f"{path}: stop must be captured in finally"
-        assert any(
+        assert helper_logs_stop or any(
             _call_name(call) == "log_command_result"
             and any(
                 isinstance(node, ast.Name) and node.id == stop_result_name

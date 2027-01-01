@@ -995,7 +995,10 @@ def run_alphagsm(env, *args, timeout=DEFAULT_TIMEOUT, capture_diagnostics=True):
     category = "exit_status"
     enabled = bool(env.get("ALPHAGSM_DIAGNOSTICS_DIR"))
     command_id = uuid.uuid4().hex if enabled else None
-    child_env = _diagnostic_environment(env)
+    # Suppressed readiness polls reuse context prepared by their wait helper.
+    # They must never add a Git probe or diagnostic collection to the poll budget.
+    prepare_source = capture_diagnostics and len(args) >= 2 and args[1] not in {"doctor", "logs"}
+    child_env = _diagnostic_environment(env) if prepare_source else env
     started = time.monotonic() if enabled else None
     if enabled:
         child_env = _SecretSafeEnvironment(child_env)
