@@ -373,3 +373,20 @@ def test_fixed_producer_requires_both_document_and_selected_reference(tmp_path, 
     result = summary.gate(tmp_path, needs)
     assert result.returncode == 1, result.stdout + result.stderr
     assert "FLAKY RECOVERED" not in result.stdout
+
+
+def test_triage_prefers_earliest_backend_docker_failure_and_keeps_both_reports(tmp_path):
+    raw, target = tmp_path / "raw", tmp_path / "target"
+    target.mkdir()
+    name = "backend-integration-results-linux"
+    for attempt, docker in ((1, PASS), (2, FAIL), (3, FAIL + b"\n")):
+        folder = raw / f"{name}-r102-a{attempt}-{'a' * 32}"
+        folder.mkdir(parents=True)
+        (folder / "backend-process-results.xml").write_bytes(PASS + b"\n" * attempt)
+        (folder / "backend-docker-results.xml").write_bytes(docker)
+
+    ledger.retain_triage_reports(raw, target)
+
+    assert (target / name / "backend-docker-results.xml").read_bytes() == FAIL
+    assert (target / name / "backend-process-results.xml").read_bytes() == PASS + b"\n\n"
+    assert not (target / "ci-index.json").exists()
