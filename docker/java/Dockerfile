@@ -1,4 +1,4 @@
-FROM ubuntu:24.04
+FROM ubuntu:26.04
 
 # Java's native filename encoding follows the locale, even on Java 21+.
 # Cached jars may resolve through symlinks into Unicode home directories.
