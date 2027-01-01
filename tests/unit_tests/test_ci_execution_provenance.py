@@ -1,0 +1,290 @@
+"""Exercise the real evidence readers, collector and gate against fake Actions data."""
+from copy import deepcopy
+import json
+from pathlib import Path
+import sys
+from types import SimpleNamespace
+
+import pytest
+
+from scripts import ci_execution_ledger as ledger
+from scripts import collect_integration_rechecks as collector
+from tests.ci_execution_fixtures import write_index
+from tests.integration_tests import workshop_ci_plugin as plugin
+from tests.unit_tests import test_ci_summary as summary
+from tests.unit_tests.test_ci_workshop_runner import _finish_report_hook
+
+
+BUILDS = ("build-integration-image", "build-java-runtime", "build-quake-linux-runtime",
+          "build-wine-proton-runtime", "build-simple-tcp-runtime", "build-steamcmd-linux-runtime")
+ROUTING = "ci-routing-manifest"
+COLLECTOR = "ci-rechecks-manifest"
+SOURCE = "integration-results-standard-alpha-process"
+CASE = "tests/integration_tests/test_alpha.py::test_lifecycle"
+FAIL = ("<testsuite>" + summary.CASE.format("<failure/>") + "</testsuite>").encode()
+PASS = ("<testsuite>" + summary.CASE.format("") + "</testsuite>").encode()
+
+
+def artifact_links(doc, number):
+    for offset, kind in enumerate(("result", "metadata")):
+        doc[kind + "_artifact"] = {"name": ledger.physical_name(doc, kind), "id": number + offset,
+                                   "digest": "sha256:" + "4" * 64}
+
+
+def graph(root, *, failed=False, rerun=False, collecting=False):
+    needs = summary.context()
+    summary.select_integration(needs)
+    routing = needs["classify-changes"]["outputs"]
+    route, rechecks = summary.manifests(root, needs)
+    summary.report(root, SOURCE, content=(FAIL if failed or rerun else PASS).decode())
+    summary.report(root, SOURCE, "exit-code.txt", "1" if failed or rerun else "0")
+    path = write_index(root, routing)
+    index = json.loads(path.read_text())
+    first, = index["producers"]
+    first["upstream"] = dict.fromkeys(("classify-changes", *BUILDS), 1)
+    first["executions"][0]["required_skip"] = False
+    index["jobs"] = [{"name": name, "run_id": 102, "producer_attempt": 1, "job_id": number,
+                      "conclusion": "success"} for number, name in enumerate(BUILDS, 30)]
+
+    def manifest(name, file, number):
+        doc = {key: first[key] for key in ("run_id", "schema_version", "run_head_sha",
+                                           "tested_checkout_sha", "workflow_sha")}
+        doc.update(canonical=name, logical_job_key=ledger.contract(name)[0], matrix_key="single", role="initial",
+                   job_id=number, producer_attempt=1, upstream={}, executions=[],
+                   files={file.name: ledger.digest(file.read_bytes())})
+        artifact_links(doc, number * 2)
+        index["producers"].append(doc)
+        return doc
+
+    route_doc = manifest(ROUTING, route, 70)
+    current = first
+    if rerun:
+        index["attempt"] = 2
+        current = deepcopy(first)
+        current.update(producer_attempt=2, job_id=1003,
+                       files={"results.xml": ledger.digest(PASS), "exit-code.txt": ledger.digest(b"0")})
+        row, = current["executions"]
+        row.update(producer_attempt=2, job_id=1003, report_sha256=ledger.digest(PASS),
+                   original_report_sha256=ledger.digest(PASS), raw_exit=0, outcome="passed")
+        row["execution_id"] = ledger.execution_id(row)
+        artifact_links(current, 10)
+        index["producers"].append(current)
+        (root / SOURCE / "results.xml").write_bytes(PASS)
+        (root / SOURCE / "exit-code.txt").write_bytes(b"0")
+    selected = [current, route_doc]
+    if not collecting:
+        recheck_doc = manifest(COLLECTOR, rechecks, 71)
+        recheck_doc["producer_attempt"] = index["attempt"]
+        recheck_doc["inputs"] = ledger.producer_references([current, route_doc])
+        artifact_links(recheck_doc, 142)
+        selected.append(recheck_doc)
+    index["selected"] = ledger.producer_references(selected)
+    for doc in index["producers"]:
+        index["jobs"].append({"name": ledger.job_name(doc), "run_id": 102, "job_id": doc["job_id"],
+                              "conclusion": "success", "producer_attempt": doc["producer_attempt"]})
+    path.write_text(json.dumps(index))
+    return needs, index
+
+
+def by_name(index, name):
+    return next(doc for doc in index["producers"] if doc["canonical"] == name)
+
+
+@pytest.mark.parametrize("damage", [
+    "no-jobs", "wrong-job", "missing-upstream", "wrong-image-attempt", "no-routing", "no-collector",
+    "wrong-routing-digest", "wrong-collector-digest", "missing-input", "extra-input", "different-input",
+])
+def test_gate_revalidates_jobs_and_exact_collector_inputs(tmp_path, damage):
+    needs, index = graph(tmp_path)
+    summary.backend(tmp_path)
+    assert summary.gate(tmp_path, needs).returncode == 0
+    source = by_name(index, SOURCE)
+    collector_doc = by_name(index, COLLECTOR)
+    if damage == "no-jobs":
+        del index["jobs"]
+    elif damage == "wrong-job":
+        next(job for job in index["jobs"] if job["job_id"] == source["job_id"])["job_id"] = 319
+    elif damage == "missing-upstream":
+        del source["upstream"]
+    elif damage == "wrong-image-attempt":
+        source["upstream"]["build-integration-image"] = 2
+    elif damage in ("no-routing", "no-collector"):
+        name = ROUTING if damage == "no-routing" else COLLECTOR
+        index["producers"].remove(by_name(index, name))
+        del index["selected"][name]
+    elif damage == "wrong-routing-digest":
+        by_name(index, ROUTING)["files"]["ci-routing.json"] = "8" * 64
+    elif damage == "wrong-collector-digest":
+        collector_doc["files"]["ci-rechecks.json"] = "9" * 64
+    elif damage == "missing-input":
+        del collector_doc["inputs"][SOURCE]
+    elif damage == "extra-input":
+        collector_doc["inputs"]["integration-results-standard-extra"] = index["selected"][SOURCE]
+    else:
+        collector_doc["inputs"][SOURCE]["result_id"] = 810
+    (tmp_path / "ci-index.json").write_text(json.dumps(index))
+    result = summary.gate(tmp_path, needs)
+    assert result.returncode == 1, result.stdout + result.stderr
+
+
+def test_collector_cannot_silently_switch_from_inherited_original_to_newer_pass(tmp_path):
+    needs, index = graph(tmp_path, rerun=True)
+    summary.backend(tmp_path)
+    collector_doc = by_name(index, COLLECTOR)
+    collector_doc["inputs"].update(ledger.producer_references([by_name(index, SOURCE)]))
+    (tmp_path / "ci-index.json").write_text(json.dumps(index))
+    result = summary.gate(tmp_path, needs)
+    assert result.returncode == 1, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("field", ["original_execution_id", "original_report_sha256", "execution_id", "role"])
+def test_shard_selection_rejects_bad_claims_instead_of_repairing_them(tmp_path, field):
+    _, index = graph(tmp_path, rerun=True)
+    latest = next(doc for doc in index["producers"] if doc["job_id"] == 1003)
+    latest["executions"][0][field] = "recheck" if field == "role" else "f" * 64
+    before = deepcopy(index)
+    with pytest.raises(ValueError):
+        ledger.selected_documents(index["producers"])
+    assert index == before
+
+
+def test_selecting_a_rerun_leaves_original_producer_documents_unchanged(tmp_path):
+    _, index = graph(tmp_path, rerun=True)
+    before = deepcopy(index)
+    selected = ledger.selected_documents(index["producers"])
+    assert ledger.producer_references(selected) == index["selected"]
+    assert index == before
+
+
+def test_whole_shard_recovery_counts_the_original_failure_and_manual_pass(tmp_path):
+    needs, _ = graph(tmp_path, rerun=True)
+    summary.backend(tmp_path)
+    result = summary.gate(tmp_path, needs)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "a1 initial failed, a2 manual passed" in result.stdout
+    assert "1 initial failures" in result.stdout
+    assert "0 recovered by one recheck, 1 recovered after manual reruns" in result.stdout
+    assert f"{CASE} [{SOURCE}] (initial failure retained)" in result.stdout
+
+
+@pytest.mark.parametrize("name", [COLLECTOR, "backend-integration-results-linux"])
+def test_fixed_producers_freeze_consumed_inputs_before_upload(tmp_path, monkeypatch, name):
+    _, index = graph(tmp_path, collecting=True)
+    (tmp_path / "artifacts").mkdir()
+    (tmp_path / "ci-index.json").rename(tmp_path / "artifacts/ci-index.json")
+    monkeypatch.chdir(tmp_path)
+    job, files = ledger.contract(name)
+    for file in files:
+        if not Path(file).exists():
+            Path(file).write_bytes(PASS)
+    for key, value in {"GITHUB_JOB": job, "GITHUB_RUN_ID": "102", "GITHUB_RUN_ATTEMPT": "2",
+                       "CI_HEAD_SHA": "a" * 40, "CI_WORKFLOW_SHA": "c" * 40}.items():
+        monkeypatch.setenv(key, value)
+    if name != COLLECTOR:
+        for build in BUILDS:
+            monkeypatch.setenv("CI_REF_" + build.upper().replace("-", "_"), "1")
+    monkeypatch.setattr(ledger.subprocess, "check_output", lambda *args, **kwargs: "b" * 40)
+    _, meta = ledger.prepare(name)
+    doc = json.loads(Path(meta + ".json").read_text())
+    if name == COLLECTOR:
+        assert doc.get("inputs") == index["selected"]
+    else:
+        assert doc["upstream"] == dict.fromkeys(BUILDS, 1)
+
+
+def raw_rerun_without_collector(root):
+    _, index = graph(root, rerun=True, collecting=True)
+    inv = {key: index[key] for key in ("run_id", "attempt", "run_head_sha", "jobs")}
+    inv["artifacts"] = []
+    raw = root / "raw-artifacts"
+    metadata = root / "ci-metadata"
+    producers = root / "ci-producers"
+    for directory in (raw, metadata, producers):
+        directory.mkdir()
+    (root / "ci-routing.json").rename(metadata / "ci-routing.json")
+    docs = {}
+    for doc in index["producers"]:
+        result = doc.pop("result_artifact")
+        meta = doc.pop("metadata_artifact")
+        for link in (result, meta):
+            inv["artifacts"].append({**link, "workflow_run": {"id": 102}, "expired": False})
+        doc["job_id"] = None
+        for row in doc["executions"]:
+            row["job_id"] = None
+        if doc["canonical"] == SOURCE:
+            folder = raw / result["name"]
+            folder.mkdir()
+            (folder / "results.xml").write_bytes(FAIL if doc["producer_attempt"] == 1 else PASS)
+            (folder / "exit-code.txt").write_bytes(b"1" if doc["producer_attempt"] == 1 else b"0")
+        docs[meta["name"]] = doc
+        (producers / (meta["name"] + ".json")).write_text(json.dumps(doc))
+    (root / "ci-inventory.json").write_text(json.dumps(inv))
+    return inv, docs, raw, metadata
+
+
+def test_incomplete_manifest_set_never_projects_the_latest_pass(tmp_path):
+    inv, docs, raw, metadata = raw_rerun_without_collector(tmp_path)
+    target = tmp_path / "artifacts"
+    with pytest.raises(ValueError):
+        ledger.materialize(inv, docs, raw, target, metadata)
+    assert not (target / SOURCE).exists()
+
+
+def test_incomplete_materialization_falls_back_to_earliest_failure_for_triage(tmp_path, monkeypatch):
+    raw_rerun_without_collector(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "argv", ["ledger", "materialize"])
+    ledger.main()
+    assert not Path("artifacts/ci-index.json").exists()
+    assert (Path("artifacts") / SOURCE / "results.xml").read_bytes() == FAIL
+    assert (Path("artifacts") / SOURCE / "exit-code.txt").read_bytes() == b"1"
+
+
+@pytest.mark.parametrize("damage", ["no-phase", "setup", "teardown", "unknown-runtime", "required-skip"])
+def test_collector_never_dispatches_ineligible_failures(tmp_path, monkeypatch, damage):
+    _, index = graph(tmp_path, failed=True, collecting=True)
+    row = by_name(index, SOURCE)["executions"][0]
+    if damage == "unknown-runtime":
+        row["runtime"]["job_image_id"] = None
+    elif damage == "required-skip":
+        row["required_skip"] = True
+    else:
+        row["phase"] = None if damage == "no-phase" else damage
+    (tmp_path / "ci-index.json").write_text(json.dumps(index))
+    output = tmp_path / "dispatch.txt"
+    manifest = tmp_path / "out.json"
+    monkeypatch.setattr(sys, "argv", ["collector", str(tmp_path), "--routing-manifest",
+                                     str(tmp_path / "ci-routing.json"), "--manifest", str(manifest),
+                                     "--github-output", str(output)])
+    assert collector.main() == 0
+    assert json.loads(manifest.read_text())["outputs"]["has_rechecks"] == "false"
+    assert dict(line.split("=", 1) for line in output.read_text().splitlines())["has_rechecks"] == "false"
+    assert (tmp_path / SOURCE / "results.xml").read_bytes() == FAIL
+
+
+def test_converted_workshop_skip_survives_phase_capture_after_observed_launch(tmp_path, monkeypatch):
+    relative = "tests/integration_tests/test_tf2.py"
+    nodeid = relative + "::test_required[process]"
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("ALPHAGSM_CI_WORKSHOP", "1")
+    monkeypatch.setenv("ALPHAGSM_CI_OBSERVATIONS", str(tmp_path))
+    report = pytest.TestReport(nodeid=nodeid, location=(relative, 1, "test_required"), keywords={},
+                               outcome="skipped", longrepr="missing prerequisite", when="call")
+    _finish_report_hook(SimpleNamespace(path=plugin.REPO_ROOT / relative), report)
+    plugin.pytest_runtest_logreport(report)
+    assert report.failed
+    phase = (tmp_path / (ledger.digest(nodeid.encode()) + ".phase")).read_text()
+    assert "missing prerequisite" not in phase
+    assert json.loads(phase) == ["call", "failed", True]
+
+
+def test_later_pass_cannot_recover_a_converted_required_skip(tmp_path):
+    _, index = graph(tmp_path, rerun=True)
+    first = by_name(index, SOURCE)["executions"][0]
+    first["required_skip"] = True
+    (tmp_path / "ci-index.json").write_text(json.dumps(index))
+    summary.backend(tmp_path)
+    needs = summary.context()
+    summary.select_integration(needs)
+    result = summary.gate(tmp_path, needs)
+    assert result.returncode == 1, result.stdout + result.stderr
