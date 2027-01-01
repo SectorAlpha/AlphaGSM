@@ -49,6 +49,7 @@ cleanup() {
   local rc=$?
   set +e
   if [[ "$rc" -ne 0 && -n "${INSTALL_DIR:-}" ]]; then
+    capture_container_process_diagnostics "$SERVER_NAME"
     capture_application_logs "$INSTALL_DIR"/ShooterGame/Saved/Logs/*.log
     capture_runtime_diagnostics "$SERVER_NAME"
   fi

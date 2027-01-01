@@ -43,6 +43,19 @@ def observe_launch(*, process_backend=None, container=None, family=None):
                   "python_version": platform.python_version()}
         with path.open("a", encoding="utf-8") as target:
             target.write(json.dumps(record) + "\n")
+        diagnostics = os.environ.get("ALPHAGSM_DIAGNOSTICS_DIR")
+        if diagnostics:
+            # A separate opt-in surface leaves the eight-field ledger unchanged.
+            selected = dict(record)
+            selected["container_name"] = (
+                container if isinstance(container, str)
+                and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}", container) else None)
+            destination = Path(diagnostics)
+            destination.mkdir(parents=True, exist_ok=True)
+            temporary = destination / ("launch-runtime-" + key + ".tmp")
+            with temporary.open("w", encoding="utf-8") as target:
+                json.dump(selected, target)
+            temporary.replace(destination / ("launch-runtime-" + key + ".json"))
     except Exception:  # pylint: disable=broad-exception-caught
         # Observations cannot change the CLI result, including on an inaccessible daemon.
         return

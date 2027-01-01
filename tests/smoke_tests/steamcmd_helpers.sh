@@ -321,40 +321,22 @@ capture_application_logs() {
 # Preserve Docker/runtime state before a smoke runner's cleanup trap removes it.
 capture_runtime_diagnostics() {
   local server_name="$1"
+  capture_container_process_diagnostics "$server_name"
   echo "[diagnostic] Runtime doctor for ${server_name}" >&2
   run_alphagsm "$server_name" doctor || true
   echo "[diagnostic] Recent runtime logs for ${server_name}" >&2
   run_alphagsm "$server_name" logs -n 200 || true
 }
 
-# capture_container_process_diagnostics SERVER_NAME CONFIG_PATH [CONFIG_PATH...]
-# Capture safe container launch state before a smoke runner removes the server.
+# capture_container_process_diagnostics SERVER_NAME [IGNORED_CONFIG_PATH...]
+# Capture only opt-in allowlisted metadata before doctor/log/stop changes state.
+# Retain the historical arguments for callers; never read configuration files.
 capture_container_process_diagnostics() {
-  local server_name="$1"
-  shift
-  local config_path
-  local container_name="alphagsm-${server_name}"
-
-  if command -v docker >/dev/null 2>&1; then
-    echo "[diagnostic] Container launch state for ${container_name}" >&2
-    docker inspect --format 'State: {{.State.Status}} ExitCode: {{.State.ExitCode}} Error: {{.State.Error}} StartedAt: {{.State.StartedAt}} FinishedAt: {{.State.FinishedAt}} Entrypoint: {{.Config.Entrypoint}} Cmd: {{.Config.Cmd}}' "$container_name" || true
-    echo "[diagnostic] Safe runtime environment for ${container_name}" >&2
-    docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$container_name" \
-      | grep -E '^(ALPHAGSM_PREFER_PROTON=|ALPHAGSM_(WINEPREFIX|XVFB|XVFB_DISPLAY|XVFB_SERVER_ARGS)=|DISPLAY=|SDL_VIDEODRIVER=|SDL_AUDIODRIVER=|WINEDLLOVERRIDES=|LIBGL_ALWAYS_SOFTWARE=)' || true
-    echo "[diagnostic] Process table for ${container_name}" >&2
-    docker exec "$container_name" ps -eo pid,ppid,stat,comm,args || true
-  else
-    echo "[diagnostic] Docker CLI unavailable; cannot inspect ${container_name}" >&2
+  if [[ -z "${ALPHAGSM_DIAGNOSTICS_DIR:-}" ]]; then
+    return 0
   fi
-
-  for config_path in "$@"; do
-    if [[ -f "$config_path" ]]; then
-      echo "[diagnostic] Managed configuration: ${config_path}" >&2
-      sed -n '1,160p' "$config_path" >&2
-    else
-      echo "[diagnostic] Managed configuration missing: ${config_path}" >&2
-    fi
-  done
+  "${PYTHON_BIN:-python3}" "$REPO_ROOT/tests/integration_tests/runtime_diagnostics.py" \
+    --failure-metadata || true
 }
 
 # wait_for_info_protocol SERVER_NAME EXPECTED_PROTOCOL TIMEOUT_SECONDS [EXPECTED_PORT] [EXPECTED_FOLDER]

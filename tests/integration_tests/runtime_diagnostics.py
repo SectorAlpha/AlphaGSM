@@ -7,6 +7,7 @@ diagnostic redaction before printing or persisting it.
 import inspect
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import uuid
@@ -16,7 +17,10 @@ def collect_process_diagnostics(proc_root="/proc", home_roots=None):
     """Read wait states, numeric port flags and Steam logs; omit other argv and env."""
 
     import ipaddress
+    import re
+    import stat
     import sys
+    from itertools import islice
 
     def read_text(path, limit=4096):
         try:
@@ -24,6 +28,71 @@ def collect_process_diagnostics(proc_root="/proc", home_roots=None):
                 return handle.read(limit).decode("utf-8", errors="replace").strip()
         except OSError as exc:
             return f"unavailable: {exc}"
+
+    def native_metadata(process, row, args):
+        # Identify the installed NS2 executable, not an arbitrary process name.
+        if row["comm"] != "server_linux":
+            return
+        try:
+            root = (process / "cwd").resolve(strict=True)
+            executable = (process / "exe").resolve(strict=True)
+            if executable != root / "x64" / "server_linux":
+                return
+        except OSError:
+            return
+        identity = {"module": "ns2server", "build_id": None, "map": None,
+                    "mod_ids": [], "map_mod_validation": "unavailable"}
+        manifest = read_text(root / "steamapps" / "appmanifest_4940.acf", 16384)
+        app = re.search(r'"appid"\s*"([0-9]{1,10})"', manifest)
+        build = re.search(r'"buildid"\s*"([0-9]{1,20})"', manifest)
+        if app and app[1] == "4940" and build:
+            identity["build_id"] = build[1]
+        for index, arg in enumerate(args[:128]):
+            value = args[index + 1] if index + 1 < len(args) else ""
+            if arg == "-map" and re.fullmatch(r"ns2_[a-zA-Z0-9_-]{1,120}", value):
+                identity["map"] = value
+            if arg == "-mods":
+                identifiers = value.split()
+                if len(identifiers) <= 32 and all(re.fullmatch(r"[a-fA-F0-9]{1,16}", item)
+                                                   for item in identifiers):
+                    identity["mod_ids"] = identifiers
+        row["game_identity"] = identity
+        native = {"status": "unavailable", "signal": None, "exit_code": None}
+        fields = read_text(process / "stat").rpartition(")")[2].split()
+        if len(fields) >= 50 and fields[0] == "Z" and fields[49].isascii() and fields[49].isdigit():
+            wait_status = int(fields[49])
+            if 0 <= wait_status <= 65535:
+                signum = wait_status & 127
+                if signum != 127:
+                    native.update(status="observed", signal=signum or None,
+                                  exit_code=None if signum else (wait_status >> 8) & 255)
+        row["native_exit"] = native
+        row["crash_metadata"] = []
+        try:
+            for entry in islice(root.iterdir(), 256):
+                kind = ("core" if entry.name == "core" or entry.name.startswith("core.") else
+                        "minidump" if entry.name.endswith(".dmp") else
+                        "stack" if entry.name.endswith(".stackdump") else None)
+                if kind is None:
+                    continue
+                metadata = entry.lstat()
+                if stat.S_ISREG(metadata.st_mode):
+                    row["crash_metadata"].append({"kind": kind, "present": True,
+                                                  "size_bytes": metadata.st_size,
+                                                  "mtime_ns": metadata.st_mtime_ns})
+                if len(row["crash_metadata"]) >= 16:
+                    break
+        except OSError:
+            pass
+
+    resources = {"memory_total_kib": None, "memory_available_kib": None, "load_average": None}
+    for line in read_text(Path(proc_root) / "meminfo").splitlines():
+        match = re.fullmatch(r"(MemTotal|MemAvailable):\s+([0-9]{1,16}) kB", line)
+        if match:
+            resources[{"MemTotal": "memory_total_kib", "MemAvailable": "memory_available_kib"}[match[1]]] = int(match[2])
+    load = read_text(Path(proc_root) / "loadavg").split()[:3]
+    if len(load) == 3 and all(re.fullmatch(r"[0-9]{1,8}(?:\.[0-9]{1,8})?", value) for value in load):
+        resources["load_average"] = list(map(float, load))
 
     process_rows = []
     for process in sorted(Path(proc_root).glob("[0-9]*"))[:32]:
@@ -57,6 +126,7 @@ def collect_process_diagnostics(proc_root="/proc", home_roots=None):
             if "/" in line and any(name in line for name in (
                 "steamclient.so", "libsteam_api.so", "libtier0_s.so", "libvstdlib_s.so"))
         })
+        native_metadata(process, row, args)
         process_rows.append(row)
 
     if home_roots is None:
@@ -128,7 +198,7 @@ def collect_process_diagnostics(proc_root="/proc", home_roots=None):
         except OSError as exc:
             table["error"] = str(exc)
     return {"processes": process_rows, "steam_logs": log_rows, "steam_state": steam_state,
-            "sockets": sockets}
+            "sockets": sockets, "resources": resources}
 
 
 def collect_source_stacks(proc_root="/proc"):
@@ -162,8 +232,11 @@ def collect_source_stacks(proc_root="/proc"):
     return results
 
 
-def collect_docker_runtime_diagnostics(container_name, *, run_command=subprocess.run):
+def collect_docker_runtime_diagnostics(container_name, *, run_command=None, metadata_only=False):
     """Return bounded command results, including unavailable/exited containers."""
+
+    if run_command is None:
+        run_command = subprocess.run
 
     def run(command, timeout=10):
         try:
@@ -178,8 +251,28 @@ def collect_docker_runtime_diagnostics(container_name, *, run_command=subprocess
 
     if not isinstance(container_name, str) or not container_name or container_name.startswith("-"):
         return []
-    # Inspect only State, excluding environment, labels and other operator data.
-    state = run(["docker", "inspect", "--format", "{{json .State}}", container_name])
+    # Avoid State.Error and Health.Log, which can contain operator commands/data.
+    fields = ("Status", "Running", "ExitCode", "OOMKilled", "Pid", "StartedAt", "FinishedAt")
+    template = "{" + ",".join('"' + key + '":{{json .State.' + key + '}}' for key in fields) + "}"
+    state = run(["docker", "inspect", "--format", template, container_name])
+    if state.returncode == 0:
+        try:
+            payload = json.loads(state.stdout)
+            safe = {}
+            for key in fields:
+                value = payload.get(key)
+                if key in ("Running", "OOMKilled") and isinstance(value, bool):
+                    safe[key] = value
+                elif key in ("ExitCode", "Pid") and type(value) is int and 0 <= value <= 2**31:
+                    safe[key] = value
+                elif key == "Status" and value in ("created", "running", "paused", "restarting", "removing", "exited", "dead"):
+                    safe[key] = value
+                elif key in ("StartedAt", "FinishedAt") and isinstance(value, str) and re.fullmatch(r"[0-9TZ:.+-]{1,40}", value):
+                    safe[key] = value
+            state = subprocess.CompletedProcess(state.args, 0, json.dumps(safe), "")
+        except (ValueError, AttributeError):
+            state = subprocess.CompletedProcess(state.args, 1, "", "Container state unavailable")
+
     results = [("Docker container state", state)]
     if state.returncode != 0:
         return results
@@ -191,7 +284,8 @@ def collect_docker_runtime_diagnostics(container_name, *, run_command=subprocess
         script = (
             "import json, os\nfrom pathlib import Path\n"
             + inspect.getsource(collect_process_diagnostics)
-            + "\nprint(json.dumps(collect_process_diagnostics()))\n"
+            + ("\nprint(json.dumps(collect_process_diagnostics(home_roots=[])))\n" if metadata_only else
+               "\nprint(json.dumps(collect_process_diagnostics()))\n")
         )
         results.append(("Docker process wait states and Steam logs", run([
             "docker", "exec", container_name, "python3", "-c", script,
@@ -201,7 +295,7 @@ def collect_docker_runtime_diagnostics(container_name, *, run_command=subprocess
             processes = json.loads(results[-1][1].stdout).get("processes", [])
         except (ValueError, AttributeError):
             processes = []
-        if image and any(isinstance(row, dict) and row.get("comm") in (
+        if not metadata_only and image and any(isinstance(row, dict) and row.get("comm") in (
             "srcds_linux", "srcds_linux64", "hlds_linux"
         ) for row in processes):
             results.append(("Docker daemon version", run([
@@ -228,3 +322,178 @@ def collect_docker_runtime_diagnostics(container_name, *, run_command=subprocess
                 # Killing a timed-out Docker CLI does not stop its container.
                 run(["docker", "rm", "-f", probe_name])
     return results
+
+
+def _bounded_json(path, limit=32768):
+    """Read one bounded metadata file; never retain parse errors or file content."""
+    with Path(path).open('rb') as handle:
+        data = handle.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError('Metadata exceeds limit')
+    return json.loads(data)
+
+
+def _case_key(env):
+    import hashlib
+
+    case = env.get('ALPHAGSM_CI_SCRIPT') or env.get('PYTEST_CURRENT_TEST', '').rsplit(' (', 1)[0]
+    return hashlib.sha256(case.encode()).hexdigest() if case else None
+
+
+def _source_identity(env):
+    import hashlib
+
+    root = Path(__file__).resolve().parents[2]
+    hashes = {}
+    for relative in ('alphagsm', 'src/utils/query.py', 'tests/integration_tests/conftest.py'):
+        try:
+            with (root / relative).open('rb') as handle:
+                data = handle.read(1024 * 1024 + 1)
+            hashes[relative] = hashlib.sha256(data).hexdigest() if len(data) <= 1024 * 1024 else None
+        except OSError:
+            hashes[relative] = None
+    checkout = env.get('GITHUB_SHA', '')
+    runner = {}
+    for field, variable in (('run_id', 'GITHUB_RUN_ID'), ('run_attempt', 'GITHUB_RUN_ATTEMPT')):
+        value = env.get(variable, '')
+        runner[field] = value if re.fullmatch(r'[0-9]{1,20}', value) else None
+    job = env.get('GITHUB_JOB', '')
+    runner['job'] = job if re.fullmatch(r'[a-zA-Z0-9_-]{1,100}', job) else None
+    return {'source_sha256': hashes, 'checkout_sha': checkout if re.fullmatch(r'[a-f0-9]{40}', checkout) else None,
+            'runner': runner}
+
+
+def _selected_runtime(env):
+    """Use the selected launch identity, never a synthesized container name."""
+    result = {'status': 'unavailable', 'container_name': None, 'game_image_id': None,
+              'native_exit_signal': None}
+    directory, key = env.get('ALPHAGSM_DIAGNOSTICS_DIR'), _case_key(env)
+    if not directory or not key:
+        return result
+    try:
+        launch = _bounded_json(Path(directory) / ('launch-runtime-' + key + '.json'))
+        backend = launch.get('effective_backend')
+        family = launch.get('family')
+        if family in ('java', 'quake-linux', 'service-console', 'simple-tcp', 'steamcmd-linux', 'wine-proton'):
+            result['family'] = family
+        if backend == 'process' and launch.get('process_adapter') in ('screen', 'tmux', 'subprocess'):
+            result.update(status='observed', effective_backend='process', process_adapter=launch['process_adapter'])
+        if backend != 'docker':
+            return result
+        container, image = launch.get('container_name'), launch.get('game_image_id')
+        if not isinstance(container, str) or not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}', container):
+            return result
+        if not isinstance(image, str) or not re.fullmatch(r'sha256:[a-f0-9]{64}', image):
+            return result
+        result.update(status='observed', effective_backend='docker', container_name=container, game_image_id=image)
+        # Metadata mode never starts the optional debugger or captures Steam logs.
+        probes = collect_docker_runtime_diagnostics(container, metadata_only=True)
+        for _label, probe in probes:
+            if probe.returncode != 0:
+                continue
+            try:
+                data = json.loads(probe.stdout)
+            except ValueError:
+                continue
+            if isinstance(data, dict) and isinstance(data.get('Running'), bool):
+                result['state'] = data
+            elif isinstance(data, dict) and isinstance(data.get('processes'), list):
+                result['resources'] = data.get('resources')
+                result['native_processes'] = [
+                    {field: row[field] for field in ('pid', 'comm', 'game_identity', 'native_exit', 'crash_metadata')
+                     if field in row} for row in data['processes'][:32] if isinstance(row, dict) and 'game_identity' in row
+                ]
+    except (OSError, ValueError, TypeError, AttributeError):
+        return result
+    return result
+
+
+def _protocol_identity(env, command_id, provenance):
+    from itertools import chain, islice
+
+    result = {'status': 'unavailable', 'execution_ids': [], 'server_silence': None}
+    directory = env.get('ALPHAGSM_PROTOCOL_DIAGNOSTICS_DIR')
+    if not directory:
+        return result
+    try:
+        current = Path(directory).glob(command_id + '-*.protocol.jsonl')
+        fallback = Path(directory).glob('*.protocol.jsonl')
+        for path in islice(chain(current, fallback), 64):
+            with path.open('rb') as handle:
+                content = handle.read(16385)
+            if len(content) > 16384:
+                continue
+            for line in content.splitlines()[:16]:
+                try:
+                    event = json.loads(line)
+                except (ValueError, UnicodeError):
+                    continue
+                if not isinstance(event, dict) or event.get('schema_version') != 1:
+                    continue
+                if event.get('command_id') != command_id or event.get('protocol') != 'source_rcon':
+                    continue
+                if event.get('source_sha256') != provenance['source_sha256'].get('src/utils/query.py'):
+                    continue
+                if event.get('checkout_sha') != provenance['checkout_sha']:
+                    continue
+                execution = event.get('execution_id')
+                if isinstance(execution, str) and re.fullmatch(r'[a-f0-9]{32}', execution):
+                    if execution not in result['execution_ids']:
+                        result['execution_ids'].append(execution)
+        if result['execution_ids']:
+            result['status'] = 'observed'
+    except OSError:
+        pass
+    return result
+
+
+def capture_failure_evidence(env, operation, phase, category, *, command_id=None,
+                             elapsed=0.0, remaining=0.0, readiness_timeline=()):
+    """Persist only fixed, bounded metadata before diagnostics can change state."""
+    import math
+
+    directory = env.get('ALPHAGSM_DIAGNOSTICS_DIR')
+    if not directory:
+        return None
+    try:
+        command_id = command_id if isinstance(command_id, str) and re.fullmatch(r'[a-f0-9]{32}', command_id) else uuid.uuid4().hex
+        allowed = {'create', 'setup', 'start', 'stop', 'restart', 'status', 'query', 'info', 'send',
+                   'update', 'backup', 'restore', 'mod', 'readiness'}
+        provenance = _source_identity(env)
+        timeline = []
+        for item in readiness_timeline[-64:]:
+            if not isinstance(item, dict) or item.get('operation') not in ('info', 'doctor'):
+                continue
+            value = item.get('elapsed_seconds')
+            if type(value) not in (float, int) or not math.isfinite(value) or value < 0:
+                continue
+            outcome = item.get('outcome')
+            if outcome in ('succeeded', 'failed', 'stopped', 'unavailable', 'timeout'):
+                timeline.append({'operation': item['operation'], 'elapsed_seconds': value, 'outcome': outcome})
+        payload = {'schema_version': 1, 'command_id': command_id,
+                   'operation': operation if operation in allowed else 'unknown',
+                   'phase': phase if phase in ('command', 'readiness', 'before_cleanup') else 'unknown',
+                   'exception_category': category if category in ('exit_status', 'timeout', 'os_error', 'assertion', 'unknown') else 'unknown',
+                   'elapsed_seconds': max(0.0, elapsed) if math.isfinite(elapsed) else 0.0,
+                   'remaining_seconds': max(0.0, remaining) if math.isfinite(remaining) else 0.0,
+                   'provenance': provenance, 'runtime': _selected_runtime(env),
+                   'resources': collect_process_diagnostics(home_roots=[])['resources'],
+                   'protocol_evidence': _protocol_identity(env, command_id, provenance),
+                   'readiness_timeline': timeline}
+        path = Path(directory)
+        path.mkdir(parents=True, exist_ok=True)
+        target = path / (command_id + '-' + uuid.uuid4().hex + '.failure.jsonl')
+        with target.open('x', encoding='utf-8') as handle:
+            json.dump(payload, handle, sort_keys=True)
+            handle.write('\n')
+        return payload
+    except Exception:  # Diagnostic failure must never replace the command failure.
+        return None
+
+
+if __name__ == '__main__':
+    # Smoke cleanup uses the same allowlists without importing the application.
+    import sys
+
+    if sys.argv[1:] == ['--failure-metadata']:
+        capture_failure_evidence(os.environ, 'readiness', 'before_cleanup', 'exit_status')
