@@ -336,6 +336,11 @@ def _verify_workshop_execution(env, server_name, item_ids, query_port, http_port
                             remaining=max(0.0, deadline - time.monotonic()),
                             exception_category=category, map_matches=map_matches, item_matches=item_matches)
 
+    def child_recorded(exc):
+        accepted = getattr(exc, '_alphagsm_ns2_probe', None)
+        return (isinstance(accepted, tuple) and len(accepted) == 4 and accepted[0] is recorder
+                and accepted[1] == phase and accepted[2] == attempt)
+
     while time.monotonic() < deadline:
         attempt += 1
         phase, phase_started = 'maplist', time.monotonic() if recorder else 0.0
@@ -350,12 +355,13 @@ def _verify_workshop_execution(env, server_name, item_ids, query_port, http_port
                 selected = True
         except (ValueError, OSError, AssertionError, subprocess.SubprocessError) as exc:
             error = exc
-            record(phase, 'failed', 'origin' if isinstance(exc, AssertionError) else (
-                'timeout' if isinstance(exc, subprocess.TimeoutExpired) else
-                'child_exit' if isinstance(exc, subprocess.CalledProcessError) else
-                'decode' if isinstance(exc, ValueError) else 'transport'),
-                map_matches=False if phase == 'origin_check' else None,
-                item_matches=False if phase == 'origin_check' else None)
+            if not child_recorded(exc):
+                record(phase, 'failed', 'origin' if isinstance(exc, AssertionError) else (
+                    'timeout' if isinstance(exc, subprocess.TimeoutExpired) else
+                    'child_exit' if isinstance(exc, subprocess.CalledProcessError) else
+                    'decode' if isinstance(exc, ValueError) else 'transport'),
+                    map_matches=False if phase == 'origin_check' else None,
+                    item_matches=False if phase == 'origin_check' else None)
         phase, phase_started = 'map_query', time.monotonic() if recorder else 0.0
         result = run_alphagsm(env, server_name, 'info', '--json')
         if result.returncode == 0:
@@ -375,10 +381,11 @@ def _verify_workshop_execution(env, server_name, item_ids, query_port, http_port
                 record(phase, 'failed', 'query', map_matches=False)
             except (ValueError, OSError, AssertionError, subprocess.SubprocessError) as exc:
                 error = exc
-                record(phase, 'failed', 'origin' if isinstance(exc, AssertionError) else (
-                    'timeout' if isinstance(exc, subprocess.TimeoutExpired) else
-                    'child_exit' if isinstance(exc, subprocess.CalledProcessError) else
-                    'decode' if isinstance(exc, ValueError) else 'transport'))
+                if not child_recorded(exc):
+                    record(phase, 'failed', 'origin' if isinstance(exc, AssertionError) else (
+                        'timeout' if isinstance(exc, subprocess.TimeoutExpired) else
+                        'child_exit' if isinstance(exc, subprocess.CalledProcessError) else
+                        'decode' if isinstance(exc, ValueError) else 'transport'))
         else:
             record(phase, 'failed', 'query')
         time.sleep(2)

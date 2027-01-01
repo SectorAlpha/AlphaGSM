@@ -406,7 +406,10 @@ def _matches(value, pattern):
 def _number(value):
     import math
 
-    return type(value) in (int, float) and math.isfinite(value) and value >= 0
+    try:
+        return type(value) in (int, float) and math.isfinite(value) and value >= 0
+    except OverflowError:
+        return False
 
 
 def _safe_directory(value, *, create=False):
@@ -598,7 +601,23 @@ def campaign_event(env, phase, *, command_id=None):
         return None
     record = dict(context, stream='campaign', phase=phase, command_id=command_id if phase == 'target_query_begin' else None,
                   trial=int(env['ALPHAGSM_CAMPAIGN_TRIAL']))
-    return record if _write_campaign_rows(env, '.campaign.jsonl', [record]) else None
+    # One stream preserves actual emission order independently of filesystem
+    # enumeration. Validate retained context before atomically appending a row.
+    try:
+        directory = _safe_directory(env.get('ALPHAGSM_DIAGNOSTICS_DIR'), create=True)
+        path = directory / (context['trial_id'] + '.campaign.jsonl')
+        rows = []
+        if path.exists() or path.is_symlink():
+            lines = _read_plain(path, 65536).splitlines()
+            if len(lines) >= 64:
+                return None
+            rows = [_parse_safe_json(line) for line in lines]
+            if not all(_campaign_record_valid(row, context) for row in rows):
+                return None
+        rows.append(record)
+        return record if _write_campaign_rows(env, '.campaign.jsonl', rows, replace=True) else None
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
 
 
 def published_workshop_revision(details, *, item_id):
@@ -703,10 +722,41 @@ def _runtime_valid(value):
             return False
         if key == 'Status' and item not in ('created', 'running', 'paused', 'restarting', 'removing', 'exited', 'dead'):
             return False
-    resources = value.get('resources', {})
-    return (resources is None or isinstance(resources, dict) and set(resources) <= {'memory_available_kib', 'load_average'}
-            and all(_number(item) or isinstance(item, list) and len(item) <= 3 and all(_number(number) for number in item)
-                    for item in resources.values()))
+    return value.get('resources') is None or _resources_valid(value.get('resources', {}))
+
+
+def _resources_valid(value):
+    if not isinstance(value, dict) or not set(value) <= {'memory_total_kib', 'memory_available_kib', 'load_average'}:
+        return False
+    for key, item in value.items():
+        if item is None:
+            continue
+        if key == 'load_average':
+            if not isinstance(item, list) or len(item) != 3 or not all(_number(number) for number in item):
+                return False
+        elif type(item) is not int or item < 0:
+            return False
+    return True
+
+
+def _stable_runtime_matches(observed, expected):
+    """Compare selected identity, independently validating changing observations."""
+    if not _runtime_valid(observed) or not _runtime_valid(expected):
+        return False
+    for key in ('effective_backend', 'container_name', 'game_image_id', 'family'):
+        if observed.get(key) != expected.get(key):
+            return False
+
+    def identities(runtime):
+        result = []
+        for row in runtime.get('native_processes', []):
+            game = row.get('game_identity', {})
+            result.append((row.get('pid'), row.get('start_ticks'), row.get('pid_namespace'),
+                           row.get('observed_install_root'), game.get('module'), game.get('build_id'),
+                           game.get('map'), tuple(game.get('mod_ids', []))))
+        return sorted(result, key=repr)
+
+    return identities(observed) == identities(expected)
 
 
 def _game_valid(value):
@@ -844,13 +894,17 @@ def metadata_artifact_paths(directory, *, expected):
         return result
     try:
         directory = _safe_directory(directory)
-        candidates = list(islice(directory.iterdir(), 129))
-        if len(candidates) > 128:
+        # Earlier readiness protocol files are not part of the selected target.
+        # Bound directory enumeration without charging those rows to its budget.
+        candidates = list(islice(directory.iterdir(), 4097))
+        if len(candidates) > 4096:
             return []
-        for path in sorted(candidates):
-            if not path.name.endswith(('.ns2-engine-http.jsonl', '.campaign.jsonl', '.installed-build.jsonl',
-                                       '.workshop-revision.jsonl')):
-                continue
+        campaign_rows = []
+        new_paths = [path for path in candidates if path.name.endswith((
+            '.ns2-engine-http.jsonl', '.campaign.jsonl', '.installed-build.jsonl', '.workshop-revision.jsonl'))]
+        if len(new_paths) > 128:
+            return []
+        for path in sorted(new_paths):
             try:
                 lines = _read_plain(path, 65536).splitlines()
                 if not 1 <= len(lines) <= 64:
@@ -858,11 +912,101 @@ def metadata_artifact_paths(directory, *, expected):
                 rows = [_parse_safe_json(line) for line in lines]
                 if all(_campaign_record_valid(row, expected) for row in rows):
                     result.append(path)
+                    campaign_rows.extend(row for row in rows if row.get('stream') == 'campaign')
             except (OSError, ValueError, TypeError, KeyError):
                 continue
-    except (OSError, ValueError, TypeError):
+        target = expected.get('target_command_id')
+        if not _matches(target, r'[a-f0-9]{32}') or expected.get('logical_case') != _ASA_CASE:
+            return result
+        anchors = [row for row in campaign_rows if row['phase'] == 'target_query_begin' and row['command_id'] == target]
+        if len(anchors) != 1:
+            return result
+        target_paths = [path for path in candidates if path.name.startswith(target + '-')
+                        and path.name.endswith(('.protocol.jsonl', '.failure.jsonl'))]
+        if len(target_paths) > 64:
+            return result
+        pending, row_count = [], 0
+        for path in sorted(target_paths):
+            protocol = path.name.endswith('.protocol.jsonl')
+            try:
+                lines = _read_plain(path, 16384 if protocol else 65536).splitlines()
+                row_count += len(lines)
+                if row_count > 64:
+                    return result
+                if not 1 <= len(lines) <= (16 if protocol else 64):
+                    continue
+                rows = [_parse_safe_json(line) for line in lines]
+                pending.append((path, protocol, rows))
+            except (OSError, ValueError, TypeError):
+                continue
+        protocol_paths, executions = [], set()
+        for path, protocol, rows in pending:
+            if protocol and all(_target_protocol_valid(row, path.name, expected) for row in rows):
+                protocol_paths.append(path)
+                executions.update(row['execution_id'] for row in rows)
+        result.extend(protocol_paths)
+        for path, protocol, rows in pending:
+            if not protocol and all(_target_failure_valid(row, path.name, expected, executions) for row in rows):
+                result.append(path)
+    except (OSError, ValueError, TypeError, KeyError):
         return []
     return result
+
+
+def _target_protocol_valid(row, filename, expected):
+    fields = {'schema_version', 'command_id', 'execution_id', 'protocol', 'operation', 'stage', 'status',
+              'exception_category', 'elapsed_seconds', 'remaining_seconds', 'checkout_sha', 'source_sha256'}
+    if (not isinstance(row, dict) or set(row) != fields or type(row['schema_version']) is not int
+            or row['schema_version'] != 1 or row['command_id'] != expected['target_command_id']
+            or not _matches(row['execution_id'], r'[a-f0-9]{32}')
+            or filename != row['command_id'] + '-' + row['execution_id'] + '.protocol.jsonl'
+            or row['protocol'] != 'source_rcon' or row['operation'] != 'query'
+            or row['stage'] not in ('connect', 'auth_header', 'auth_body', 'auth_confirmation', 'command_send', 'response_completion')
+            or row['status'] not in ('completed', 'failed')
+            or not all(_number(row[key]) for key in ('elapsed_seconds', 'remaining_seconds'))
+            or row['checkout_sha'] != expected['provenance']['checkout_sha']
+            or row['source_sha256'] != expected['provenance']['source_sha256']['src/utils/query.py']):
+        return False
+    return (row['exception_category'] is None if row['status'] == 'completed' else
+            row['exception_category'] in ('timeout', 'transport', 'protocol', 'incomplete', 'authentication',
+                                           'framing', 'request_id', 'response_limit'))
+
+
+def _target_failure_valid(row, filename, expected, executions):
+    fields = {'schema_version', 'command_id', 'operation', 'phase', 'exception_category', 'failure_reason',
+              'elapsed_seconds', 'remaining_seconds', 'provenance', 'runtime', 'resources',
+              'protocol_evidence', 'readiness_timeline'}
+    target = expected['target_command_id']
+    if (not isinstance(row, dict) or set(row) != fields or type(row['schema_version']) is not int
+            or row['schema_version'] != 1 or row['command_id'] != target
+            or not re.fullmatch(re.escape(target) + r'-[a-f0-9]{32}\.failure\.jsonl', filename)
+            or row['operation'] != 'query' or row['phase'] not in ('command', 'before_cleanup')
+            or row['exception_category'] not in ('exit_status', 'timeout', 'os_error', 'assertion', 'unknown')
+            or row['failure_reason'] not in ('deadline_expired', 'runtime_stopped', 'command_failed', 'lifecycle_assertion', 'unknown')
+            or not all(row[key] is None or _number(row[key]) for key in ('elapsed_seconds', 'remaining_seconds'))
+            or row['provenance'] != expected['provenance'] or not _valid_provenance(row['provenance'])
+            or not _stable_runtime_matches(row['runtime'], expected.get('selected_runtime'))
+            or not _resources_valid(row['resources'])):
+        return False
+    evidence = row['protocol_evidence']
+    if (not isinstance(evidence, dict) or set(evidence) != {'status', 'execution_ids', 'server_silence'}
+            or evidence['server_silence'] is not None or not isinstance(evidence['execution_ids'], list)
+            or len(evidence['execution_ids']) > 16
+            or any(not _matches(item, r'[a-f0-9]{32}') for item in evidence['execution_ids'])
+            or len(set(evidence['execution_ids'])) != len(evidence['execution_ids'])):
+        return False
+    if evidence['status'] == 'observed':
+        if not evidence['execution_ids'] or not set(evidence['execution_ids']) <= executions:
+            return False
+    elif evidence['status'] != 'unavailable' or evidence['execution_ids']:
+        return False
+    timeline = row['readiness_timeline']
+    if not isinstance(timeline, list) or len(timeline) > 64:
+        return False
+    return all(isinstance(item, dict) and set(item) == {'operation', 'outcome', 'elapsed_seconds'}
+               and item['operation'] in ('info', 'doctor')
+               and item['outcome'] in ('succeeded', 'failed', 'stopped', 'unavailable', 'timeout')
+               and _number(item['elapsed_seconds']) for item in timeline)
 
 
 def _campaign_record_valid(row, expected):
@@ -877,7 +1021,8 @@ def _campaign_record_valid(row, expected):
         child = dict(row)
         for key in ('published_revision', 'downloaded_revision'):
             child.pop(key, None)
-        return (validate_ns2_child_record(child, expected=expected) is not None
+        return (_stable_runtime_matches(row.get('selected_runtime'), expected.get('selected_runtime'))
+                and validate_ns2_child_record(child, expected=dict(expected, selected_runtime=row['selected_runtime'])) is not None
                 and ('published_revision' not in row or _revision_valid(row['published_revision']))
                 and ('downloaded_revision' not in row or row['downloaded_revision'] == {'status': 'unavailable'}))
     if stream == 'workshop-revision':

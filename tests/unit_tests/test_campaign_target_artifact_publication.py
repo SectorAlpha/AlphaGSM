@@ -71,8 +71,14 @@ def test_new_asa_build_and_all_boundaries_remain_publishable_before_target_strea
     binding = dict(campaign_id=CAMPAIGN, trial_id=TRIAL, logical_case=ASA_CASE,
                    provenance=provenance(), game_identity=build['game_identity'])
     paths = required('metadata_artifact_paths')(Path(env['ALPHAGSM_DIAGNOSTICS_DIR']), expected=binding)
-    assert len(paths) == 4
-    assert {json.loads(path.read_text())['stream'] for path in paths} == {'campaign', 'installed-build'}
+    rows = [json.loads(line) for path in paths for line in path.read_text().splitlines()]
+    assert len(rows) == 4
+    assert {row['stream'] for row in rows} == {'campaign', 'installed-build'}
+    builds = [row for row in rows if row['stream'] == 'installed-build']
+    assert len(builds) == 1 and builds[0]['game_identity'] == build['game_identity']
+    boundaries = [row for row in rows if row['stream'] == 'campaign']
+    assert [row['phase'] for row in boundaries] == ['readiness_complete', 'status_complete', 'target_query_begin']
+    assert boundaries[-1]['command_id'] == TARGET
 
 
 @pytest.mark.parametrize('stage', ['connect', 'auth_header', 'auth_body', 'auth_confirmation',

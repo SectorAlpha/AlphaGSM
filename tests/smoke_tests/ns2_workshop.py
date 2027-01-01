@@ -93,11 +93,11 @@ def _consume_child_metadata(stderr, observation, context, docker_exit):
         if (row is None or row['docker_exit'] != docker_exit
                 or any(row[key] != context[key] for key in ('probe_id', 'phase', 'attempt'))):
             return
-        recorder.record(row['phase'], row['outcome'], probe_id=row['probe_id'], attempt=row['attempt'],
-                        elapsed=row['elapsed_seconds'], remaining=row['remaining_seconds'],
-                        http_status=row['http_status'], docker_exit=docker_exit,
-                        exception_category=row['exception_category'], map_matches=row['map_matches'],
-                        item_matches=row['item_matches'])
+        return recorder.record(row['phase'], row['outcome'], probe_id=row['probe_id'], attempt=row['attempt'],
+                               elapsed=row['elapsed_seconds'], remaining=row['remaining_seconds'],
+                               http_status=row['http_status'], docker_exit=docker_exit,
+                               exception_category=row['exception_category'], map_matches=row['map_matches'],
+                               item_matches=row['item_matches'])
     except (ValueError, TypeError, KeyError, ImportError):
         return
 
@@ -154,7 +154,11 @@ print(json.dumps(result))
                                 input=json.dumps(inputs),
                                 check=True, capture_output=True, text=True, timeout=20)
     except subprocess.CalledProcessError as exc:
-        _consume_child_metadata(exc.stderr, observation, context, exc.returncode)
+        accepted = _consume_child_metadata(exc.stderr, observation, context, exc.returncode)
+        if accepted is not None:
+            # The marker belongs to this exception/call, not a phase-wide last
+            # event. A later malformed child still needs its own fallback.
+            exc._alphagsm_ns2_probe = (observation['recorder'], accepted['phase'], accepted['attempt'], accepted['probe_id'])
         raise
     if context is not None:
         _consume_child_metadata(result.stderr, observation, context, result.returncode)
