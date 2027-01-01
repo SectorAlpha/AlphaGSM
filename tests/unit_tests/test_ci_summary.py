@@ -10,7 +10,7 @@ import sys
 
 import pytest
 
-from tests.ci_execution_fixtures import write_index
+from tests.ci_execution_fixtures import job_record, write_index
 from tests.helpers import REPO_ROOT
 
 
@@ -251,7 +251,7 @@ def test_one_matching_recheck_can_recover_initial_failure(tmp_path, recheck):
         if recheck == 'duplicate':
             report(tmp_path, 'integration-recheck-results-' + source + '-1', 'recheck-results.xml')
     if recheck == 'pass':
-        write_index(tmp_path, needs['classify-changes']['outputs'])
+        write_index(tmp_path, needs['classify-changes']['outputs'], *manifests(tmp_path, needs))
     result = gate(tmp_path, needs)
     assert result.returncode == (0 if recheck == 'pass' else 1), result.stdout + result.stderr
     if recheck == 'pass':
@@ -382,7 +382,7 @@ def scheduled_context(root):
     needs['collect-integration-rechecks']['outputs'] = {
         'matrix': json.dumps({'include': rows}), 'has_rechecks': 'true'}
     needs['integration-flake-recheck']['result'] = 'success'
-    write_index(root, needs['classify-changes']['outputs'])
+    write_index(root, needs['classify-changes']['outputs'], *manifests(root, needs))
     return needs, artifact
 
 
@@ -507,9 +507,9 @@ def test_manual_retry_after_failed_isolated_recheck_displays_three_executions(tm
     needs["collect-integration-rechecks"]["outputs"] = {
         "has_rechecks": "true", "matrix": json.dumps({"include": [row]})}
     needs["integration-flake-recheck"]["result"] = "success"
-    path = write_index(tmp_path, needs["classify-changes"]["outputs"])
+    path = write_index(tmp_path, needs["classify-changes"]["outputs"], *manifests(tmp_path, needs))
     index = json.loads(path.read_text())
-    automatic = index["producers"][-1]
+    automatic = next(doc for doc in index["producers"] if doc["canonical"] == retry)
     manual = deepcopy(automatic)
     automatic["files"] = {"recheck-results.xml": hashlib.sha256(failed.encode()).hexdigest(),
                           "exit-code.txt": hashlib.sha256(b"1").hexdigest()}
@@ -523,7 +523,8 @@ def test_manual_retry_after_failed_isolated_recheck_displays_three_executions(tm
         manual[kind + "_artifact"].update(name=ledger.physical_name(manual, kind), id=40 + offset)
     index["producers"].append(manual)
     index["attempt"] = 2
-    index["selected"] = ledger.producer_references([index["producers"][0], manual])
+    index["jobs"].append(job_record(manual))
+    index["selected"] = ledger.producer_references([doc for doc in index["producers"] if doc is not automatic])
     path.write_text(json.dumps(index))
 
     result = gate(tmp_path, needs)

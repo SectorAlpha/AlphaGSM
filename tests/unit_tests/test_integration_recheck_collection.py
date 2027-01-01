@@ -216,7 +216,7 @@ def test_collector_reads_large_routing_from_file_and_writes_versioned_manifest(t
     env = dict(os.environ)
     env.pop('CI_ROUTING_JSON', None)
     if indexed:
-        index = json.loads(write_index(artifacts, routing).read_text())
+        index = json.loads(write_index(artifacts, routing, routing_file).read_text())
     result = subprocess.run([sys.executable, str(SCRIPT_PATH), str(artifacts), '--routing-manifest',
                              str(routing_file), '--manifest', str(manifest), '--github-output', str(output)],
                             text=True, capture_output=True, env=env, check=False)

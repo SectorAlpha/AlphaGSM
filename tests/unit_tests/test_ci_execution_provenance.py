@@ -9,7 +9,7 @@ import pytest
 
 from scripts import ci_execution_ledger as ledger
 from scripts import collect_integration_rechecks as collector
-from tests.ci_execution_fixtures import write_index
+from tests.ci_execution_fixtures import game_index
 from tests.integration_tests import workshop_ci_plugin as plugin
 from tests.unit_tests import test_ci_summary as summary
 from tests.unit_tests.test_ci_workshop_runner import _finish_report_hook
@@ -38,8 +38,8 @@ def graph(root, *, failed=False, rerun=False, collecting=False):
     route, rechecks = summary.manifests(root, needs)
     summary.report(root, SOURCE, content=(FAIL if failed or rerun else PASS).decode())
     summary.report(root, SOURCE, "exit-code.txt", "1" if failed or rerun else "0")
-    path = write_index(root, routing)
-    index = json.loads(path.read_text())
+    path = root / "ci-index.json"
+    index = game_index(root, routing)
     first, = index["producers"]
     first["upstream"] = dict.fromkeys(("classify-changes", *BUILDS), 1)
     first["executions"][0]["required_skip"] = False
@@ -288,3 +288,15 @@ def test_later_pass_cannot_recover_a_converted_required_skip(tmp_path):
     summary.select_integration(needs)
     result = summary.gate(tmp_path, needs)
     assert result.returncode == 1, result.stdout + result.stderr
+
+
+def test_triage_prefers_earliest_readable_failure_over_pass_and_corrupt_report(tmp_path):
+    raw, target = tmp_path / "raw", tmp_path / "target"
+    target.mkdir()
+    for attempt, data in ((1, b"corrupt"), (2, PASS), (3, FAIL), (10, FAIL + b"\n")):
+        folder = raw / f"{SOURCE}-r102-a{attempt}-{'a' * 32}"
+        folder.mkdir(parents=True)
+        (folder / "results.xml").write_bytes(data)
+    ledger.retain_triage_reports(raw, target)
+    assert (target / SOURCE / "results.xml").read_bytes() == FAIL
+    assert not (target / "ci-index.json").exists()

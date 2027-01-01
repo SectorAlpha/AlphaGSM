@@ -11,7 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ci_execution_ledger import histories  # noqa: E402
-from ci_recovery_evidence import failed_rows, outcome, parse_cases, read_bytes, read_manifest, selected_sources  # noqa: E402
+from ci_recovery_evidence import eligible_rechecks, failed_rows, outcome, parse_cases, read_bytes, read_manifest, selected_sources  # noqa: E402
 
 
 def parse_args() -> argparse.Namespace:
@@ -65,10 +65,10 @@ def partition_integration_failures(
 
 def main() -> int:
     args = parse_args()
-    matrix = {"include": collect_failed_rechecks(
-        args.artifacts_dir, read_manifest(args.routing_manifest)
-    )}
-    history = histories(args.artifacts_dir, read_manifest(args.routing_manifest))
+    routing = read_manifest(args.routing_manifest)
+    originals = collect_failed_rechecks(args.artifacts_dir, routing)
+    history = histories(args.artifacts_dir, routing, args.routing_manifest)
+    matrix = {"include": eligible_rechecks(originals, history)}
     payload = json.dumps(matrix, separators=(",", ":"))
     args.manifest.write_text(json.dumps({"schema_version": 1, "outputs": {
         "matrix": payload, "has_rechecks": str(bool(matrix["include"])).lower(),

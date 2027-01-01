@@ -226,12 +226,27 @@ def validate_rechecks(artifacts, outputs, expected_rows):
     return recovered, expected_files
 
 
-def verified_history(artifacts, routing, recovered):
-    """Only matching report-bound, observed executions can turn a failure green."""
+def eligible_rechecks(rows, records):
+    """A failed XML case alone cannot establish an observed, retryable call."""
+    eligible = []
+    for row in rows:
+        history = records[row["source_artifact"], row["nodeid"]]
+        original = next(item for item in reversed(history["executions"])
+                        if item["logical_job_key"] != "integration-flake-recheck")
+        if (history["verified"] and original["phase"] == "call" and original["required_skip"] is False
+                and original["outcome"] == "failed" and original["raw_exit"] == 1
+                and original["report_sha256"] == row["original_report_sha256"]):
+            eligible.append(row)
+    return eligible
+
+
+def verified_history(artifacts, routing, outputs, originals, routing_path, recheck_path):
+    """Require the same collector inputs and eligibility in the gate and weekly reporter."""
     from ci_execution_ledger import histories
-    records = histories(artifacts, routing)
+    records = histories(artifacts, routing, routing_path, recheck_path)
+    recovered, files = validate_rechecks(artifacts, outputs, eligible_rechecks(originals, records))
     for key in recovered:
         history = records[key]
         if not history["verified"] or history["classification"] != "passed-after-retry":
             raise ValueError("unverified isolated recheck")
-    return records
+    return records, recovered, files

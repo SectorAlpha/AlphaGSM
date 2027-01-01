@@ -44,7 +44,7 @@ import xml.etree.ElementTree as ET
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ci_recovery_evidence import (  # noqa: E402
     matrix_rows, parse_cases, pytest_nodeid_from_testcase, read_manifest as read_ci_manifest,
-    routing_rows, runtime_backend_from_artifact, smoke_record, validate_rechecks, verified_history)
+    routing_rows, runtime_backend_from_artifact, smoke_record, verified_history)
 from ci_execution_ledger import describe  # noqa: E402
 from collect_integration_rechecks import collect_failed_rechecks  # noqa: E402
 
@@ -264,8 +264,8 @@ def collect_results(artifacts: Path, routing_path: Path | None = None,
                    for child in (artifacts / name).iterdir()):
                 raise ValueError("unexpected smoke result file")
             originals = collect_failed_rechecks(artifacts, routing)
-            recovered, _ = validate_rechecks(artifacts, read_manifest(recheck_manifest), originals)
-            history = verified_history(artifacts, routing, recovered)
+            history, recovered, _ = verified_history(
+                artifacts, routing, read_manifest(recheck_manifest), originals, routing_path, recheck_manifest)
             for (_, case), item in history.items():
                 game = Path(case.split("::")[0]).stem.removeprefix("test_").removeprefix("run_")
                 _game(results, game).history.append(f"{safe_name(case)} {describe(item)}")

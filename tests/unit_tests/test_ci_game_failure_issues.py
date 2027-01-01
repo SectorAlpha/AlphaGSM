@@ -99,7 +99,7 @@ def test_collect_counts_a_case_that_passed_its_recheck_as_passed(tmp_path):
     (folder / "exit-code.txt").write_text("0")
     (tmp_path / source / "exit-code.txt").write_text("1")
     routing, manifest = recheck_metadata(tmp_path, source, "tf2")
-    write_index(tmp_path, gi.read_manifest(routing))
+    write_index(tmp_path, gi.read_manifest(routing), routing, manifest)
     results = gi.collect_results(tmp_path, routing, manifest).results
 
     assert (results["tf2"].failures, results["tf2"].passed) == ([], 1)
@@ -377,8 +377,9 @@ def test_a_run_is_complete_only_with_a_full_manifest_and_every_artifact(tmp_path
     write_integration(artifacts, "integration-results-standard-a", [case("warbandserver")])
     write_smoke(artifacts, "smoke-results-standard-s", ["PASSED: tests/smoke_tests/run_warbandserver.sh"])
     routing = routing_for(tmp_path, ["s"], ["a"], selections=True)
-    write_index(artifacts, gi.read_manifest(routing))
-    collection = gi.collect_results(artifacts, routing, recheck_manifest(tmp_path))
+    manifest = recheck_manifest(tmp_path)
+    write_index(artifacts, gi.read_manifest(routing), routing, manifest)
+    collection = gi.collect_results(artifacts, routing, manifest)
 
     assert gi.run_is_complete(artifacts, routing, collection) == (True, "")
     complete, reason = gi.run_is_complete(artifacts, routing_for(tmp_path, ["s"], ["a", "b"]), collection)
@@ -685,8 +686,9 @@ def test_complete_reports_from_both_selected_backends_authorize_recovery(tmp_pat
         rows.append({"label": backend, "runtime_backend": backend,
                      "files": "tests/integration_tests/test_warbandserver.py"})
     routing = selected_routing(tmp_path, rows)
-    write_index(artifacts, gi.read_manifest(routing))
-    collection = gi.collect_results(artifacts, routing, recheck_manifest(tmp_path))
+    manifest = recheck_manifest(tmp_path)
+    write_index(artifacts, gi.read_manifest(routing), routing, manifest)
+    collection = gi.collect_results(artifacts, routing, manifest)
     complete, reason = gi.run_is_complete(artifacts, routing, collection)
     assert complete and not reason
 
@@ -1032,9 +1034,9 @@ def test_indexed_retry_cannot_erase_original_failure_when_history_changes(tmp_pa
     (retry / "recheck-results.xml").write_text(f"<testsuite>{case(game)}</testsuite>")
     (retry / "exit-code.txt").write_text("0")
     routing, manifest = recheck_metadata(tmp_path, source, game)
-    path = write_index(tmp_path, gi.read_manifest(routing))
+    path = write_index(tmp_path, gi.read_manifest(routing), routing, manifest)
     index = gi.json.loads(path.read_text())
-    doc = index["producers"][-1]
+    doc = next(item for item in index["producers"] if item["canonical"] == retry.name)
     row = doc["executions"][0]
     if damage == "runtime":
         row["runtime"]["game_image_id"] = "sha256:" + "7" * 64

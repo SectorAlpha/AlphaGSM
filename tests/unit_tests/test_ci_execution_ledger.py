@@ -38,7 +38,7 @@ def execution(ledger, role="initial", *, attempt=1, outcome="failed", original=N
         "report_file": "recheck-results.xml" if retry else "results.xml",
         "report_sha256": digest, "original_report_sha256": original["report_sha256"] if original else digest,
         "original_execution_id": original["execution_id"] if original else None,
-        "phase": "call", "outcome": outcome, "raw_exit": int(outcome != "passed"),
+        "required_skip": False, "phase": "call", "outcome": outcome, "raw_exit": int(outcome != "passed"),
     }
     row["execution_id"] = ledger.execution_id(row)
     return row
@@ -312,7 +312,15 @@ def test_collector_materializes_only_validated_inherited_reports(ledger, tmp_pat
     first = execution(ledger)
     data = b'<testsuite><testcase classname="tests.integration_tests.test_alpha" name="test_lifecycle"><failure/></testcase></testsuite>'
     first.update(report_sha256=ledger.digest(data), original_report_sha256=ledger.digest(data))
-    producer("ci-routing-manifest", [], {"ci-routing.json": b"{}"}, {})
+    import json
+    from tests.unit_tests.test_ci_summary import context
+    routing = context()["classify-changes"]["outputs"]
+    routing.update(game_test_mode="targeted", has_integration_standard_tests="true",
+                   integration_standard_matrix=json.dumps({"include": [{"label": first["matrix_key"],
+                                                                        "runtime_backend": "docker",
+                                                                        "files": CASE.split("::")[0]}]}))
+    payload = json.dumps({"schema_version": 1, "outputs": routing}).encode()
+    producer("ci-routing-manifest", [], {"ci-routing.json": payload}, {})
     for build in build_jobs:
         job(build)
     refs = dict.fromkeys(["classify-changes", *build_jobs], 1)
@@ -388,5 +396,6 @@ def test_preupload_observations_come_from_checkout_and_actual_job_container(ledg
     monkeypatch.delenv("CI_JOB_CONTAINER_ID")
     assert ledger.job_image_id() is None and len(calls) == 2
     launch.unlink()
-    observed, phase, unknown = ledger.observation(CASE, "passed", None)
+    observed, phase, unknown, marker = ledger.observation(CASE, "passed", None)
+    assert marker is False
     assert observed is None and phase == "call" and unknown["game_image_id"] is None

@@ -35,7 +35,8 @@ def read_report(path: Path) -> dict[str, str]:
     return {pytest_nodeid_from_testcase(case): outcome(case) for case in parse_cases(read_bytes(path))}
 
 
-def summarize(artifacts: Path, job_results: dict, routing: dict, outputs: dict) -> list[str]:
+def summarize(artifacts: Path, job_results: dict, routing: dict, outputs: dict,
+              routing_path: Path, recheck_path: Path) -> list[str]:
     """Return blocking errors; retain initial failures in the printed audit trail."""
     errors = []
     expected_files = set()
@@ -147,12 +148,17 @@ def summarize(artifacts: Path, job_results: dict, routing: dict, outputs: dict) 
     history = {}
     try:
         original_rows = collect_failed_rechecks(artifacts, routing=routing)
-        recovered, recheck_files = validate_rechecks(artifacts, outputs, original_rows)
-        expected_files.update(recheck_files)
         if initial_failures or (artifacts / "ci-index.json").exists() or os.environ.get("CI_EXPECTED_RUN_ID"):
-            history = verified_history(artifacts, routing, recovered)
+            history, recovered, recheck_files = verified_history(
+                artifacts, routing, outputs, original_rows, routing_path, recheck_path)
             for (source, case), item in sorted(history.items()):
                 print(f'{case} [{source}] {describe(item)}')
+                if item["classification"] == "passed-after-retry":
+                    initial_failures.add((source, case))
+                    recovered.add((source, case))
+        else:
+            recovered, recheck_files = validate_rechecks(artifacts, outputs, original_rows)
+        expected_files.update(recheck_files)
     except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
         recovered.clear()
         errors.append(f'Invalid integration recheck evidence: {exc}')
@@ -211,7 +217,8 @@ def main() -> int:
             errors.append(f'Invalid or missing CI evidence: recheck manifest: {exc}')
             rechecks = {}
         if routing is not None:
-            errors.extend(summarize(args.artifacts_dir, job_results, routing, rechecks))
+            errors.extend(summarize(args.artifacts_dir, job_results, routing, rechecks,
+                                    args.routing_manifest, args.recheck_manifest))
     except (KeyError, TypeError, ValueError, OSError, ET.ParseError) as exc:
         errors.append(f'Invalid or missing CI evidence: {exc}')
     for error in errors:

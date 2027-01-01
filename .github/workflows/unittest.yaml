@@ -1084,6 +1084,12 @@ jobs:
     runs-on: ubuntu-24.04
     needs: [unit-test, lint, coverage, build-integration-image, build-java-runtime, build-quake-linux-runtime, build-simple-tcp-runtime, build-steamcmd-linux-runtime, build-wine-proton-runtime]
     env:
+      CI_REF_BUILD_INTEGRATION_IMAGE: ${{ needs.build-integration-image.outputs.producer_attempt }}
+      CI_REF_BUILD_JAVA_RUNTIME: ${{ needs.build-java-runtime.outputs.producer_attempt }}
+      CI_REF_BUILD_QUAKE_LINUX_RUNTIME: ${{ needs.build-quake-linux-runtime.outputs.producer_attempt }}
+      CI_REF_BUILD_SIMPLE_TCP_RUNTIME: ${{ needs.build-simple-tcp-runtime.outputs.producer_attempt }}
+      CI_REF_BUILD_STEAMCMD_LINUX_RUNTIME: ${{ needs.build-steamcmd-linux-runtime.outputs.producer_attempt }}
+      CI_REF_BUILD_WINE_PROTON_RUNTIME: ${{ needs.build-wine-proton-runtime.outputs.producer_attempt }}
       ALPHAGSM_DIAGNOSTICS_DIR: ${{ github.workspace }}/diagnostics
       ALPHAGSM_BACKEND_DOCKER_IMAGE_JAVA: ${{ needs.build-java-runtime.outputs.image }}
       ALPHAGSM_BACKEND_DOCKER_IMAGE_QUAKE_LINUX: ${{ needs.build-quake-linux-runtime.outputs.image }}

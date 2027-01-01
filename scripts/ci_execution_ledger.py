@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 from collections import defaultdict
+from copy import deepcopy
 import hashlib
 import json
 import os
@@ -11,11 +12,13 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from ci_recovery_evidence import (outcome, parse_cases, pytest_nodeid_from_testcase, read_bytes,
-                                  selected_sources, smoke_record, strict_json)
+from ci_recovery_evidence import (eligible_rechecks, outcome, parse_cases, pytest_nodeid_from_testcase, read_bytes,
+                                  read_manifest, routing_rows, selected_sources, smoke_record, strict_json,
+                                  validate_rechecks)
 
 SHA = re.compile("[a-f0-9]{40}")
 HASH = re.compile("[a-f0-9]{64}")
@@ -32,6 +35,11 @@ IDENTITY = ("run_head_sha", "tested_checkout_sha", "workflow_sha", "logical_sour
             "runner_class", "selected_backend", "effective_backend", "runtime")
 KEY = ("run_id", "producer_attempt", "logical_job_key", "matrix_key", "role", "logical_source", "case")
 OBS = Path("ci-observations")
+ROUTING = "ci-routing-manifest"
+COLLECTOR = "ci-rechecks-manifest"
+SMOKE_BUILDS = {"build-quake-linux-runtime", "build-simple-tcp-runtime",
+                "build-steamcmd-linux-runtime", "build-wine-proton-runtime"}
+BUILDS = SMOKE_BUILDS | {"build-integration-image", "build-java-runtime"}
 
 
 def require(condition, message):
@@ -92,6 +100,8 @@ def verify_files(folder, expected):
 def runtime_observed(row):
     runtime = row["runtime"]
     backend = row["effective_backend"]
+    if row.get("required_skip") is not False:
+        return False
     if not all(runtime.get(key) for key in ("os", "architecture", "python_version")):
         return False
     if row["selected_backend"] not in ("auto", backend, "script"):
@@ -118,6 +128,7 @@ def case_history(records, *, run_id, attempt):
     original = None
     slots = set()
     verified = True
+    view = []
     for row in rows:
         number = row["producer_attempt"]
         retry = row["logical_job_key"] == "integration-flake-recheck"
@@ -137,6 +148,13 @@ def case_history(records, *, run_id, attempt):
             require(not retry and row["role"] == "initial" and row["original_execution_id"] is None
                     and row["original_report_sha256"] == row["report_sha256"], "missing original execution")
         else:
+            if not retry and row["role"] == "initial":
+                # The immutable shard describes its own run. Only this history
+                # view links it to an independently validated earlier shard.
+                require(row["original_execution_id"] is None and row["original_report_sha256"] == row["report_sha256"],
+                        "unexpected rerun lineage claim")
+                row = dict(row, role="manual", original_execution_id=original["execution_id"],
+                           original_report_sha256=original["report_sha256"])
             require(row["role"] == ("recheck" if retry and number == original["producer_attempt"] else "manual")
                     and row["original_execution_id"] == original["execution_id"]
                     and row["original_report_sha256"] == original["report_sha256"]
@@ -148,20 +166,24 @@ def case_history(records, *, run_id, attempt):
                         "invalid isolated recheck")
         if not retry:
             original = row
+        view.append(row)
         verified = verified and runtime_observed(row)
     failed = any(row["outcome"] in ("failed", "error") for row in rows)
-    classification = ("skipped" if rows[-1]["outcome"] == "skipped" else "first-pass" if not failed else
-                      "passed-after-retry" if rows[-1]["outcome"] == "passed" else "persistent-failure")
+    if failed:
+        require(rows[-1]["outcome"] != "skipped", "a skipped rerun cannot supersede a failure")
+        classification = "passed-after-retry" if rows[-1]["outcome"] == "passed" else "persistent-failure"
+    else:
+        classification = "skipped" if rows[-1]["outcome"] == "skipped" else "first-pass"
     if classification == "passed-after-retry":
         require(verified and all(row["outcome"] != "error" for row in rows), "unobserved recovery identity")
     return {"classification": classification, "execution_count": len(rows), "verified": verified,
-            "attempt_count": len({row["producer_attempt"] for row in rows}), "executions": rows}
+            "attempt_count": len({row["producer_attempt"] for row in rows}), "executions": view}
 
 
-def observe_phase(folder, case, phase, result):
+def observe_phase(folder, case, phase, result, required_skip=False):
     folder.mkdir(parents=True, exist_ok=True)
     with (folder / (digest(case.encode()) + ".phase")).open("a", encoding="utf-8") as target:
-        target.write(json.dumps([phase, result]) + "\n")
+        target.write(json.dumps([phase, result, required_skip]) + "\n")
 
 
 def observation(case, status, job_image):
@@ -173,13 +195,16 @@ def observation(case, status, job_image):
     launches = lines(".launch")
     launch = launches[0] if launches and all(item == launches[0] for item in launches) else {}
     phases = lines(".phase")
-    relevant = [phase for phase, value in phases if value == ("failed" if status == "error" else status)
+    relevant = [(phase, marker) for phase, value, marker in phases
+                if value == ("failed" if status == "error" else status)
                 and (phase != "call" if status == "error" else phase == "call")]
-    phase = "script" if case.endswith(".sh") else relevant[0] if len(relevant) == 1 else None
+    phase, required_skip = relevant[0] if len(relevant) == 1 else (None, None)
+    if case.endswith(".sh"):
+        phase, required_skip = "script", False
     runtime = {key: launch.get(key) for key in ("family", "game_image_id", "process_adapter",
                                                 "os", "architecture", "python_version")}
     runtime["job_image_id"] = job_image
-    return launch.get("effective_backend"), phase, runtime
+    return launch.get("effective_backend"), phase, runtime, required_skip
 
 
 def report_rows(folder, name):
@@ -233,17 +258,23 @@ def prepare(name):
                                                            text=True).strip(), "workflow_sha": env["CI_WORKFLOW_SHA"]}
     doc = {"schema_version": 1, **base, "canonical": name, "files": {f: digest(read_bytes(Path(f))) for f in files},
            "executions": [], "upstream": {}}
-    if game:
+    if name == COLLECTOR:
+        index = strict_json(read_bytes(Path("artifacts/ci-index.json"), 64 * 1024 * 1024))
+        require(index["run_id"] == base["run_id"] and index["attempt"] <= attempt, "wrong collector input run")
+        doc["inputs"] = index["selected"]
+    if game or name == "backend-integration-results-linux":
         doc["upstream"] = {key.removeprefix("CI_REF_").lower().replace("_", "-"): int(value)
                            for key, value in env.items() if key.startswith("CI_REF_") and value}
+    if game:
         report = files[0]
         smoke = game[1] == "smoke"
         image = "inapplicable" if smoke else job_image_id()
         exits = strict_json(read_bytes(OBS / "smoke-exits.json")) if smoke else {}
         for case, status in report_rows(Path("."), report):
-            effective, phase, runtime = observation(case, status, image)
+            effective, phase, runtime, required_skip = observation(case, status, image)
             row = {**base, "logical_source": source, "case": case, "selected_backend": env["CI_BACKEND"],
                    "effective_backend": effective, "runner_class": game[2], "runtime": runtime, "phase": phase,
+                   "required_skip": required_skip,
                    "outcome": status, "raw_exit": exits[case] if smoke else int(read_bytes(Path("exit-code.txt"), 32)),
                    "report_file": report, "report_sha256": doc["files"][report],
                    "original_report_sha256": env["CI_ORIGINAL_DIGEST"] if retry else doc["files"][report],
@@ -365,7 +396,7 @@ def checked_rows(doc, folder):
                 "exit disagrees with report")
     for row, (case, status) in zip(rows, cases):
         require(all(row[key] == doc[key] for key in (*KEY[:4], *IDENTITY[:3]))
-                and (row["role"] == doc["role"] or row["role"] == "manual" and not retry)
+                and row["role"] == doc["role"]
                 and row["case"] == case and row["outcome"] == status and row["logical_source"] == source
                 and row["runner_class"] == game[2] and row["report_file"] == files[0]
                 and row["matrix_key"] == (retry_key(source, case) if retry else game[3])
@@ -377,23 +408,26 @@ def checked_rows(doc, folder):
 
 
 def selected_documents(docs):
-    """Keep one actual producer per logical job/matrix, retaining previous records separately."""
+    """Select immutable producer records. Never rewrite a producer's claims."""
     selected = {}
     for doc in sorted(docs, key=lambda item: item["producer_attempt"]):
-        if RETRY.fullmatch(doc["canonical"]):
+        name = doc["canonical"]
+        retry = RETRY.fullmatch(name)
+        if retry:
             require(len(doc["executions"]) == 1, "invalid isolated execution inventory")
+        for row in doc["executions"]:
+            require(row["execution_id"] == execution_id(row) and row["role"] == doc["role"],
+                    "changed execution ID or role")
+            if not retry:
+                require(row["role"] == "initial" and row["original_execution_id"] is None
+                        and row["original_report_sha256"] == row["report_sha256"], "invalid raw shard claims")
         key = (doc["logical_job_key"], doc["matrix_key"])
         if key in selected:
             prior = selected[key]
             require(prior["producer_attempt"] < doc["producer_attempt"], "duplicate producer")
-            if GAME.fullmatch(doc["canonical"]):
-                previous = {row["case"]: row for row in prior["executions"]}
-                require(set(previous) == {row["case"] for row in doc["executions"]}, "changed rerun inventory")
-                for row in doc["executions"]:
-                    original = previous[row["case"]]
-                    row.update(role="manual", original_execution_id=original["execution_id"],
-                               original_report_sha256=original["report_sha256"])
-                    row["execution_id"] = execution_id(row)
+            if GAME.fullmatch(name):
+                require({row["case"] for row in prior["executions"]} == {row["case"] for row in doc["executions"]},
+                        "changed rerun inventory")
         selected[key] = doc
     originals = {row["execution_id"] for doc in selected.values() if GAME.fullmatch(doc["canonical"])
                  for row in doc["executions"]}
@@ -412,107 +446,64 @@ def producer_references(selected):
     return refs
 
 
-def materialize(inv, docs, raw, destination, metadata, collector=False):
-    """Bind both uploads, then reconstruct canonical report directories without sidecars."""
-    run_id, attempt = inv["run_id"], inv["attempt"]
-    artifacts = inv["artifacts"]
-    def relevant(name):
-        return name.startswith("integration-results-") if collector else "-results-" in name
-
-    actual = {item["name"] for item in artifacts if relevant(item["name"])}
-    require(actual == {path.name for path in raw.iterdir()}, "raw artifact inventory mismatch")
-    # The collector runs concurrently with native jobs. Its own result and
-    # routing producers are required below, independently of native uploads.
-    if not collector:
-        require(set(docs) == {a["name"] for a in artifacts if a["name"].startswith("ci-meta-")},
-                "missing or unexpected producer metadata")
-    producers = []
-    by_job = set()
-    for key, doc in docs.items():
-        name = doc["canonical"]
-        if not relevant(name) and name not in (["ci-routing-manifest"] if collector else ["ci-routing-manifest", "ci-rechecks-manifest"]):
-            continue
-        number = doc["producer_attempt"]
-        expected_job, expected_files = contract(name)
-        require(doc["logical_job_key"] == expected_job and set(doc["files"]) == set(expected_files)
-                and doc["job_id"] is None and type(number) is int, "invalid producer document")
-        require(doc["run_id"] == run_id and 0 < number <= attempt and doc["run_head_sha"] == inv["run_head_sha"]
-                and all(SHA.fullmatch(doc[field]) for field in IDENTITY[:3]), "wrong producer source")
-        job = checked_job(inv, job_name(doc), number)
-        require(job["job_id"] not in by_job and job["conclusion"] in ("success", "failure"),
-                "incomplete or duplicate producer job")
-        by_job.add(job["job_id"])
-        doc["job_id"] = job["job_id"]
-        for row in doc["executions"]:
-            require(row["job_id"] in (None, job["job_id"]), "wrong producer job ID")
-            row["job_id"] = job["job_id"]
-        for upstream, ref in doc["upstream"].items():
-            require(type(ref) is int and 0 < ref <= number
-                    and checked_job(inv, upstream, ref, number)["conclusion"] == "success", "invalid upstream reference")
-        if GAME.fullmatch(name) or RETRY.fullmatch(name):
-            refs = {"build-quake-linux-runtime", "build-simple-tcp-runtime", "build-steamcmd-linux-runtime",
-                    "build-wine-proton-runtime"}
-            if not name.startswith("smoke-"):
-                refs.update(("build-java-runtime", "build-integration-image"))
-            refs.add("collect-integration-rechecks" if RETRY.fullmatch(name) else "classify-changes")
-            require(set(doc["upstream"]) == refs, "missing image or routing reference")
-        physical = physical_name(doc, "result")
-        doc["result_artifact"] = bind_artifact(physical, artifacts, run_id=run_id)
-        doc["metadata_artifact"] = bind_artifact(key, artifacts, run_id=run_id)
-        if relevant(name):
-            actual.remove(physical)
-            checked_rows(doc, raw / physical)
-        producers.append(doc)
-    require(not actual, "unindexed report artifact")
-    for job in inv["jobs"]:
-        label = job["name"].split(" / ")[-1]
-        if (label.startswith(("integration-test-standard (", "integration-test-heavy ("))
-                or not collector and label.startswith(("smoke-test-standard (", "smoke-test-heavy (", "integration-recheck ("))):
-            require(job["job_id"] in by_job, "missing historical producer")
-    selected = selected_documents(producers)
-    for doc in selected:
-        name = doc["canonical"]
-        require(doc["producer_attempt"] == latest_attempt(inv, job_name(doc), attempt), "stale producer")
-        if name in FIXED:
-            require(checked_job(inv, job_name(doc), doc["producer_attempt"])["conclusion"] == "success",
-                    "required producer failed")
-        if relevant(name):
-            shutil.copytree(raw / doc["result_artifact"]["name"], destination / name)
-        else:
-            require(doc["role"] == "initial" and doc["matrix_key"] == "single" and not doc["executions"],
-                    "invalid manifest producer")
-            for filename, checksum in doc["files"].items():
-                require(filename in contract(name)[1] and digest(read_bytes(metadata / filename)) == checksum,
-                        "manifest digest changed")
-    required = {"ci-routing-manifest"} if collector else {"ci-routing-manifest", "ci-rechecks-manifest"}
-    require(required <= {doc["canonical"] for doc in selected}, "missing manifest producer")
-    # Job outcomes survive even when release binary retention expires. The
-    # snapshot makes no claim about historical binary payload availability.
-    return {"schema_version": 1, "run_id": run_id, "attempt": attempt, "run_head_sha": inv["run_head_sha"],
-            "producers": producers, "selected": producer_references(selected), "jobs": inv["jobs"]}
+def dependencies(name):
+    if name == "backend-integration-results-linux":
+        return BUILDS
+    if RETRY.fullmatch(name):
+        return BUILDS | {"collect-integration-rechecks"}
+    if GAME.fullmatch(name):
+        return (SMOKE_BUILDS if name.startswith("smoke-") else BUILDS) | {"classify-changes"}
+    return set()
 
 
-def histories(artifacts, routing, index_path=None):
-    """Revalidate the index against canonical reports immediately before positive credit."""
-    index = strict_json(read_bytes(index_path or artifacts / "ci-index.json", 64 * 1024 * 1024))
+def collector_inputs(docs):
+    return producer_references([doc for doc in docs if doc["canonical"] == ROUTING
+                                or doc["canonical"].startswith("integration-results-")])
+
+
+def validate_graph(index, manifests):
+    """Validate REST jobs, image producers and the collector's exact consumed set on every read."""
+    collecting = COLLECTOR not in manifests
     require(type(index["schema_version"]) is int and index["schema_version"] == 1
             and type(index["run_id"]) is int and index["run_id"] > 0
             and type(index["attempt"]) is int and index["attempt"] > 0
             and SHA.fullmatch(index["run_head_sha"] or ""), "invalid execution index")
     expected = os.environ.get("SOURCE_RUN_ID") or os.environ.get("CI_EXPECTED_RUN_ID")
     require(not expected or str(index["run_id"]) == expected, "wrong indexed run")
-    producers = index["producers"]
-    selected = selected_documents(producers)
+    jobs = index["jobs"]
+    require(len({job["job_id"] for job in jobs}) == len(jobs)
+            and all(job["run_id"] == index["run_id"] and type(job["job_id"]) is int and job["job_id"] > 0
+                    and type(job["producer_attempt"]) is int and 0 < job["producer_attempt"] <= index["attempt"]
+                    for job in jobs), "wrong or duplicate job identity")
+    docs = index["producers"]
+    selected = selected_documents(docs)
     require(index["selected"] == producer_references(selected), "missing or changed producer reference")
-    sources = selected_sources(routing)
-    grouped = defaultdict(list)
-    by_name = {}
+    bound_jobs = set()
     ids = set()
-    for doc in producers:
+    for doc in docs:
+        name = doc["canonical"]
+        expected_job, files = contract(name)
+        number = doc["producer_attempt"]
         require(type(doc["schema_version"]) is int and doc["schema_version"] == 1
                 and doc["run_id"] == index["run_id"] and doc["run_head_sha"] == index["run_head_sha"]
-                and type(doc["producer_attempt"]) is int and 0 < doc["producer_attempt"] <= index["attempt"],
-                "wrong index source")
+                and type(number) is int and 0 < number <= index["attempt"]
+                and all(SHA.fullmatch(doc[field] or "") for field in IDENTITY[:3])
+                and doc["logical_job_key"] == expected_job and set(doc["files"]) == set(files)
+                and all(HASH.fullmatch(checksum) for checksum in doc["files"].values()), "wrong index source")
+        job = checked_job(index, job_name(doc), number)
+        require(job["job_id"] == doc["job_id"] and doc["job_id"] not in bound_jobs
+                and job["conclusion"] in ("success", "failure"), "incomplete or duplicate producer job")
+        bound_jobs.add(doc["job_id"])
+        require(set(doc["upstream"]) == dependencies(name), "missing image, collector or routing reference")
+        for upstream, ref in doc["upstream"].items():
+            require(type(ref) is int and 0 < ref <= number
+                    and checked_job(index, upstream, ref, number)["conclusion"] == "success", "invalid upstream reference")
+        if name in FIXED:
+            require(doc["role"] == "initial" and doc["matrix_key"] == "single" and not doc["executions"],
+                    "invalid fixed producer")
+        if name == COLLECTOR:
+            consumed = selected_documents([d for d in docs if d["producer_attempt"] <= number])
+            require(doc["inputs"] == collector_inputs(consumed), "wrong collector input producers")
         for kind in ("result", "metadata"):
             artifact = doc[kind + "_artifact"]
             require(artifact["name"] == physical_name(doc, kind) and IMAGE.fullmatch(artifact["digest"])
@@ -520,8 +511,114 @@ def histories(artifacts, routing, index_path=None):
                     "invalid indexed artifact")
             ids.add(artifact["id"])
         for row in doc["executions"]:
-            require(row["job_id"] == doc["job_id"] and row["producer_attempt"] == doc["producer_attempt"]
-                    and row["report_sha256"] == doc["files"][row["report_file"]], "wrong historical report binding")
+            source = RETRY.fullmatch(name)
+            logical = source[1] if source else name
+            game = GAME.fullmatch(logical)
+            require(game and row["job_id"] == doc["job_id"]
+                    and all(row[key] == doc[key] for key in (*KEY[:5], *IDENTITY[:3]))
+                    and row["logical_source"] == logical and row["runner_class"] == game[2]
+                    and row["matrix_key"] == (retry_key(logical, row["case"]) if source else game[3])
+                    and row["report_file"] == files[0] and row["report_sha256"] == doc["files"][files[0]],
+                    "wrong historical report binding")
+    for job in jobs:
+        label = job["name"].split(" / ")[-1]
+        if (label.startswith(("integration-test-standard (", "integration-test-heavy ("))
+                or not collecting and label.startswith(("smoke-test-standard (", "smoke-test-heavy (", "integration-recheck ("))):
+            require(job["job_id"] in bound_jobs, "missing historical producer")
+    require(set(manifests) <= set(index["selected"]), "missing manifest producer")
+    for doc in selected:
+        name = doc["canonical"]
+        job = checked_job(index, job_name(doc), doc["producer_attempt"], index["attempt"])
+        if name in FIXED:
+            require(job["conclusion"] == "success", "required producer failed")
+        if name in manifests:
+            require(digest(read_bytes(manifests[name])) == doc["files"][FIXED[name][1][0]], "manifest digest changed")
+        if name == COLLECTOR:
+            require(doc["inputs"] == collector_inputs(selected), "collector did not select current input producers")
+    return selected
+
+
+def materialize(inv, docs, raw, destination, metadata, collector=False):
+    """Verify uploads in isolation. Promote the entire validated tree atomically."""
+    def relevant(name):
+        return name.startswith("integration-results-") if collector else "-results-" in name
+
+    manifests = {ROUTING: metadata / "ci-routing.json"}
+    if not collector:
+        manifests[COLLECTOR] = metadata / "ci-rechecks.json"
+    artifacts = inv["artifacts"]
+    actual = {item["name"] for item in artifacts if relevant(item["name"])}
+    require(actual == {path.name for path in raw.iterdir()}, "raw artifact inventory mismatch")
+    if not collector:
+        require(set(docs) == {a["name"] for a in artifacts if a["name"].startswith("ci-meta-")},
+                "missing or unexpected producer metadata")
+    producers = []
+    for key, supplied in docs.items():
+        name = supplied["canonical"]
+        if not relevant(name) and name not in manifests:
+            continue
+        doc = deepcopy(supplied)
+        require(doc["job_id"] is None, "unexpected pre-upload job ID")
+        job = checked_job(inv, job_name(doc), doc["producer_attempt"])
+        doc["job_id"] = job["job_id"]
+        for row in doc["executions"]:
+            require(row["job_id"] in (None, job["job_id"]), "wrong producer job ID")
+            row["job_id"] = job["job_id"]
+        physical = physical_name(doc, "result")
+        doc["result_artifact"] = bind_artifact(physical, artifacts, run_id=inv["run_id"])
+        doc["metadata_artifact"] = bind_artifact(key, artifacts, run_id=inv["run_id"])
+        if relevant(name):
+            actual.remove(physical)
+            checked_rows(doc, raw / physical)
+        producers.append(doc)
+    require(not actual, "unindexed report artifact")
+    index = {key: inv[key] for key in ("run_id", "attempt", "run_head_sha", "jobs")}
+    index.update(schema_version=1, producers=producers, selected=producer_references(selected_documents(producers)))
+    selected = validate_graph(index, manifests)
+    with tempfile.TemporaryDirectory(dir=destination.parent) as temporary:
+        stage = Path(temporary) / "artifacts"
+        stage.mkdir()
+        for doc in selected:
+            if relevant(doc["canonical"]):
+                shutil.copytree(raw / doc["result_artifact"]["name"], stage / doc["canonical"])
+        (stage / "ci-index.json").write_text(json.dumps(index, separators=(",", ":")))
+        validate_staged_reports(stage, manifests)
+        stage.replace(destination)
+    return index
+
+
+def validate_staged_reports(stage, manifests):
+    """Check routed inventories and recovery eligibility before any pass becomes visible."""
+    from collect_integration_rechecks import collect_failed_rechecks
+    routing = read_manifest(manifests[ROUTING])
+    original = collect_failed_rechecks(stage, routing)
+    records = histories(stage, routing, manifests[ROUTING], manifests.get(COLLECTOR))
+    if COLLECTOR not in manifests:
+        return
+    validate_rechecks(stage, read_manifest(manifests[COLLECTOR]), eligible_rechecks(original, records))
+    smoke = set()
+    for runner in ("standard", "heavy"):
+        for row in routing_rows(routing, "smoke_" + runner):
+            name = f'smoke-results-{runner}-{row["label"]}'
+            require(GAME.fullmatch(name) and name not in smoke, "invalid smoke selection")
+            smoke.add(name)
+            scripts = [case for case, _ in report_rows(stage / name, "smoke-results.txt")]
+            require(sorted(scripts) == sorted(row["scripts"].split()), "incorrect smoke inventory")
+    require(smoke == {path.name for path in stage.glob("smoke-results-*")}, "unexpected smoke results")
+
+
+def histories(artifacts, routing, routing_path, recheck_path=None):
+    """Revalidate the index against canonical reports immediately before positive credit."""
+    index = strict_json(read_bytes(artifacts / "ci-index.json", 64 * 1024 * 1024))
+    manifests = {ROUTING: routing_path}
+    if recheck_path is not None:
+        manifests[COLLECTOR] = recheck_path
+    selected = validate_graph(index, manifests)
+    sources = selected_sources(routing)
+    grouped = defaultdict(list)
+    by_name = {}
+    for doc in index["producers"]:
+        for row in doc["executions"]:
             grouped[row["logical_source"], row["case"]].append(row)
     for doc in selected:
         name = doc["canonical"]
@@ -549,6 +646,32 @@ def describe(history):
                       for row in history["executions"])
     return (f'{history["classification"]} ({history["execution_count"]} executions, '
             f'{history["attempt_count"]} workflow attempts) [{trail}]')
+
+
+def retain_triage_reports(raw, destination):
+    """Prefer the earliest readable failure per source. Never issue an index or copy a retry."""
+    candidates = {}
+    for path in raw.iterdir():
+        match = re.fullmatch(r"(.+)-r[0-9]+-a([0-9]+)-[0-9a-f]{32}", path.name)
+        name, number = (match[1], int(match[2])) if match else (path.name, 0)
+        if not (GAME.fullmatch(name) or name in FIXED and "-results-" in name):
+            continue
+        files = contract(name)[1]
+        if not path.is_dir() or path.is_symlink():
+            continue
+        try:
+            failed = any(status in ("failed", "error") for _, status in report_rows(path, files[0]))
+        except (OSError, ValueError, TypeError):
+            continue
+        rank = (not failed, number, path.name)
+        if name not in candidates or rank < candidates[name][0]:
+            candidates[name] = rank, path
+    for name, (_, folder) in candidates.items():
+        for filename in contract(name)[1]:
+            original = folder / filename
+            if original.is_file() and not original.is_symlink():
+                (destination / name).mkdir(exist_ok=True)
+                shutil.copyfile(original, destination / name / filename)
 
 
 def main():
@@ -590,18 +713,10 @@ def main():
         raw.mkdir(exist_ok=True)
         try:
             inv = strict_json(read_bytes(Path("ci-inventory.json"), 64 * 1024 * 1024))
-            index = materialize(inv, read_documents(Path("ci-producers")), raw, target, Path("ci-metadata"), args.collector)
-            (target / "ci-index.json").write_text(json.dumps(index, separators=(",", ":")))
+            materialize(inv, read_documents(Path("ci-producers")), raw, target, Path("ci-metadata"), args.collector)
         except (KeyError, ValueError, TypeError, OSError, AttributeError) as exc:
             # Preserve originals for triage even if the ledger is incomplete. No index means no recovery.
-            for path in sorted(raw.iterdir()):
-                name = re.sub(r"-r[0-9]+-a[0-9]+-[0-9a-f]{32}$", "", path.name)
-                if (GAME.fullmatch(name) or name in FIXED) and not (target / name).exists():
-                    for filename in contract(name)[1]:
-                        original = path / filename
-                        if original.is_file() and not original.is_symlink():
-                            (target / name).mkdir(exist_ok=True)
-                            shutil.copyfile(original, target / name / filename)
+            retain_triage_reports(raw, target)
             print(f"Incomplete execution evidence ({type(exc).__name__}). Retaining originals for triage.",
                   file=sys.stderr)
             if args.collector:

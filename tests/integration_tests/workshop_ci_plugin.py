@@ -23,6 +23,7 @@ def pytest_runtest_makereport(item, call):
     if relative not in WORKSHOP_TEST_FILES:
         return
     report.sections.append(("Original Workshop skip", str(report.longrepr)))
+    report.required_workshop_skip = True
     report.outcome = "failed"
     report.longrepr = (
         f"Required anonymous Workshop CI case skipped during {report.when}: {report.nodeid}. "
@@ -37,4 +38,5 @@ def pytest_runtest_logreport(report):
     directory = os.environ.get("ALPHAGSM_CI_OBSERVATIONS")
     if directory and os.environ.get("GITHUB_ACTIONS") == "true":
         from scripts.ci_execution_ledger import observe_phase
-        observe_phase(Path(directory), report.nodeid, report.when, report.outcome)
+        observe_phase(Path(directory), report.nodeid, report.when, report.outcome,
+                      getattr(report, "required_workshop_skip", False))

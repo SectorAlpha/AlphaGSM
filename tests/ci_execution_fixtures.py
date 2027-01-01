@@ -4,7 +4,7 @@ import json
 from scripts import ci_execution_ledger as ledger
 
 
-def write_index(root, routing):
+def game_index(root, routing):
     sources = ledger.selected_sources(routing)
     index = {"schema_version": 1, "run_id": 102, "attempt": 1, "run_head_sha": "a" * 40, "producers": []}
     originals = {}
@@ -26,6 +26,7 @@ def write_index(root, routing):
                 "role": "recheck" if retry else "initial", "run_head_sha": "a" * 40,
                 "tested_checkout_sha": "b" * 40, "workflow_sha": "c" * 40}
         doc = {**base, "canonical": name, "schema_version": 1, "executions": [],
+               "upstream": dict.fromkeys(ledger.dependencies(name), 1),
                "files": {f: ledger.digest((folder / f).read_bytes()) for f in files}}
         for number, kind in enumerate(("result", "metadata")):
             doc[kind + "_artifact"] = {"name": ledger.physical_name(doc, kind), "id": offset + number,
@@ -33,7 +34,7 @@ def write_index(root, routing):
         for case, status in cases:
             original = originals.get((source, case))
             row = {**base, "case": case, "logical_source": source, "selected_backend": selection,
-                   "effective_backend": backend, "runner_class": match[2], "phase": "script" if smoke else "call",
+                   "required_skip": False, "effective_backend": backend, "runner_class": match[2], "phase": "script" if smoke else "call",
                    "runtime": {"family": "java" if backend == "docker" else None,
                                "process_adapter": "screen" if backend == "process" else None,
                                "game_image_id": "inapplicable" if backend == "process" else "sha256:" + "2" * 64,
@@ -48,6 +49,33 @@ def write_index(root, routing):
             if not retry:
                 originals[source, case] = row
         index["producers"].append(doc)
+    return index
+
+
+def job_record(doc):
+    return {"name": ledger.job_name(doc), "run_id": 102, "job_id": doc["job_id"],
+            "conclusion": "success", "producer_attempt": doc["producer_attempt"]}
+
+
+def write_index(root, routing, routing_path, recheck_path=None):
+    index = game_index(root, routing)
+    index["jobs"] = [{"name": name, "run_id": 102, "producer_attempt": 1, "job_id": number,
+                      "conclusion": "success"} for number, name in enumerate(sorted(ledger.BUILDS), 30)]
+    for number, (name, path) in enumerate(((ledger.ROUTING, routing_path), (ledger.COLLECTOR, recheck_path)), 9000):
+        if path is None:
+            continue
+        job, files = ledger.contract(name)
+        doc = {"schema_version": 1, "run_id": 102, "producer_attempt": 1, "job_id": number,
+               "run_head_sha": "a" * 40, "tested_checkout_sha": "b" * 40, "workflow_sha": "c" * 40,
+               "canonical": name, "logical_job_key": job, "matrix_key": "single", "role": "initial",
+               "upstream": {}, "executions": [], "files": {files[0]: ledger.digest(path.read_bytes())}}
+        for offset, kind in enumerate(("result", "metadata")):
+            doc[kind + "_artifact"] = {"name": ledger.physical_name(doc, kind), "id": number * 2 + offset,
+                                      "digest": "sha256:" + "4" * 64}
+        if name == ledger.COLLECTOR:
+            doc["inputs"] = ledger.collector_inputs(index["producers"])
+        index["producers"].append(doc)
+    index["jobs"].extend(job_record(doc) for doc in index["producers"])
     index["selected"] = ledger.producer_references(index["producers"])
     path = root / "ci-index.json"
     path.write_text(json.dumps(index))
