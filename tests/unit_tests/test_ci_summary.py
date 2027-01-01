@@ -452,3 +452,33 @@ def test_unreadable_recheck_manifest_retains_original_failure_and_job_diagnostic
     assert "collect-integration-rechecks: expected success, got failure" in result.stdout
     assert f"FAILED tests/integration_tests/test_alpha.py::test_lifecycle [{source}] (initial failure retained)" in result.stdout
     assert "0 recovered by one recheck" in result.stdout
+
+
+@pytest.mark.parametrize("lint_result", ["success", "failure"])
+def test_unindexed_recheck_retains_original_failure_and_job_diagnostics(tmp_path, lint_result):
+    """A matching Task 1 report pair alone cannot prove where the retry ran."""
+    needs = context()
+    backend(tmp_path)
+    source = select_integration(needs)
+    report(tmp_path, source, content="<testsuite>" + CASE.format("<failure/>") + "</testsuite>")
+    report(tmp_path, source, "exit-code.txt", "1")
+    retry = f"integration-recheck-results-{source}-0"
+    report(tmp_path, retry, "recheck-results.xml")
+    report(tmp_path, retry, "exit-code.txt", "0")
+    row = {
+        "source_artifact": source, "nodeid": "tests/integration_tests/test_alpha.py::test_lifecycle",
+        "runtime_backend": "process", "runner_class": "standard",
+        "original_report_sha256": hashlib.sha256((tmp_path / source / "results.xml").read_bytes()).hexdigest(),
+    }
+    needs["collect-integration-rechecks"]["outputs"] = {
+        "has_rechecks": "true", "matrix": json.dumps({"include": [row]})}
+    needs["integration-flake-recheck"]["result"] = "success"
+    needs["lint"]["result"] = lint_result
+
+    result = file_gate(tmp_path, needs, *manifests(tmp_path, needs))
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert f"FAILED {row['nodeid']} [{source}] (initial failure retained)" in result.stdout
+    assert "FLAKY RECOVERED" not in result.stdout
+    if lint_result == "failure":
+        assert "lint: expected success, got failure" in result.stdout

@@ -989,3 +989,28 @@ def test_unselected_whitespace_in_smoke_script_blocks_weekly_closure(tmp_path, s
     artifacts, routing = passing_routed_game(tmp_path, script)
 
     assert_no_destructive_plan(artifacts, routing, gi.collect_results(artifacts, routing, recheck_manifest(tmp_path)))
+
+
+@pytest.mark.parametrize("rechecked", [False, True])
+def test_unindexed_reports_are_triage_only_even_with_complete_manifests(tmp_path, rechecked):
+    game = "warbandserver"
+    source = "integration-results-standard-batch-1-of-1-docker"
+    write_integration(tmp_path, source, [case(game, message=QUERY if rechecked else None)])
+    routing, manifest = recheck_metadata(tmp_path, source, game)
+    if rechecked:
+        retry = tmp_path / f"integration-recheck-results-{source}-0"
+        retry.mkdir()
+        (retry / "recheck-results.xml").write_text(f"<testsuite>{case(game)}</testsuite>")
+        (retry / "exit-code.txt").write_text("0")
+    else:
+        manifest = recheck_manifest(tmp_path)
+
+    collection = gi.collect_results(tmp_path, routing, manifest)
+
+    result = collection.results[game]
+    if rechecked:
+        assert result.failures and result.passed == 0
+        assert result.failures[0].message == QUERY.replace("\n", " ")
+    else:
+        assert result.passed == 1
+    assert_no_destructive_plan(tmp_path, routing, collection)
