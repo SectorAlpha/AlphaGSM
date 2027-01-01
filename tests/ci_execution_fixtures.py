@@ -1,0 +1,53 @@
+"""Report-bound synthetic Actions records for gate and weekly reporter tests."""
+import json
+
+from scripts import ci_execution_ledger as ledger
+
+
+def write_index(root, routing):
+    sources = ledger.selected_sources(routing)
+    index = {"schema_version": 1, "run_id": 102, "attempt": 1, "run_head_sha": "a" * 40, "producers": []}
+    originals = {}
+    for folder in sorted(root.iterdir(), key=lambda path: (bool(ledger.RETRY.fullmatch(path.name)), path.name)):
+        name = folder.name
+        retry = ledger.RETRY.fullmatch(name)
+        source = retry[1] if retry else name
+        match = ledger.GAME.fullmatch(source)
+        if not match:
+            continue
+        job, files = ledger.contract(name)
+        smoke = match[1] == "smoke"
+        selection = sources[source][1] if not smoke else "auto"
+        backend = "process" if selection == "auto" else selection
+        cases = list(ledger.report_rows(folder, files[0]))
+        offset = len(index["producers"]) * 2 + 1
+        base = {"run_id": 102, "producer_attempt": 1, "logical_job_key": job, "job_id": 1000 + offset,
+                "matrix_key": ledger.digest(cases[0][0].encode()) if retry else match[3],
+                "role": "recheck" if retry else "initial", "run_head_sha": "a" * 40,
+                "tested_checkout_sha": "b" * 40, "workflow_sha": "c" * 40}
+        doc = {**base, "canonical": name, "schema_version": 1, "executions": [],
+               "files": {f: ledger.digest((folder / f).read_bytes()) for f in files}}
+        for number, kind in enumerate(("result", "metadata")):
+            doc[kind + "_artifact"] = {"name": ledger.physical_name(doc, kind), "id": offset + number,
+                                      "digest": "sha256:" + "1" * 64}
+        for case, status in cases:
+            original = originals.get((source, case))
+            row = {**base, "case": case, "logical_source": source, "selected_backend": selection,
+                   "effective_backend": backend, "runner_class": match[2], "phase": "script" if smoke else "call",
+                   "runtime": {"family": "java" if backend == "docker" else None,
+                               "process_adapter": "screen" if backend == "process" else None,
+                               "game_image_id": "inapplicable" if backend == "process" else "sha256:" + "2" * 64,
+                               "job_image_id": "inapplicable" if smoke else "sha256:" + "3" * 64,
+                               "os": "Linux", "architecture": "x86_64", "python_version": "3.10.5"},
+                   "outcome": status, "raw_exit": 0 if smoke else int((folder / files[1]).read_text()),
+                   "report_file": files[0], "report_sha256": doc["files"][files[0]],
+                   "original_report_sha256": original["report_sha256"] if retry else doc["files"][files[0]],
+                   "original_execution_id": original["execution_id"] if retry else None}
+            row["execution_id"] = ledger.execution_id(row)
+            doc["executions"].append(row)
+            if not retry:
+                originals[source, case] = row
+        index["producers"].append(doc)
+    path = root / "ci-index.json"
+    path.write_text(json.dumps(index))
+    return path

@@ -10,6 +10,7 @@ import sys
 
 import pytest
 
+from tests.ci_execution_fixtures import write_index
 from tests.helpers import REPO_ROOT
 
 
@@ -249,6 +250,8 @@ def test_one_matching_recheck_can_recover_initial_failure(tmp_path, recheck):
                    '1' if recheck in ('nonzero-exit', 'fail') else '0')
         if recheck == 'duplicate':
             report(tmp_path, 'integration-recheck-results-' + source + '-1', 'recheck-results.xml')
+    if recheck == 'pass':
+        write_index(tmp_path, needs['classify-changes']['outputs'])
     result = gate(tmp_path, needs)
     assert result.returncode == (0 if recheck == 'pass' else 1), result.stdout + result.stderr
     if recheck == 'pass':
@@ -379,6 +382,7 @@ def scheduled_context(root):
     needs['collect-integration-rechecks']['outputs'] = {
         'matrix': json.dumps({'include': rows}), 'has_rechecks': 'true'}
     needs['integration-flake-recheck']['result'] = 'success'
+    write_index(root, needs['classify-changes']['outputs'])
     return needs, artifact
 
 

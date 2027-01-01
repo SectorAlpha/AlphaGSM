@@ -193,3 +193,78 @@ def test_rerunning_a_whole_shard_adds_one_execution_for_each_case(ledger):
         history = ledger.case_history([first, manual], run_id=102, attempt=2)
         assert history["execution_count"] == history["attempt_count"] == 2
         assert history["classification"] == ("passed-after-retry" if index == 4 else "first-pass")
+
+
+@pytest.mark.parametrize("layout", ["flat", "multiple"])
+def test_metadata_single_flat_and_multiple_directories_do_not_collide(ledger, tmp_path, layout):
+    import json
+
+    for number in range(1, 2 if layout == "flat" else 3):
+        doc = {**execution(ledger, attempt=number), "schema_version": 1}
+        name = ledger.physical_name(doc, "metadata")
+        folder = tmp_path if layout == "flat" else tmp_path / name
+        folder.mkdir(exist_ok=True)
+        (folder / (name + ".json")).write_text(json.dumps(doc))
+    docs = ledger.read_documents(tmp_path)
+    assert sorted(doc["producer_attempt"] for doc in docs.values()) == ([1] if layout == "flat" else [1, 2])
+    if layout == "multiple":
+        (tmp_path / (name + ".json")).write_text(json.dumps(doc))
+        with pytest.raises(ValueError):
+            ledger.read_documents(tmp_path)
+
+
+def test_inventory_pages_and_attempt_jobs_use_the_source_run(ledger):
+    def fake_get(path):
+        if not path:
+            return {"id": 102, "head_sha": "1" * 40, "run_attempt": 2}
+        if path.startswith("/attempts/"):
+            attempt = int(path.split("/")[2])
+            return {"total_count": 1, "jobs": [{"id": 72 + attempt, "run_attempt": attempt, "run_id": 102,
+                                                "name": "summarize-tests", "conclusion": "success"}]}
+        assert path.startswith("/artifacts?")
+        return {"total_count": 2, "artifacts": [{"id": int(path.split("=")[-1])}]}
+
+    inv = ledger.fetch_inventory(102, fake_get)
+    assert [job["job_id"] for job in inv["jobs"]] == [73, 74]
+    assert [artifact["id"] for artifact in inv["artifacts"]] == [1, 2]
+
+
+def test_launch_observer_uses_only_formatted_image_id_and_never_leaks_inputs(monkeypatch, tmp_path):
+    import json
+    from types import SimpleNamespace
+
+    observer = load_module_from_repo("ci_observer", "src/server/ci_observation.py")
+    monkeypatch.setenv("PYTEST_CURRENT_TEST", CASE + " (call)")
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("ALPHAGSM_CI_OBSERVATIONS", str(tmp_path))
+    monkeypatch.setenv("PRIVATE_SETTING", "secret-value")
+    calls = []
+
+    def inspect(command, **kwargs):
+        calls.append((command, kwargs))
+        return SimpleNamespace(stdout=IMAGE + "\n")
+
+    monkeypatch.setattr(observer.subprocess, "run", inspect)
+    observer.observe_launch(container="private-server-name", family="java")
+    assert calls[0][0] == ["docker", "inspect", "--type", "container", "--format", "{{.Image}}", "private-server-name"]
+    path, = tmp_path.iterdir()
+    assert json.loads(path.read_text()) == {"family": "java", "effective_backend": "docker",
+                                           "game_image_id": IMAGE, "process_adapter": None}
+    assert "private-server-name" not in path.read_text() and "secret-value" not in path.read_text()
+    monkeypatch.delenv("ALPHAGSM_CI_OBSERVATIONS")
+    observer.observe_launch(container="ignored", family="java")
+    assert len(calls) == 1
+
+
+def test_observer_failure_does_not_change_operation_or_invent_an_identity(monkeypatch, tmp_path, capsys):
+    observer = load_module_from_repo("ci_observer", "src/server/ci_observation.py")
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("ALPHAGSM_CI_OBSERVATIONS", str(tmp_path))
+
+    def unavailable(*args, **kwargs):
+        raise OSError("private-error")
+
+    monkeypatch.setattr(observer.subprocess, "run", unavailable)
+    observer.observe_launch(container="private-name", family="java")
+    assert list(tmp_path.iterdir()) == []
+    assert capsys.readouterr() == ("", "")

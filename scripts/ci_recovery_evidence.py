@@ -224,3 +224,14 @@ def validate_rechecks(artifacts, outputs, expected_rows):
         elif result not in ("failed", "error") or status_value != b"1":
             raise ValueError("recheck outcome or exit status is invalid")
     return recovered, expected_files
+
+
+def verified_history(artifacts, routing, recovered):
+    """Only matching report-bound, observed executions can turn a failure green."""
+    from ci_execution_ledger import histories
+    records = histories(artifacts, routing)
+    for key in recovered:
+        history = records[key]
+        if not history["verified"] or history["classification"] != "passed-after-retry":
+            raise ValueError("unverified isolated recheck")
+    return records

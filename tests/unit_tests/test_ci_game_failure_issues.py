@@ -7,6 +7,8 @@ import sys
 
 import pytest
 
+from tests.ci_execution_fixtures import write_index
+
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 
@@ -96,7 +98,9 @@ def test_collect_counts_a_case_that_passed_its_recheck_as_passed(tmp_path):
 
     (folder / "exit-code.txt").write_text("0")
     (tmp_path / source / "exit-code.txt").write_text("1")
-    results = gi.collect_results(tmp_path, *recheck_metadata(tmp_path, source, "tf2")).results
+    routing, manifest = recheck_metadata(tmp_path, source, "tf2")
+    write_index(tmp_path, gi.read_manifest(routing))
+    results = gi.collect_results(tmp_path, routing, manifest).results
 
     assert (results["tf2"].failures, results["tf2"].passed) == ([], 1)
 
@@ -373,6 +377,7 @@ def test_a_run_is_complete_only_with_a_full_manifest_and_every_artifact(tmp_path
     write_integration(artifacts, "integration-results-standard-a", [case("warbandserver")])
     write_smoke(artifacts, "smoke-results-standard-s", ["PASSED: tests/smoke_tests/run_warbandserver.sh"])
     routing = routing_for(tmp_path, ["s"], ["a"], selections=True)
+    write_index(artifacts, gi.read_manifest(routing))
     collection = gi.collect_results(artifacts, routing, recheck_manifest(tmp_path))
 
     assert gi.run_is_complete(artifacts, routing, collection) == (True, "")
@@ -680,6 +685,7 @@ def test_complete_reports_from_both_selected_backends_authorize_recovery(tmp_pat
         rows.append({"label": backend, "runtime_backend": backend,
                      "files": "tests/integration_tests/test_warbandserver.py"})
     routing = selected_routing(tmp_path, rows)
+    write_index(artifacts, gi.read_manifest(routing))
     collection = gi.collect_results(artifacts, routing, recheck_manifest(tmp_path))
     complete, reason = gi.run_is_complete(artifacts, routing, collection)
     assert complete and not reason

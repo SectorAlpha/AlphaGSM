@@ -8,8 +8,9 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 
 from collect_integration_rechecks import collect_failed_rechecks
+from ci_execution_ledger import describe
 from ci_recovery_evidence import (matrix_rows, outcome, parse_cases, pytest_nodeid_from_testcase,
-                                  read_bytes, read_manifest, routing_rows, smoke_record, strict_json, validate_rechecks)
+                                  read_bytes, read_manifest, routing_rows, smoke_record, strict_json, validate_rechecks, verified_history)
 from run_ci_workshop_tests import WORKSHOP_SMOKE_FILES, WORKSHOP_TEST_FILES
 
 
@@ -147,7 +148,12 @@ def summarize(artifacts: Path, job_results: dict, routing: dict, outputs: dict) 
         original_rows = collect_failed_rechecks(artifacts, routing=routing)
         recovered, recheck_files = validate_rechecks(artifacts, outputs, original_rows)
         expected_files.update(recheck_files)
-    except (OSError, ValueError, TypeError, KeyError) as exc:
+        if initial_failures or (artifacts / "ci-index.json").exists() or os.environ.get("CI_EXPECTED_RUN_ID"):
+            history = verified_history(artifacts, routing, recovered)
+            for (source, case), item in sorted(history.items()):
+                print(f'{case} [{source}] {describe(item)}')
+    except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+        recovered.clear()
         errors.append(f'Invalid integration recheck evidence: {exc}')
     if expected_smoke != set(artifacts.glob('smoke-results-*')) or any(
             child.name != 'smoke-results.txt' for folder in expected_smoke if folder.is_dir()

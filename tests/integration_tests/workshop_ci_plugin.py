@@ -30,3 +30,11 @@ def pytest_runtest_makereport(item, call):
     )
     if hasattr(report, "wasxfail"):
         del report.wasxfail
+
+
+def pytest_runtest_logreport(report):
+    """Capture the actual pytest phase, after required Workshop skip conversion."""
+    directory = os.environ.get("ALPHAGSM_CI_OBSERVATIONS")
+    if directory and os.environ.get("GITHUB_ACTIONS") == "true":
+        from scripts.ci_execution_ledger import observe_phase
+        observe_phase(Path(directory), report.nodeid, report.when, report.outcome)

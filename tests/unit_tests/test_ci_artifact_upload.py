@@ -15,7 +15,8 @@ def test_test_artifact_upload_retries_once_and_preserves_final_failure():
     assert 'continue-on-error' not in retry
     assert 'overwrite: true' not in retry
     for block in (first, retry):
-        for field in ('name', 'path', 'if-no-files-found'):
+        assert 'name: ${{ steps.scope.outputs.name || inputs.name }}' in block
+        for field in ('path', 'if-no-files-found'):
             assert field + ': ${{ inputs.' + field + ' }}' in block
 
 
