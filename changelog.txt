@@ -13,6 +13,10 @@ Historical detail lives in git history. Keep this file focused on release-facing
 - CI: allow up to 20 minutes for progressing hosted Ubuntu TF2 runner preparation downloads, while keeping the 60-minute job budget and real built-executable game acceptance required.
 
 2026-12-30
+- Security: initialize shared install caches as the downloader account through no-follow descriptors; refuse linked cache paths without root writes or recursive home ownership changes.
+- Install: add Linux local-user and system-wide source installers, preserve existing config and shared downloads, and validate sudoers before publication. Installed copies omit checkout metadata and private local state; refresh them from a trusted checkout.
+- CI: require the containerized Linux install-layout check in the final PR gate.
+- Dependencies: configure weekly grouped pip, Actions and runtime Dockerfile updates.
 - Restore recovery: retain originals and name their recovery folder if an interrupted restore cannot roll back; refuse archive collisions with excluded live files or their parent folders before losing current data.
 - Backup safety: retain relative target/exclusion restrictions in Python ZIP backups; refuse colon paths, Windows junctions/reparse traversal, and backup targets reached through linked parents.
 - Windows process runtime: stop and restart wait for the old supervisor to release its log before clearing session state or rotating logs; a shutdown timeout preserves the session for inspection.

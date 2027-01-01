@@ -13,7 +13,7 @@ from tests.helpers import REPO_ROOT
 
 
 REQUIRED = (
-    'build lint unit-test windows-native-unit coverage binary-build-smoke classify-changes '
+    'build lint unit-test windows-native-unit coverage system-install-test binary-build-smoke classify-changes '
     'discover-smoke-tests discover-integration-tests build-integration-image '
     'build-java-runtime build-quake-linux-runtime build-simple-tcp-runtime '
     'build-steamcmd-linux-runtime build-wine-proton-runtime backend-smoke-test '
@@ -403,3 +403,16 @@ def test_scheduled_file_handoff_preserves_strict_gate(tmp_path, damage):
         path.write_text(path.read_text().replace('/>', '><failure/></testcase>'))
     result = gate(tmp_path, needs)
     assert result.returncode == 1, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize('outcome', ['missing', 'skipped', 'cancelled', 'failure'])
+def test_system_install_required_job_must_succeed(tmp_path, outcome):
+    needs = context()
+    backend(tmp_path)
+    if outcome == 'missing':
+        del needs['system-install-test']
+    else:
+        needs['system-install-test']['result'] = outcome
+    result = gate(tmp_path, needs)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert 'system-install-test' in result.stdout, result.stdout
