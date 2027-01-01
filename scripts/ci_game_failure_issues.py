@@ -408,9 +408,9 @@ def read_recovery(body: str) -> RecoveryState:
             or len(line) > MAX_RECOVERY_CHARS):
         return unknown
     try:
-        # Reject repeated JSON fields as well as repeated game targets.
-        pairs = json.loads(line[len(RECOVERY_PREFIX):-4], object_pairs_hook=list)
-        if not isinstance(pairs, list) or len(pairs) != 3:
+        # Tuples distinguish JSON objects from arrays; retain pairs to reject duplicate fields.
+        pairs = json.loads(line[len(RECOVERY_PREFIX):-4], object_pairs_hook=tuple)
+        if not isinstance(pairs, tuple) or len(pairs) != 3:
             return unknown
         data = dict(pairs)
         if (set(data) != {"version", "pending", "unknown"}
