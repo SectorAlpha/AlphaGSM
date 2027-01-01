@@ -8,9 +8,11 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 
 from collect_integration_rechecks import collect_failed_rechecks
+from collect_smoke_rechecks import collect_failed_rechecks as collect_smoke
 from ci_execution_ledger import describe
 from ci_recovery_evidence import (matrix_rows, outcome, parse_cases, pytest_nodeid_from_testcase,
-                                  read_bytes, read_manifest, routing_rows, smoke_record, strict_json, validate_rechecks, verified_history)
+                                  read_bytes, read_manifest, routing_rows, smoke_record, strict_json,
+                                  validate_rechecks, verified_history, verified_smoke_history)
 from run_ci_workshop_tests import WORKSHOP_SMOKE_FILES, WORKSHOP_TEST_FILES
 
 
@@ -36,11 +38,12 @@ def read_report(path: Path) -> dict[str, str]:
 
 
 def summarize(artifacts: Path, job_results: dict, routing: dict, outputs: dict,
-              routing_path: Path, recheck_path: Path) -> list[str]:
+              routing_path: Path, recheck_path: Path, smoke_outputs=None, smoke_recheck_path=None) -> list[str]:
     """Return blocking errors; retain initial failures in the printed audit trail."""
     errors = []
     expected_files = set()
     initial_failures = set()
+    smoke_failures = set()
     expected_smoke = set()
     smoke_evidence_valid = True
 
@@ -97,7 +100,7 @@ def summarize(artifacts: Path, job_results: dict, routing: dict, outputs: dict,
                             records[script] = status
                         if set(records) != set(row['scripts'].split()):
                             raise ValueError('Missing or unexpected smoke results')
-                        errors.extend(f'{artifact}: FAILED {name}' for name, status in records.items() if status == 'FAILED')
+                        smoke_failures.update((artifact, name) for name, status in records.items() if status == 'FAILED')
                         errors.extend(f'{artifact}: required Workshop smoke skipped: {name}'
                                       for name, status in records.items()
                                       if status == 'SKIPPED' and name in WORKSHOP_SMOKE_FILES)
@@ -150,10 +153,10 @@ def summarize(artifacts: Path, job_results: dict, routing: dict, outputs: dict,
         original_rows = collect_failed_rechecks(artifacts, routing=routing)
         if initial_failures or (artifacts / "ci-index.json").exists() or os.environ.get("CI_EXPECTED_RUN_ID"):
             history, recovered, recheck_files = verified_history(
-                artifacts, routing, outputs, original_rows, routing_path, recheck_path)
+                artifacts, routing, outputs, original_rows, routing_path, recheck_path, smoke_recheck_path)
             for (source, case), item in sorted(history.items()):
                 print(f'{case} [{source}] {describe(item)}')
-                if item["classification"] == "passed-after-retry":
+                if source.startswith("integration-") and item["classification"] == "passed-after-retry":
                     initial_failures.add((source, case))
                     recovered.add((source, case))
         else:
@@ -162,6 +165,37 @@ def summarize(artifacts: Path, job_results: dict, routing: dict, outputs: dict,
     except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
         recovered.clear()
         errors.append(f'Invalid integration recheck evidence: {exc}')
+    if smoke_recheck_path is not None or 'collect-smoke-rechecks' in job_results:
+        require_job('collect-smoke-rechecks')
+        smoke_rows = []
+        try:
+            smoke_rows = matrix_rows(smoke_outputs['matrix'])
+            if smoke_outputs.get('has_rechecks') != str(bool(smoke_rows)).lower():
+                raise ValueError('invalid smoke selection flag')
+        except (KeyError, TypeError, ValueError) as exc:
+            errors.append(f'collect-smoke-rechecks: missing or invalid recheck matrix output ({exc})')
+        require_job('smoke-flake-recheck', 'success' if smoke_rows else 'skipped')
+        try:
+            if smoke_recheck_path is None:
+                raise ValueError('missing smoke recheck manifest')
+            smoke_history, smoke_recovered, smoke_files = verified_smoke_history(
+                artifacts, routing, smoke_outputs, collect_smoke(artifacts, routing),
+                routing_path, recheck_path, smoke_recheck_path)
+            expected_files.update(smoke_files)
+            recovered.update(smoke_recovered)
+            for (source, case), item in smoke_history.items():
+                if source.startswith('smoke-'):
+                    if (source, case) not in history:
+                        print(f'{case} [{source}] {describe(item)}')
+                    history[source, case] = item
+                    if item['classification'] == 'passed-after-retry':
+                        smoke_failures.add((source, case))
+                        recovered.add((source, case))
+        except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+            errors.append(f'Invalid smoke recheck evidence: {exc}')
+            recovered = {key for key in recovered if not key[0].startswith('smoke-')}
+    elif any(artifacts.glob('smoke-recheck-results-*')):
+        errors.append('Missing smoke recheck manifest')
     if expected_smoke != set(artifacts.glob('smoke-results-*')) or any(
             child.name != 'smoke-results.txt' for folder in expected_smoke if folder.is_dir()
             for child in folder.iterdir()):
@@ -169,11 +203,13 @@ def summarize(artifacts: Path, job_results: dict, routing: dict, outputs: dict,
         smoke_evidence_valid = False
     if not smoke_evidence_valid:
         recovered.clear()
+    initial_failures.update(smoke_failures)
     for source, nodeid in sorted(initial_failures):
         label = 'FLAKY RECOVERED' if (source, nodeid) in recovered else 'FAILED'
         print(f'{label} {nodeid} [{source}] (initial failure retained)')
         if (source, nodeid) not in recovered:
-            errors.append(f'{source}: persistent integration failure {nodeid}')
+            kind = 'smoke' if source.startswith('smoke-') else 'integration'
+            errors.append(f'{source}: persistent {kind} failure {nodeid}')
 
     actual_files = {path for path in artifacts.glob('*-results-*/*') if path.is_file()}
     for path in sorted(actual_files - expected_files):
@@ -190,6 +226,7 @@ def main() -> int:
     parser.add_argument('artifacts_dir', type=Path)
     parser.add_argument('--routing-manifest', type=Path, required=True)
     parser.add_argument('--recheck-manifest', type=Path, required=True)
+    parser.add_argument('--smoke-recheck-manifest', type=Path)
     args = parser.parse_args()
     errors = []
     try:
@@ -216,9 +253,17 @@ def main() -> int:
         except (ValueError, OSError) as exc:
             errors.append(f'Invalid or missing CI evidence: recheck manifest: {exc}')
             rechecks = {}
+        smoke_rechecks = None
+        if args.smoke_recheck_manifest is not None:
+            try:
+                smoke_rechecks = read_manifest(args.smoke_recheck_manifest)
+            except (ValueError, OSError) as exc:
+                errors.append(f'Invalid or missing CI evidence: smoke recheck manifest: {exc}')
+                smoke_rechecks = {}
         if routing is not None:
             errors.extend(summarize(args.artifacts_dir, job_results, routing, rechecks,
-                                    args.routing_manifest, args.recheck_manifest))
+                                    args.routing_manifest, args.recheck_manifest,
+                                    smoke_rechecks, args.smoke_recheck_manifest))
     except (KeyError, TypeError, ValueError, OSError, ET.ParseError) as exc:
         errors.append(f'Invalid or missing CI evidence: {exc}')
     for error in errors:

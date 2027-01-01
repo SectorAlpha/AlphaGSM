@@ -809,6 +809,14 @@ def workshop_smoke_producer(root, monkeypatch, attempt, child_exit, *, capture=T
         def child(command, **_kwargs):
             assert command == ["bash", "./" + SMOKE_SCRIPT]
             (observations / (ledger.digest(SMOKE_SCRIPT.encode()) + ".launch")).write_text(json.dumps(launch) + "\n")
+            if child_exit == 1 and capture:
+                # This positive fixture models a terminal live start failure.
+                # Generic script exit1 and required child77 remain unproven.
+                call = {"kind": "live-command", "script": SMOKE_SCRIPT, "command_id": "1" * 32,
+                        "operation": "start", "phase": "call", "raw_exit": 1,
+                        "terminal": True, "handled": False}
+                (observations / (ledger.digest(SMOKE_SCRIPT.encode()) + ".smoke-failure")).write_text(
+                    json.dumps(call) + "\n")
             return SimpleNamespace(returncode=child_exit)
 
         patch.setattr(workshop.subprocess, "run", child)

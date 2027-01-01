@@ -18,20 +18,23 @@ import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from run_ci_workshop_tests import WORKSHOP_SMOKE_FILES
-from ci_recovery_evidence import (eligible_rechecks, outcome, parse_cases, parse_manifest,
+from ci_recovery_evidence import (eligible_rechecks, eligible_smoke_rechecks, live_smoke_failure,
+                                  outcome, parse_cases, parse_manifest,
                                   pytest_nodeid_from_testcase, read_bytes, read_manifest, routing_rows,
-                                  selected_sources, smoke_record, strict_json, validate_recheck_matrix, validate_rechecks)
+                                  selected_sources, selected_smoke_sources, smoke_record, smoke_results,
+                                  strict_json, validate_recheck_matrix, validate_rechecks, validate_smoke_rechecks)
 
 SHA = re.compile("[a-f0-9]{40}")
 HASH = re.compile("[a-f0-9]{64}")
 IMAGE = re.compile("sha256:[a-f0-9]{64}")
 GAME = re.compile(r"(integration|smoke)-results-(standard|heavy)-([A-Za-z0-9_-]{1,200})")
-RETRY = re.compile(r"integration-recheck-results-(integration-results-(?:standard|heavy)-[A-Za-z0-9_-]{1,200})-([0-9]+)")
+RETRY = re.compile(r"(?:integration|smoke)-recheck-results-((?:integration|smoke)-results-(?:standard|heavy)-[A-Za-z0-9_-]{1,200})-([0-9]+)")
 FIXED = {
     "windows-native-unit-results-windows": ("windows-native-unit", ["windows-native-unit-results.xml"]),
     "backend-integration-results-linux": ("backend-integration-test", ["backend-process-results.xml", "backend-docker-results.xml"]),
     "ci-routing-manifest": ("classify-changes", ["ci-routing.json"]),
     "ci-rechecks-manifest": ("collect-integration-rechecks", ["ci-rechecks.json"]),
+    "ci-smoke-rechecks-manifest": ("collect-smoke-rechecks", ["ci-smoke-rechecks.json"]),
 }
 IDENTITY = ("run_head_sha", "tested_checkout_sha", "workflow_sha", "logical_source", "case",
             "runner_class", "selected_backend", "effective_backend", "runtime")
@@ -39,6 +42,8 @@ KEY = ("run_id", "producer_attempt", "logical_job_key", "matrix_key", "role", "l
 OBS = Path("ci-observations")
 ROUTING = "ci-routing-manifest"
 COLLECTOR = "ci-rechecks-manifest"
+SMOKE_COLLECTOR = "ci-smoke-rechecks-manifest"
+RECHECK_JOBS = ("integration-flake-recheck", "smoke-flake-recheck")
 SMOKE_BUILDS = {"build-quake-linux-runtime", "build-simple-tcp-runtime",
                 "build-steamcmd-linux-runtime", "build-wine-proton-runtime"}
 BUILDS = SMOKE_BUILDS | {"build-integration-image", "build-java-runtime"}
@@ -98,6 +103,7 @@ def bind_artifact(name, artifacts, *, run_id):
 
 
 def verify_files(folder, expected):
+    require(folder.is_dir() and not folder.is_symlink(), "invalid producer directory")
     require(set(path.name for path in folder.iterdir()) == set(expected), "unexpected producer inventory")
     for name, checksum in expected.items():
         path = folder / name
@@ -120,6 +126,19 @@ def observed_smoke_exit(case, wrapper):
     except (OSError, ValueError):
         return None
     return child if valid_smoke_exit(child, wrapper) else None
+
+
+def observed_smoke_failure(case, wrapper):
+    """Only an opt-in terminal helper event with this exact call result qualifies."""
+    path = OBS / (digest(case.encode()) + ".smoke-failure")
+    try:
+        require(not path.is_symlink(), "linked smoke failure")
+        call = strict_json(read_bytes(path, 4096))
+        row = {"case": case, "phase": "script", "raw_exit": wrapper, "outcome": "failed",
+               "required_skip": False, "smoke_failure": call}
+        return call if live_smoke_failure(row) else None
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
 
 
 def runtime_observed(row):
@@ -151,7 +170,7 @@ def runtime_observed(row):
 
 def case_history(records, *, run_id, attempt):
     """Order physical executions. A summary-only attempt contributes no test runs."""
-    rows = sorted(records, key=lambda row: (row["producer_attempt"], row["logical_job_key"] == "integration-flake-recheck"))
+    rows = sorted(records, key=lambda row: (row["producer_attempt"], row["logical_job_key"] in RECHECK_JOBS))
     require(rows, "missing case history")
     first = rows[0]
     original = None
@@ -160,7 +179,7 @@ def case_history(records, *, run_id, attempt):
     view = []
     for row in rows:
         number = row["producer_attempt"]
-        retry = row["logical_job_key"] == "integration-flake-recheck"
+        retry = row["logical_job_key"] in RECHECK_JOBS
         require(type(number) is int and 0 < number <= attempt and row["run_id"] == run_id
                 and (row["job_id"] is None or type(row["job_id"]) is int and row["job_id"] > 0)
                 and row["execution_id"] == execution_id(row)
@@ -189,10 +208,17 @@ def case_history(records, *, run_id, attempt):
                     and row["original_report_sha256"] == original["report_sha256"]
                     and all(row[key] == original[key] for key in IDENTITY), "execution lineage or runtime changed")
             if retry:
-                require(original["outcome"] == "failed" and original["raw_exit"] == 1
-                        and original["phase"] == "call" and row["phase"] == "call"
-                        and row["raw_exit"] == (0 if row["outcome"] == "passed" else 1),
-                        "invalid isolated recheck")
+                if row["logical_job_key"] == "smoke-flake-recheck":
+                    require(live_smoke_failure(original) and row["phase"] == "script"
+                            and row["outcome"] in ("passed", "failed")
+                            and (row["raw_exit"] == 0 if row["outcome"] == "passed"
+                                 else 0 < row["raw_exit"] <= 255 and row["raw_exit"] != 77),
+                            "invalid isolated smoke recheck")
+                else:
+                    require(original["outcome"] == "failed" and original["raw_exit"] == 1
+                            and original["phase"] == "call" and row["phase"] == "call"
+                            and row["raw_exit"] == (0 if row["outcome"] == "passed" else 1),
+                            "invalid isolated recheck")
         if not retry:
             original = row
         view.append(row)
@@ -205,6 +231,8 @@ def case_history(records, *, run_id, attempt):
         classification = "skipped" if rows[-1]["outcome"] == "skipped" else "first-pass"
     if classification == "passed-after-retry":
         require(verified and all(row["outcome"] != "error" for row in rows), "unobserved recovery identity")
+        require(all(not row["logical_source"].startswith("smoke-") or row["outcome"] != "failed"
+                    or live_smoke_failure(row) for row in rows), "unproven original smoke failure")
     return {"classification": classification, "execution_count": len(rows), "verified": verified,
             "attempt_count": len({row["producer_attempt"] for row in rows}), "executions": view}
 
@@ -249,8 +277,11 @@ def report_rows(folder, name):
 def contract(name):
     if name in FIXED:
         return FIXED[name]
-    if RETRY.fullmatch(name):
-        return "integration-flake-recheck", ["recheck-results.xml", "exit-code.txt"]
+    retry = RETRY.fullmatch(name)
+    if retry:
+        kind = retry[1].split("-", 1)[0]
+        require(name.startswith(kind + "-recheck-results-"), "wrong recheck source kind")
+        return kind + "-flake-recheck", ["smoke-results.txt" if kind == "smoke" else "recheck-results.xml", "exit-code.txt"]
     match = GAME.fullmatch(name)
     require(match, "invalid canonical artifact")
     kind, lane, _ = match.groups()
@@ -289,14 +320,15 @@ def prepare(name):
     for filename in files:
         data = read_bytes(Path(filename))
         doc["files"][filename] = digest(data)
-        if name in (ROUTING, COLLECTOR):
+        if name in (ROUTING, COLLECTOR, SMOKE_COLLECTOR):
             # Later attempts download only the current manifest. Preserve exact
             # earlier bytes here without newline translation or reserialization.
             doc["manifest_text"] = data.decode("utf-8")
-    if name == COLLECTOR:
+    if name in (COLLECTOR, SMOKE_COLLECTOR):
         index = strict_json(read_bytes(Path("artifacts/ci-index.json"), 64 * 1024 * 1024))
         require(index["run_id"] == base["run_id"] and index["attempt"] <= attempt, "wrong collector input run")
-        doc["inputs"] = index["selected"]
+        doc["inputs"] = collector_inputs(selected_documents(index["producers"]),
+                                          "smoke" if name == SMOKE_COLLECTOR else "integration")
     if game or name == "backend-integration-results-linux":
         doc["upstream"] = {key.removeprefix("CI_REF_").lower().replace("_", "-"): int(value)
                            for key, value in env.items() if key.startswith("CI_REF_") and value}
@@ -318,6 +350,8 @@ def prepare(name):
                 child = observed_smoke_exit(case, row["raw_exit"])
                 row["smoke_child_exit"] = child
                 row["required_skip"] = child == 77 if child is not None else None
+            if smoke:
+                row["smoke_failure"] = observed_smoke_failure(case, row["raw_exit"])
             row["execution_id"] = execution_id(row)
             doc["executions"].append(row)
     meta = physical_name(doc, "metadata")
@@ -511,6 +545,9 @@ def job_name(doc):
     if job == "integration-flake-recheck":
         row, = doc["executions"]
         return f'integration-recheck ({row["selected_backend"]}: {row["case"]})'
+    if job == "smoke-flake-recheck":
+        row, = doc["executions"]
+        return f'smoke-recheck ({row["runner_class"]}: {row["case"]})'
     if GAME.fullmatch(doc["canonical"]):
         return f'{job} ({doc["matrix_key"]})'
     return job
@@ -535,7 +572,7 @@ def latest_attempt(inv, name, through):
 
 
 def manifest_name(inv, key):
-    name = "ci-" + key + "-manifest"
+    name = "ci-" + key.replace("_", "-") + "-manifest"
     job = FIXED[name][0]
     attempt = latest_attempt(inv, job, inv["attempt"])
     return physical_name({"run_id": inv["run_id"], "producer_attempt": attempt, "logical_job_key": job,
@@ -562,6 +599,9 @@ def checked_rows(doc, folder):
         code = read_bytes(folder / "exit-code.txt", 32).strip()
         require(code == (b"1" if any(status in ("failed", "error") for _, status in cases) else b"0"),
                 "exit disagrees with report")
+    elif retry:
+        code = read_bytes(folder / "exit-code.txt", 32).strip()
+        require(re.fullmatch(rb"[0-9]{1,3}", code), "invalid smoke retry exit")
     for row, (case, status) in zip(rows, cases):
         require(all(row[key] == doc[key] for key in (*KEY[:4], *IDENTITY[:3]))
                 and row["role"] == doc["role"]
@@ -573,6 +613,8 @@ def checked_rows(doc, folder):
             require(status == {0: "passed", 77: "skipped"}.get(row["raw_exit"], "failed"), "wrong smoke exit")
         else:
             require(row["raw_exit"] == int(code), "wrong shard exit")
+            if game[1] == "smoke":
+                require(status == {0: "passed", 77: "skipped"}.get(row["raw_exit"], "failed"), "wrong smoke retry exit")
 
 
 def selected_documents(docs):
@@ -618,15 +660,17 @@ def dependencies(name):
     if name == "backend-integration-results-linux":
         return BUILDS
     if RETRY.fullmatch(name):
+        if name.startswith("smoke-"):
+            return SMOKE_BUILDS | {"collect-smoke-rechecks"}
         return BUILDS | {"collect-integration-rechecks"}
     if GAME.fullmatch(name):
         return (SMOKE_BUILDS if name.startswith("smoke-") else BUILDS) | {"classify-changes"}
     return set()
 
 
-def collector_inputs(docs):
+def collector_inputs(docs, kind="integration"):
     return producer_references([doc for doc in docs if doc["canonical"] == ROUTING
-                                or doc["canonical"].startswith("integration-results-")])
+                                or doc["canonical"].startswith(kind + "-results-")])
 
 
 def manifest_outputs(doc):
@@ -639,17 +683,11 @@ def manifest_outputs(doc):
     return parse_manifest(data)
 
 
-def routed_shards(outputs, collecting):
+def routed_shards(outputs, collecting, collector_kind="integration"):
     """Map each routed shard to its exact lane, backend and file or script inventory."""
-    sources = selected_sources(outputs)
-    if not collecting:
-        for runner in ("standard", "heavy"):
-            for row in routing_rows(outputs, "smoke_" + runner):
-                name = f'smoke-results-{runner}-{row["label"]}'
-                require(GAME.fullmatch(name) and name not in sources, "invalid smoke selection")
-                scripts = row["scripts"].split()
-                require(len(scripts) == len(set(scripts)), "duplicate routed smoke script")
-                sources[name] = (runner, "script", set(scripts))
+    sources = {} if collecting and collector_kind == "smoke" else selected_sources(outputs)
+    if not collecting or collector_kind == "smoke":
+        sources.update(selected_smoke_sources(outputs))
     return sources
 
 
@@ -672,7 +710,8 @@ def execution_histories(docs, run_id, attempt):
     result = {}
     lanes = set()
     for key, rows in grouped.items():
-        lane = (rows[0]["selected_backend"], key[1])
+        lane = ((rows[0]["runner_class"], rows[0]["effective_backend"], key[1])
+                if key[0].startswith("smoke-") else (rows[0]["selected_backend"], key[1]))
         require(lane not in lanes, "case selected more than once in the same backend")
         lanes.add(lane)
         result[key] = case_history(rows, run_id=run_id, attempt=attempt)
@@ -682,16 +721,18 @@ def execution_histories(docs, run_id, attempt):
 def collector_dispatch(index, doc, routes):
     """Replay only the original shards visible when this collector froze its inputs."""
     through = doc["producer_attempt"]
+    smoke = doc["canonical"] == SMOKE_COLLECTOR
+    kind = "smoke" if smoke else "integration"
     visible = [item for item in index["producers"] if item["producer_attempt"] <= through
-               and (item["canonical"] == ROUTING or item["canonical"].startswith("integration-results-"))]
+               and (item["canonical"] == ROUTING or item["canonical"].startswith(kind + "-results-"))]
     consumed = selected_documents(visible)
-    require(doc["inputs"] == collector_inputs(consumed) and ROUTING in doc["inputs"], "wrong collector input producers")
+    require(doc["inputs"] == collector_inputs(consumed, kind) and ROUTING in doc["inputs"], "wrong collector input producers")
     route = doc["inputs"][ROUTING]
     job = checked_job(index, FIXED[ROUTING][0], route["producer_attempt"], through)
     require(job["job_id"] == route["job_id"] and job["conclusion"] == "success", "wrong collector route")
     sources = routes[route["job_id"]]
     originals = {item["canonical"]: item for item in consumed if item["canonical"] != ROUTING}
-    require(set(originals) == {name for name in sources if name.startswith("integration-results-")},
+    require(set(originals) == {name for name in sources if name.startswith(kind + "-results-")},
             "incomplete historical collector inputs")
     histories_at_dispatch = execution_histories(visible, index["run_id"], through)
     failures = []
@@ -699,19 +740,19 @@ def collector_dispatch(index, doc, routes):
         check_shard(original, sources)
         for row in original["executions"]:
             if row["outcome"] == "failed":
-                failures.append({"source_artifact": source, "nodeid": row["case"], "runtime_backend": row["selected_backend"],
+                failures.append({"source_artifact": source, "script" if smoke else "nodeid": row["case"], "runtime_backend": row["selected_backend"],
                                  "runner_class": row["runner_class"], "original_report_sha256": row["report_sha256"]})
-    expected = eligible_rechecks(failures, histories_at_dispatch)
+    expected = (eligible_smoke_rechecks if smoke else eligible_rechecks)(failures, histories_at_dispatch)
     rows = validate_recheck_matrix(manifest_outputs(doc), expected)
     dispatch = {}
     for ordinal, row in enumerate(rows):
         source = row["source_artifact"]
-        dispatch[f"integration-recheck-results-{source}-{ordinal}"] = histories_at_dispatch[
-            source, row["nodeid"]]["executions"][-1]
+        dispatch[f"{kind}-recheck-results-{source}-{ordinal}"] = histories_at_dispatch[
+            source, row["script" if smoke else "nodeid"]]["executions"][-1]
     return dispatch
 
 
-def validate_manifest_history(index, collecting, upstream_ids):
+def validate_manifest_history(index, collecting, upstream_ids, collector_kind="integration"):
     """Require both a selection for every execution and evidence for every selection."""
     docs = index["producers"]
     routes = {}
@@ -719,7 +760,7 @@ def validate_manifest_history(index, collecting, upstream_ids):
     for doc in docs:
         if doc["canonical"] == ROUTING:
             outputs = manifest_outputs(doc)
-            routes[doc["job_id"]] = routed_shards(outputs, collecting)
+            routes[doc["job_id"]] = routed_shards(outputs, collecting, collector_kind)
             empty_jobs[doc["job_id"]] = {f"{kind}-test-{runner}" + " (${{ matrix.label }})"
                                          for kind in ("integration", "smoke") for runner in ("standard", "heavy")
                                          if not routing_rows(outputs, f"{kind}_{runner}")}
@@ -734,10 +775,12 @@ def validate_manifest_history(index, collecting, upstream_ids):
             require(route_id in routes, "missing historical routing producer")
             check_shard(doc, routes[route_id])
             routed[route_id].add(name)
-        elif name == COLLECTOR:
+        elif name in (COLLECTOR, SMOKE_COLLECTOR):
             jobs = collector_dispatch(index, doc, routes)
             if not jobs:
-                empty_jobs[doc["job_id"]] = {"integration-recheck (${{ matrix.runtime_backend }}: ${{ matrix.nodeid }})"}
+                empty_jobs[doc["job_id"]] = ({"smoke-recheck (${{ matrix.runner_class }}: ${{ matrix.script }})"}
+                                               if name == SMOKE_COLLECTOR else
+                                               {"integration-recheck (${{ matrix.runtime_backend }}: ${{ matrix.nodeid }})"})
             if doc["job_id"] in successful:
                 dispatched.update({(doc["job_id"], key): row for key, row in jobs.items()})
     for route_id, sources in routes.items():
@@ -759,15 +802,16 @@ def validate_manifest_history(index, collecting, upstream_ids):
 
 def unused_matrix_placeholder(label, index, through, empty_jobs):
     """Only a successful producer visible to that attempt can justify a skipped matrix."""
-    name = COLLECTOR if label.startswith("integration-recheck (") else ROUTING
+    name = (SMOKE_COLLECTOR if label.startswith("smoke-recheck (") else
+            COLLECTOR if label.startswith("integration-recheck (") else ROUTING)
     job = FIXED[name][0]
     producer = checked_job(index, job, latest_attempt(index, job, through), through)
     return producer["conclusion"] == "success" and label in empty_jobs.get(producer["job_id"], set())
 
 
-def validate_graph(index, manifests):
+def validate_graph(index, manifests, collector_kind="integration"):
     """Validate REST jobs, image producers and the collector's exact consumed set on every read."""
-    collecting = COLLECTOR not in manifests
+    collecting = COLLECTOR not in manifests and SMOKE_COLLECTOR not in manifests
     require(type(index["schema_version"]) is int and index["schema_version"] == 1
             and type(index["run_id"]) is int and index["run_id"] > 0
             and type(index["attempt"]) is int and index["attempt"] > 0
@@ -805,7 +849,7 @@ def validate_graph(index, manifests):
             require(type(ref) is int and 0 < ref <= number, "invalid upstream attempt")
             producer = checked_job(index, upstream, ref, number)
             require(producer["conclusion"] == "success", "invalid upstream reference")
-            if upstream in (FIXED[ROUTING][0], FIXED[COLLECTOR][0]):
+            if upstream in (FIXED[ROUTING][0], FIXED[COLLECTOR][0], FIXED[SMOKE_COLLECTOR][0]):
                 upstream_ids[doc["job_id"]] = producer["job_id"]
         if name in FIXED:
             require(doc["role"] == "initial" and doc["matrix_key"] == "single" and not doc["executions"],
@@ -830,7 +874,12 @@ def validate_graph(index, manifests):
     # each field across all producer attempts, including inherited manifests.
     require(len({(doc["tested_checkout_sha"], doc["workflow_sha"]) for doc in docs}) == 1,
             "producer checkout or workflow changed")
-    required = {ROUTING} if collecting else set(FIXED)
+    required = {ROUTING} if collecting else set(FIXED) - {SMOKE_COLLECTOR}
+    if SMOKE_COLLECTOR in manifests:
+        required.add(SMOKE_COLLECTOR)
+    if not collecting and SMOKE_COLLECTOR not in manifests:
+        require(not any(doc["canonical"] == SMOKE_COLLECTOR or doc["canonical"].startswith("smoke-recheck-")
+                        for doc in docs), "missing smoke recheck manifest")
     require(required <= set(index["selected"]), "missing required fixed producer")
     for doc in selected:
         name = doc["canonical"]
@@ -839,31 +888,54 @@ def validate_graph(index, manifests):
             require(job["conclusion"] == "success", "required producer failed")
         if name in manifests:
             require(digest(read_bytes(manifests[name])) == doc["files"][FIXED[name][1][0]], "manifest digest changed")
-        if name == COLLECTOR:
-            require(doc["inputs"] == collector_inputs(selected), "collector did not select current input producers")
-    empty_jobs = validate_manifest_history(index, collecting, upstream_ids)
+        if name in (COLLECTOR, SMOKE_COLLECTOR):
+            kind = "smoke" if name == SMOKE_COLLECTOR else "integration"
+            require(doc["inputs"] == collector_inputs(selected, kind), "collector did not select current input producers")
+    empty_jobs = validate_manifest_history(index, collecting, upstream_ids, collector_kind)
     for job in jobs:
         label = job["name"].split(" / ")[-1]
-        if job["conclusion"] == "success" and (label == FIXED[ROUTING][0] or not collecting and label == FIXED[COLLECTOR][0]):
+        if job["conclusion"] == "success" and (label == FIXED[ROUTING][0] or not collecting and
+                                               label in (FIXED[COLLECTOR][0], FIXED[SMOKE_COLLECTOR][0])):
             require(job["job_id"] in bound_jobs, "missing historical manifest producer")
-        if (label.startswith(("integration-test-standard (", "integration-test-heavy ("))
-                or not collecting and label.startswith(("smoke-test-standard (", "smoke-test-heavy (", "integration-recheck ("))):
+        prefixes = ((collector_kind + "-test-standard (", collector_kind + "-test-heavy (") if collecting else
+                    ("integration-test-standard (", "integration-test-heavy (", "smoke-test-standard (",
+                     "smoke-test-heavy (", "integration-recheck (", "smoke-recheck ("))
+        if label.startswith(prefixes):
             require(job["job_id"] in bound_jobs
                     or job["conclusion"] == "skipped"
                     and unused_matrix_placeholder(label, index, job["producer_attempt"], empty_jobs),
                     "missing historical producer")
+    for doc in docs:
+        if doc["canonical"].startswith(("smoke-results-", "smoke-recheck-results-")):
+            # Initial live failures are deferred only after complete capture,
+            # so their native job must succeed. Failed retry jobs additionally
+            # need the retained API step audit to prove their failure scope.
+            job = checked_job(index, job_name(doc), doc["producer_attempt"])
+            if job["conclusion"] != "success":
+                require(doc["canonical"].startswith("smoke-recheck-results-")
+                        and len(doc["executions"]) == 1 and live_smoke_failure(doc["executions"][0]),
+                        "non-live smoke producer failure")
+                steps = job.get("observed", {}).get("steps", [])
+                failed = [step for step in steps if step.get("conclusion") == "failure"]
+                require(len(failed) == 1 and failed[0]["name"] == "Recheck failed smoke script on a fresh runner"
+                        and all(step.get("status") == "completed" and step.get("conclusion") in
+                                ("success", "skipped", "failure") for step in steps),
+                        "missing or non-live smoke job failure scope")
     return selected
 
 
-def materialize(inv, docs, raw, destination, metadata, collector=False):
+def materialize(inv, docs, raw, destination, metadata, collector=False, collector_kind="integration"):
     """Verify uploads in isolation. Promote the entire validated tree atomically."""
     snapshot = job_snapshot(inv)
     def relevant(name):
-        return name.startswith("integration-results-") if collector else "-results-" in name
+        return name.startswith(collector_kind + "-results-") if collector else "-results-" in name
 
     manifests = {ROUTING: metadata / "ci-routing.json"}
     if not collector:
         manifests[COLLECTOR] = metadata / "ci-rechecks.json"
+        smoke_manifest = metadata / "ci-smoke-rechecks.json"
+        if smoke_manifest.exists() or any(doc["canonical"] == SMOKE_COLLECTOR for doc in docs.values()):
+            manifests[SMOKE_COLLECTOR] = smoke_manifest
     artifacts = inv["artifacts"]
     actual = {item["name"] for item in artifacts if relevant(item["name"])}
     require(actual == {path.name for path in raw.iterdir()}, "raw artifact inventory mismatch")
@@ -892,7 +964,7 @@ def materialize(inv, docs, raw, destination, metadata, collector=False):
     require(not actual, "unindexed report artifact")
     index = snapshot
     index.update(schema_version=1, producers=producers, selected=producer_references(selected_documents(producers)))
-    selected = validate_graph(index, manifests)
+    selected = validate_graph(index, manifests, collector_kind)
     with tempfile.TemporaryDirectory(dir=destination.parent) as temporary:
         stage = Path(temporary) / "artifacts"
         stage.mkdir()
@@ -900,20 +972,27 @@ def materialize(inv, docs, raw, destination, metadata, collector=False):
             if relevant(doc["canonical"]):
                 shutil.copytree(raw / doc["result_artifact"]["name"], stage / doc["canonical"])
         (stage / "ci-index.json").write_text(json.dumps(index, separators=(",", ":")))
-        validate_staged_reports(stage, manifests)
+        validate_staged_reports(stage, manifests, collector_kind)
         stage.replace(destination)
     return index
 
 
-def validate_staged_reports(stage, manifests):
+def validate_staged_reports(stage, manifests, collector_kind="integration"):
     """Check routed inventories and recovery eligibility before any pass becomes visible."""
     from collect_integration_rechecks import collect_failed_rechecks
+    from collect_smoke_rechecks import collect_failed_rechecks as collect_smoke
     routing = read_manifest(manifests[ROUTING])
+    if COLLECTOR not in manifests and SMOKE_COLLECTOR not in manifests and collector_kind == "smoke":
+        collect_smoke(stage, routing)
+        return
     original = collect_failed_rechecks(stage, routing)
-    records = histories(stage, routing, manifests[ROUTING], manifests.get(COLLECTOR))
+    records = histories(stage, routing, manifests[ROUTING], manifests.get(COLLECTOR), manifests.get(SMOKE_COLLECTOR))
     if COLLECTOR not in manifests:
         return
     validate_rechecks(stage, read_manifest(manifests[COLLECTOR]), eligible_rechecks(original, records))
+    if SMOKE_COLLECTOR in manifests:
+        validate_smoke_rechecks(stage, read_manifest(manifests[SMOKE_COLLECTOR]),
+                               eligible_smoke_rechecks(collect_smoke(stage, routing), records))
     smoke = set()
     for runner in ("standard", "heavy"):
         for row in routing_rows(routing, "smoke_" + runner):
@@ -925,13 +1004,26 @@ def validate_staged_reports(stage, manifests):
     require(smoke == {path.name for path in stage.glob("smoke-results-*")}, "unexpected smoke results")
 
 
-def histories(artifacts, routing, routing_path, recheck_path=None):
+def histories(artifacts, routing, routing_path, recheck_path=None, smoke_recheck_path=None,
+              *, collector_kind="integration"):
     """Revalidate the index against canonical reports immediately before positive credit."""
     index = strict_json(read_bytes(artifacts / "ci-index.json", 64 * 1024 * 1024))
     manifests = {ROUTING: routing_path}
     if recheck_path is not None:
         manifests[COLLECTOR] = recheck_path
-    selected = validate_graph(index, manifests)
+    if smoke_recheck_path is not None:
+        manifests[SMOKE_COLLECTOR] = smoke_recheck_path
+    collecting = recheck_path is None and smoke_recheck_path is None
+    if collecting and collector_kind == "smoke":
+        # A collector's namespace contains only routing and raw originals.
+        # Other reports in a fake/library directory are not dispatch inputs.
+        producers = [doc for doc in index["producers"] if doc["canonical"] == ROUTING
+                     or doc["canonical"].startswith("smoke-results-")]
+        require(not any(artifacts.glob("smoke-recheck-results-*")), "unexpected retry in raw smoke inputs")
+        refs = {name: ref for name, ref in index["selected"].items()
+                if name == ROUTING or name.startswith("smoke-results-")}
+        index = dict(index, producers=producers, selected=refs)
+    selected = validate_graph(index, manifests, collector_kind)
     sources = selected_sources(routing)
     by_name = {}
     for doc in selected:
@@ -943,10 +1035,15 @@ def histories(artifacts, routing, routing_path, recheck_path=None):
             by_name[name] = doc
             checked_rows(doc, artifacts / name)
             for row in doc["executions"]:
+                require(not (row["logical_source"].startswith("smoke-") and row["outcome"] == "passed"
+                             and row["case"] in WORKSHOP_SMOKE_FILES and row.get("smoke_child_exit") == 77),
+                        "required Workshop child skip hidden by smoke pass")
                 if row["logical_source"] in sources:
                     require(row["selected_backend"] == sources[row["logical_source"]][1], "wrong selected backend")
     require(set(by_name) == {folder.name for folder in artifacts.iterdir()
-                             if GAME.fullmatch(folder.name) or RETRY.fullmatch(folder.name)}, "unindexed game reports")
+                             if (GAME.fullmatch(folder.name) or RETRY.fullmatch(folder.name))
+                             and (not collecting or collector_kind != "smoke" or folder.name.startswith("smoke-results-"))},
+            "unindexed game reports")
     return execution_histories(index["producers"], index["run_id"], index["attempt"])
 
 
@@ -992,12 +1089,42 @@ def retain_triage_reports(raw, destination):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=["prepare", "inventory", "materialize", "smoke-exit"])
+    parser.add_argument("command", choices=["prepare", "inventory", "materialize", "smoke-exit", "smoke-complete", "smoke-failure"])
     parser.add_argument("--collector", action="store_true")
+    parser.add_argument("--smoke", action="store_true")
     parser.add_argument("--name")
     parser.add_argument("--exit", type=int)
+    parser.add_argument("--scripts")
+    parser.add_argument("--command-id")
+    parser.add_argument("--operation")
     args = parser.parse_args()
     outputs = {}
+    if args.command == "smoke-failure":
+        call = {"kind": "live-command", "script": args.name, "command_id": args.command_id,
+                "operation": args.operation, "phase": "call", "raw_exit": args.exit,
+                "terminal": True, "handled": False}
+        row = {"case": args.name, "phase": "script", "raw_exit": args.exit, "outcome": "failed",
+               "required_skip": False, "smoke_failure": call}
+        if os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("ALPHAGSM_CI_SCRIPT") == args.name and live_smoke_failure(row):
+            directory = os.environ.get("ALPHAGSM_CI_OBSERVATIONS")
+            if directory:
+                target = Path(directory) / (digest(args.name.encode()) + ".smoke-failure")
+                target.parent.mkdir(parents=True, exist_ok=True)
+                # Duplicate terminal claims are unreadable positive evidence.
+                with target.open("a", encoding="utf-8") as handle:
+                    handle.write(json.dumps(call) + "\n")
+        return
+    if args.command == "smoke-complete":
+        scripts = args.scripts.split()
+        records = smoke_results(read_bytes(Path("smoke-results.txt")))
+        exits = strict_json(read_bytes(OBS / "smoke-exits.json"))
+        require(scripts and len(scripts) == len(set(scripts)) and set(records) == set(scripts) == set(exits),
+                "incomplete smoke capture")
+        for case, status in records.items():
+            code = exits[case]
+            require(type(code) is int and 0 <= code <= 255
+                    and status == {0: "passed", 77: "skipped"}.get(code, "failed"), "invalid smoke capture exit")
+        return
     if args.command == "smoke-exit":
         OBS.mkdir(exist_ok=True)
         path = OBS / "smoke-exits.json"
@@ -1020,7 +1147,10 @@ def main():
         if not args.collector and not os.environ.get("SOURCE_RUN_ID"):
             snapshot = job_snapshot(inv)
             Path("ci-job-outcomes.json").write_text(json.dumps({"schema_version": 1, **snapshot}))
-        for key in (["routing"] if args.collector else ["routing", "rechecks"]):
+        keys = ["routing"] if args.collector else ["routing", "rechecks"]
+        if not args.collector and jobs_named(inv, "collect-smoke-rechecks", inv["attempt"]):
+            keys.append("smoke_rechecks")
+        for key in keys:
             outputs[key] = manifest_name(inv, key)
     else:
         target = Path("artifacts")
@@ -1029,7 +1159,8 @@ def main():
         raw.mkdir(exist_ok=True)
         try:
             inv = strict_json(read_bytes(Path("ci-inventory.json"), 64 * 1024 * 1024))
-            materialize(inv, read_documents(Path("ci-producers")), raw, target, Path("ci-metadata"), args.collector)
+            materialize(inv, read_documents(Path("ci-producers")), raw, target, Path("ci-metadata"), args.collector,
+                        "smoke" if args.smoke else "integration")
         except (KeyError, ValueError, TypeError, OSError, AttributeError) as exc:
             # Preserve originals for triage even if the ledger is incomplete. No index means no recovery.
             retain_triage_reports(raw, target)

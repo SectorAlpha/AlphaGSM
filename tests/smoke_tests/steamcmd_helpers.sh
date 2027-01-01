@@ -309,6 +309,8 @@ run_observed_alphagsm() {
     return $?
   fi
   local command_id checkout started context rc
+  local _alphagsm_smoke_terminal=0
+  local _alphagsm_smoke_operation="${2:-unknown}"
   context="$("$PYTHON_BIN" "$REPO_ROOT/tests/integration_tests/runtime_diagnostics.py" --command-context "${2:-unknown}")"
   read -r command_id checkout started <<< "$context"
   [[ "$checkout" == - ]] && checkout=""
@@ -324,8 +326,35 @@ run_observed_alphagsm() {
       ALPHAGSM_DIAGNOSTIC_OPERATION="${2:-unknown}" ALPHAGSM_DIAGNOSTIC_STARTED="$started" \
       "$PYTHON_BIN" "$REPO_ROOT/tests/integration_tests/runtime_diagnostics.py" --failed-command || true
   fi
+  if [[ "$rc" -ne 0 && "${GITHUB_ACTIONS:-}" == true &&
+        -n "${ALPHAGSM_CI_SCRIPT:-}" && -n "${ALPHAGSM_CI_OBSERVATIONS:-}" ]]; then
+    # Bash suppresses ERR for handled calls (if/||/&&). An unhandled failing
+    # command reaches this boundary with errexit active; a caller's set +e
+    # collection or a later independent assertion cannot supply terminal proof.
+    _alphagsm_smoke_terminal=1
+    (exit "$rc")
+  fi
   return "$rc"
 }
+
+_alphagsm_observe_terminal_smoke_failure() {
+  local observed_rc="$1"
+  local shell_flags="$2"
+  if [[ "$shell_flags" == *e* && "${_alphagsm_smoke_terminal:-0}" == 1 &&
+        "$observed_rc" == "${rc:-}" && -n "${command_id:-}" ]]; then
+    "${PYTHON_BIN:-python3}" "$REPO_ROOT/scripts/ci_execution_ledger.py" smoke-failure \
+      --name "$ALPHAGSM_CI_SCRIPT" --exit "$observed_rc" \
+      --command-id "$command_id" --operation "$_alphagsm_smoke_operation" || true
+  fi
+  return 0
+}
+
+# Never replace a smoke's own error policy. Unknown/custom trap contexts remain
+# ineligible. This trap observes an existing failure without changing its exit.
+if [[ "${GITHUB_ACTIONS:-}" == true && -n "${ALPHAGSM_CI_OBSERVATIONS:-}" &&
+      -n "${ALPHAGSM_CI_SCRIPT:-}" && -z "$(trap -p ERR)" ]]; then
+  trap '_alphagsm_observe_terminal_smoke_failure "$?" "$-"' ERR
+fi
 
 # capture_application_logs LOG_PATH [LOG_PATH...]
 # Preserve application logs from mounted server files before cleanup.

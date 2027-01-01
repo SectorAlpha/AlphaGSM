@@ -251,13 +251,119 @@ def eligible_rechecks(rows, records):
     return eligible
 
 
-def verified_history(artifacts, routing, outputs, originals, routing_path, recheck_path):
+def verified_history(artifacts, routing, outputs, originals, routing_path, recheck_path, smoke_recheck_path=None):
     """Require the same collector inputs and eligibility in the gate and weekly reporter."""
     from ci_execution_ledger import histories
-    records = histories(artifacts, routing, routing_path, recheck_path)
+    records = histories(artifacts, routing, routing_path, recheck_path, smoke_recheck_path)
     recovered, files = validate_rechecks(artifacts, outputs, eligible_rechecks(originals, records))
     for key in recovered:
         history = records[key]
         if not history["verified"] or history["classification"] != "passed-after-retry":
             raise ValueError("unverified isolated recheck")
+    return records, recovered, files
+
+
+def selected_smoke_sources(routing):
+    """Keep script identity, routing lane and every selected shard unambiguous."""
+    sources = {}
+    for runner in ("standard", "heavy"):
+        for row in routing_rows(routing, "smoke_" + runner):
+            label = row["label"]
+            scripts = row["scripts"].split()
+            source = f"smoke-results-{runner}-{label}"
+            if (not isinstance(label, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,200}", label)
+                    or source in sources or not scripts or len(scripts) != len(set(scripts))):
+                raise ValueError("invalid smoke routing")
+            for script in scripts:
+                smoke_record("PASSED: " + script)
+            sources[source] = (runner, "script", set(scripts))
+    return sources
+
+
+def smoke_results(data):
+    """Strict report parser shared by original and single-script retry evidence."""
+    lines = data.decode("utf-8").splitlines()
+    if not 0 < len(lines) <= MAX_REPORT_CASES:
+        raise ValueError("invalid smoke report case count")
+    records = {}
+    for line in lines:
+        status, script = smoke_record(line)
+        if script in records:
+            raise ValueError("duplicate smoke result")
+        records[script] = status.lower()
+    return records
+
+
+def live_smoke_failure(row):
+    """A terminal, unhandled, call-local command result, never a log inference."""
+    call = row.get("smoke_failure")
+    fields = {"kind", "script", "command_id", "operation", "phase", "raw_exit", "terminal", "handled"}
+    return bool(isinstance(call, dict) and set(call) == fields
+                and call["kind"] == "live-command" and call["script"] == row["case"]
+                and isinstance(call["command_id"], str) and re.fullmatch(r"[a-f0-9]{32}", call["command_id"])
+                and call["operation"] in ("start", "stop", "restart", "status", "query", "info", "send")
+                and call["phase"] == "call" and row["phase"] == "script"
+                and call["terminal"] is True and call["handled"] is False
+                and type(call["raw_exit"]) is int and type(row["raw_exit"]) is int
+                and call["raw_exit"] == row["raw_exit"] and 0 < row["raw_exit"] <= 255
+                and row["raw_exit"] != 77 and row["outcome"] == "failed"
+                and row["required_skip"] is False)
+
+
+def eligible_smoke_rechecks(rows, records):
+    """Bind raw failed reports to observed live calls and actual runtime inputs."""
+    from ci_execution_ledger import runtime_observed
+    selected = []
+    for row in rows:
+        item = records[row["source_artifact"], row["script"]]
+        original = next(value for value in reversed(item["executions"])
+                        if value["logical_job_key"] != "smoke-flake-recheck")
+        if (item["verified"] and runtime_observed(original) and live_smoke_failure(original)
+                and original["report_sha256"] == row["original_report_sha256"]):
+            selected.append(dict(row, runtime_backend=original["effective_backend"]))
+    return selected
+
+
+def validate_smoke_rechecks(artifacts, outputs, expected_rows):
+    """Validate the complete ordered dispatch, original bytes and exact retry inventory."""
+    rows = validate_recheck_matrix(outputs, expected_rows)
+    folders = [artifacts / f"smoke-recheck-results-{row['source_artifact']}-{number}"
+               for number, row in enumerate(rows)]
+    if set(folders) != set(artifacts.glob("smoke-recheck-results-*")):
+        raise ValueError("missing or unexpected smoke retry artifacts")
+    recovered, files = set(), set()
+    for row, folder in zip(rows, folders):
+        source = artifacts / row["source_artifact"] / "smoke-results.txt"
+        original = read_bytes(source)
+        if (source.is_symlink() or hashlib.sha256(original).hexdigest() != row["original_report_sha256"]
+                or smoke_results(original).get(row["script"]) != "failed"):
+            raise ValueError("changed original smoke failure")
+        report, code = folder / "smoke-results.txt", folder / "exit-code.txt"
+        if (folder.is_symlink() or set(folder.iterdir()) != {report, code}
+                or report.is_symlink() or code.is_symlink()):
+            raise ValueError("unexpected smoke retry inventory")
+        records = smoke_results(read_bytes(report))
+        if set(records) != {row["script"]}:
+            raise ValueError("retry did not report exactly the selected script")
+        raw = read_bytes(code, 32).strip()
+        if not re.fullmatch(rb"[0-9]{1,3}", raw):
+            raise ValueError("invalid smoke retry exit")
+        result = records[row["script"]]
+        if result == "passed" and raw == b"0":
+            recovered.add((row["source_artifact"], row["script"]))
+        elif result != "failed" or not 0 < int(raw) <= 255 or int(raw) == 77:
+            raise ValueError("invalid smoke retry outcome")
+        files.update((report, code))
+    return recovered, files
+
+
+def verified_smoke_history(artifacts, routing, outputs, originals, routing_path, recheck_path,
+                           smoke_recheck_path):
+    """Use identical provenance and eligibility for the required gate and reporter."""
+    from ci_execution_ledger import histories
+    records = histories(artifacts, routing, routing_path, recheck_path, smoke_recheck_path)
+    recovered, files = validate_smoke_rechecks(artifacts, outputs, eligible_smoke_rechecks(originals, records))
+    for key in recovered:
+        if not records[key]["verified"] or records[key]["classification"] != "passed-after-retry":
+            raise ValueError("unverified smoke recovery")
     return records, recovered, files

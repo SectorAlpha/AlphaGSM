@@ -44,9 +44,10 @@ import xml.etree.ElementTree as ET
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ci_recovery_evidence import (  # noqa: E402
     matrix_rows, parse_cases, pytest_nodeid_from_testcase, read_manifest as read_ci_manifest,
-    routing_rows, runtime_backend_from_artifact, smoke_record, verified_history)
+    routing_rows, runtime_backend_from_artifact, smoke_record, verified_history, verified_smoke_history)
 from ci_execution_ledger import describe  # noqa: E402
 from collect_integration_rechecks import collect_failed_rechecks  # noqa: E402
+from collect_smoke_rechecks import collect_failed_rechecks as collect_smoke  # noqa: E402
 
 LABEL = "game-check"
 LABEL_COLOR = "d93f0b"
@@ -213,19 +214,25 @@ def _cases(path: Path, problems: list[str]) -> list[ET.Element]:
 
 
 def collect_results(artifacts: Path, routing_path: Path | None = None,
-                    recheck_manifest: Path | None = None) -> Collection:
+                    recheck_manifest: Path | None = None, smoke_recheck_manifest: Path | None = None) -> Collection:
     """Group smoke and integration outcomes by game, ignoring recovered flakes."""
     results: dict[str, GameResult] = {}
     problems: list[str] = []
     recovered: set[tuple[str, str]] = set()
+    smoke_failures = {}
     reported_files: dict[str, set[str]] = {}
     patterns = ("integration-recheck-results-*/recheck-results.xml",
+                "smoke-recheck-results-*/smoke-results.txt",
                 "smoke-results-*/smoke-results.txt", "integration-results-*/results.xml")
     reports = list(itertools.islice(itertools.chain.from_iterable(
         artifacts.glob(pattern) for pattern in patterns), MAX_REPORT_FILES + 1))
     if len(reports) > MAX_REPORT_FILES:
         return Collection({}, ["report count budget exceeded"])
-    for path in sorted(path for path in reports if path.name == "smoke-results.txt"):
+    for path in reports:
+        if path.parent.name.startswith("smoke-recheck-results-"):
+            _read_report(path, problems)
+    for path in sorted(path for path in reports if path.name == "smoke-results.txt"
+                       and path.parent.name.startswith("smoke-results-")):
         data = _read_report(path, problems)
         if data is None:
             continue
@@ -247,7 +254,9 @@ def collect_results(artifacts: Path, routing_path: Path | None = None,
             game = _game(results, Path(script).stem.removeprefix("run_"))
             game.seen.add(script)
             if status == "FAILED":
-                game.failures.append(Failure(script, "smoke", ""))
+                failure = Failure(script, "smoke", "")
+                game.failures.append(failure)
+                smoke_failures[path.parent.name, script] = failure
             elif status == "PASSED":
                 game.passed += 1
             else:
@@ -266,7 +275,16 @@ def collect_results(artifacts: Path, routing_path: Path | None = None,
                 raise ValueError("unexpected smoke result file")
             originals = collect_failed_rechecks(artifacts, routing)
             history, recovered, _ = verified_history(
-                artifacts, routing, read_manifest(recheck_manifest), originals, routing_path, recheck_manifest)
+                artifacts, routing, read_manifest(recheck_manifest), originals, routing_path, recheck_manifest,
+                smoke_recheck_manifest)
+            if smoke_recheck_manifest is not None:
+                smoke_history, smoke_recovered, _ = verified_smoke_history(
+                    artifacts, routing, read_manifest(smoke_recheck_manifest), collect_smoke(artifacts, routing),
+                    routing_path, recheck_manifest, smoke_recheck_manifest)
+                history.update(smoke_history)
+                recovered.update(smoke_recovered)
+            elif any(artifacts.glob("smoke-recheck-results-*")):
+                raise ValueError("missing smoke recheck manifest")
             for (_, case), item in history.items():
                 game = Path(case.split("::")[0]).stem.removeprefix("test_").removeprefix("run_")
                 result = _game(results, game)
@@ -278,6 +296,15 @@ def collect_results(artifacts: Path, routing_path: Path | None = None,
             evidence_verified = True
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             recovered.clear()
+
+    if evidence_verified:
+        for key in recovered:
+            failure = smoke_failures.get(key)
+            if failure is not None:
+                game = _game(results, Path(key[1]).stem.removeprefix("run_"))
+                # Identical scripts in two routed lanes are separate outcomes.
+                game.failures = [item for item in game.failures if item is not failure]
+                game.passed += 1
 
     for path in sorted(path for path in reports if path.name == "results.xml"):
         artifact = path.parent.name
@@ -714,6 +741,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--routing", type=Path,
                         help="the run's ci-routing.json; without it nothing is closed and the summary is left alone")
     parser.add_argument("--recheck-manifest", type=Path, help="the run's ci-rechecks.json")
+    parser.add_argument("--smoke-recheck-manifest", type=Path, help="the run's ci-smoke-rechecks.json")
     parser.add_argument("--dry-run", action="store_true", help="print the planned actions without calling GitHub")
     args = parser.parse_args(argv)
     root = Path(__file__).resolve().parents[1]
@@ -725,7 +753,7 @@ def main(argv: list[str] | None = None) -> int:
         if mode == "skip":
             print("The run tested no games; filing nothing.")
             return 0
-    collection = collect_results(args.artifacts, args.routing, args.recheck_manifest)
+    collection = collect_results(args.artifacts, args.routing, args.recheck_manifest, args.smoke_recheck_manifest)
     if not collection.results:
         print("No game results found; filing nothing.")
         return 0

@@ -78,6 +78,19 @@ def _record_smoke_exit(script, child_exit):
         return
 
 
+def _prepare_smoke_observation(command, environment):
+    """A case can only inherit observations from this exact script invocation."""
+    case, directory = environment.get("ALPHAGSM_CI_SCRIPT"), environment.get("ALPHAGSM_CI_OBSERVATIONS")
+    if environment.get("GITHUB_ACTIONS") != "true" or not case or not directory:
+        return
+    script = command[1] if Path(command[0]).name in ("bash", "sh") and len(command) > 1 else command[0]
+    if Path(script).resolve() != (REPO_ROOT / case).resolve() or not case.startswith("tests/smoke_tests/run_") or not case.endswith(".sh"):
+        raise ValueError("smoke command does not match the selected logical script")
+    key = hashlib.sha256(case.encode()).hexdigest()
+    for suffix in (".smoke-failure", ".workshop-exit"):
+        (Path(directory) / (key + suffix)).unlink(missing_ok=True)
+
+
 def main(argv=None):
     """Execute trusted argv, preserving context and rejecting required smoke skips."""
     command = list(sys.argv[1:] if argv is None else argv)
@@ -99,8 +112,9 @@ def main(argv=None):
         part for part in (existing_options, f"-p {PYTEST_PLUGIN}") if part
     )
     try:
+        _prepare_smoke_observation(command, environment)
         result = subprocess.run(command, env=environment, check=False)
-    except OSError:
+    except (OSError, ValueError):
         print("Unable to execute CI Workshop command", file=sys.stderr)
         return 127
     if required_script:

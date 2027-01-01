@@ -7,6 +7,7 @@ Historical detail lives in git history. Keep this file focused on release-facing
  high-level milestones.
 
 2027-01-01
+- CI: recheck each proven live smoke failure once on a fresh matching runner, retain original exits and execution history, and keep setup, prerequisite and artifact failures blocking.
 - CI diagnostics: retain opt-in failure metadata before cleanup, add safe RCON stage evidence and NS2 crash metadata, and exclude command arguments and configuration dumps from smoke diagnostics.
 - CI: distinguish inherited GitHub job aliases from actual rerun executions and retain their exact original producer references and audit evidence.
 - Downloads: bound Minecraft binary fixture acquisition to 120 seconds and Vintage Story release lookup to 30 seconds, retrying only transient failures.

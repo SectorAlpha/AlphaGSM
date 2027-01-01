@@ -87,6 +87,15 @@ jobs:
           github-token: ${{ github.token }}
           name: ${{ steps.inventory.outputs.rechecks }}
           path: ci-metadata
+      - name: Download smoke recheck manifest
+        if: steps.inventory.outputs.smoke_rechecks != ''
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          run-id: ${{ env.SOURCE_RUN_ID }}
+          github-token: ${{ github.token }}
+          name: ${{ steps.inventory.outputs.smoke_rechecks }}
+          path: ci-metadata
       - name: Download separate execution documents
         uses: actions/download-artifact@v8
         with:
@@ -102,7 +111,11 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ env.SOURCE_RUN_ID }}
-        run: >-
-          python3 scripts/ci_game_failure_issues.py artifacts
-          --run-url "$RUN_URL" --routing ci-metadata/ci-routing.json
-          --recheck-manifest ci-metadata/ci-rechecks.json
+        run: |
+          smoke_args=()
+          if [ -n "${{ steps.inventory.outputs.smoke_rechecks }}" ]; then
+            smoke_args=(--smoke-recheck-manifest ci-metadata/ci-smoke-rechecks.json)
+          fi
+          python3 scripts/ci_game_failure_issues.py artifacts \
+            --run-url "$RUN_URL" --routing ci-metadata/ci-routing.json \
+            --recheck-manifest ci-metadata/ci-rechecks.json "${smoke_args[@]}"
