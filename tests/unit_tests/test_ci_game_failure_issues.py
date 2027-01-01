@@ -681,6 +681,40 @@ def test_complete_reports_from_both_selected_backends_authorize_recovery(tmp_pat
     assert complete and not reason
 
 
+def test_extra_original_xml_cannot_recover_an_open_game_issue(tmp_path):
+    game = "mumbleserver"
+    source = "integration-results-standard-batch-1-of-1-docker"
+    write_integration(tmp_path, source, [case(game, message=QUERY)])
+    (tmp_path / source / "other.xml").write_text(f"<testsuite>{case(game, message=QUERY)}</testsuite>")
+    recheck = tmp_path / f"integration-recheck-results-{source}-0"
+    recheck.mkdir()
+    (recheck / "recheck-results.xml").write_text(f"<testsuite>{case(game)}</testsuite>")
+    (recheck / "exit-code.txt").write_text("0")
+    routing, manifest = recheck_metadata(tmp_path, source, game)
+    collection = gi.collect_results(tmp_path, routing, manifest)
+
+    assert_no_destructive_plan(tmp_path, routing, collection)
+    assert collection.results[game].failures and collection.results[game].passed == 0
+
+
+@pytest.mark.parametrize("extra", ["smoke-result", "smoke-artifact", "integration-result"])
+def test_full_run_with_unselected_game_evidence_cannot_close_issues(tmp_path, extra):
+    artifacts = tmp_path / "artifacts"
+    cases = [case("warbandserver")]
+    lines = ["PASSED: tests/smoke_tests/run_warbandserver.sh"]
+    if extra == "integration-result":
+        cases.append(case("mumbleserver"))
+    elif extra == "smoke-result":
+        lines.append("PASSED: tests/smoke_tests/run_mumbleserver.sh")
+    else:
+        write_smoke(artifacts, "smoke-results-standard-other", ["PASSED: tests/smoke_tests/run_mumbleserver.sh"])
+    write_integration(artifacts, "integration-results-standard-a", cases)
+    write_smoke(artifacts, "smoke-results-standard-s", lines)
+    routing = routing_for(tmp_path, ["s"], ["a"], selections=True)
+
+    assert_no_destructive_plan(artifacts, routing, gi.collect_results(artifacts, routing, recheck_manifest(tmp_path)))
+
+
 def test_direct_pass_without_recheck_manifest_cannot_authorize_closure(tmp_path):
     artifacts = tmp_path / "artifacts"
     write_integration(artifacts, "integration-results-standard-process", [case("warbandserver")])
