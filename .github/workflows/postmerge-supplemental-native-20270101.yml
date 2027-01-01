@@ -220,11 +220,11 @@ jobs:
           event_pid=$!
           trap 'kill "$event_pid" 2>/dev/null || true; wait "$event_pid" 2>/dev/null || true' EXIT
           # Same absolute workspace and temp mounts keep every child game bind
-          # visible to the host daemon. Host networking preserves localhost probes.
-          # Give the actual tools container an inspectable kernel hostname:
-          # host-network Docker otherwise defaults to the host VM hostname.
+          # visible to the host daemon. Bridge networking matches the canonical
+          # integration job: its gateway reaches published sibling game ports.
+          # Give the actual tools container an inspectable kernel hostname.
           tools_container_name="alphagsm-supplemental-${SOURCE_SHA:0:12}-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          docker run --rm --interactive --init --network host \
+          docker run --rm --interactive --init --network bridge \
             --name "$tools_container_name" --hostname "$tools_container_name" \
             --cidfile "$PROOF_DIR/tools-container-id.txt" \
             --mount "type=bind,source=$GITHUB_WORKSPACE,target=$GITHUB_WORKSPACE" \
@@ -275,6 +275,8 @@ jobs:
           import socket
           import subprocess
 
+          from tests.integration_tests import conftest as integration_conftest
+
           proof = Path(os.environ["PROOF_DIR"])
           expected = os.environ["SUPPLEMENTAL_TOOLS_CONTAINER"]
           kernel_hostname = socket.gethostname().strip()
@@ -296,6 +298,11 @@ jobs:
           actual_name = inspect("{{.Name}}")
           configured_hostname = inspect("{{.Config.Hostname}}")
           mounts = json.loads(inspect("{{json .Mounts}}"))
+          network_mode = inspect("{{.HostConfig.NetworkMode}}")
+          networks = json.loads(inspect("{{json .NetworkSettings.Networks}}"))
+          route = Path(integration_conftest.DOCKER_ROUTE_FILE).read_text(encoding="ascii")
+          runtime_gateway = integration_conftest._docker_bridge_gateway()
+          runtime_probe_hosts = integration_conftest._runtime_probe_hosts("127.0.0.1")
           # Keep proof free of Config.Env: it contains the read-only CI token.
           record = {
               "sourceCommit": os.environ["SOURCE_SHA"],
@@ -308,11 +315,23 @@ jobs:
               "configuredHostname": configured_hostname,
               "cgroup": Path("/proc/self/cgroup").read_text(),
               "mounts": mounts,
+              "networkMode": network_mode,
+              "networks": networks,
+              "route": route,
+              "runtimeGateway": runtime_gateway,
+              "runtimeProbeHosts": runtime_probe_hosts,
           }
           (proof / "tools-self-inspect.json").write_text(json.dumps(record, indent=2) + "\n")
           print(json.dumps(record, indent=2))
           if actual_id != expected_id or actual_name != "/" + expected or configured_hostname != expected:
               raise SystemExit("Self-inspection must refer to the actual created tools container")
+          if network_mode != "bridge" or set(networks) != {"bridge"}:
+              raise SystemExit("Tools container must use the real default Docker bridge network")
+          inspected_gateway = networks["bridge"].get("Gateway")
+          if not inspected_gateway or runtime_gateway != inspected_gateway:
+              raise SystemExit("Actual integration helper gateway must match the inspected Docker bridge gateway")
+          if runtime_probe_hosts != ("127.0.0.1", inspected_gateway):
+              raise SystemExit("Integration probes must use loopback and the actual Docker bridge gateway")
           bind_pairs = {
               (mount.get("Source"), mount.get("Destination"))
               for mount in mounts if mount.get("Type") == "bind"
