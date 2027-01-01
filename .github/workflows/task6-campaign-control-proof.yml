@@ -14,10 +14,10 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 6483079f0a526435b5f278c4fc1173c7b128f6cf
+          ref: 6cea687eb6c29a11ba5e5900a2eda4a3208640c3
           persist-credentials: false
       - name: Assert exact disabled controller
-        run: test "$(git rev-parse HEAD)" = "6483079f0a526435b5f278c4fc1173c7b128f6cf"
+        run: test "$(git rev-parse HEAD)" = "6cea687eb6c29a11ba5e5900a2eda4a3208640c3"
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: "3.10"
@@ -35,7 +35,7 @@ jobs:
           path: task6-controls.log
           if-no-files-found: error
 
-  final-evidence-red:
+  final-evidence-controls:
     runs-on: ubuntu-22.04
     timeout-minutes: 15
     env:
@@ -43,10 +43,10 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 6483079f0a526435b5f278c4fc1173c7b128f6cf
+          ref: 6cea687eb6c29a11ba5e5900a2eda4a3208640c3
           persist-credentials: false
       - name: Assert exact disabled controller
-        run: test "$(git rev-parse HEAD)" = "6483079f0a526435b5f278c4fc1173c7b128f6cf"
+        run: test "$(git rev-parse HEAD)" = "6cea687eb6c29a11ba5e5900a2eda4a3208640c3"
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: "3.10"
@@ -60,6 +60,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: task6-final-evidence-red-${{ github.run_id }}-${{ github.run_attempt }}
+          name: task6-final-evidence-controls-${{ github.run_id }}-${{ github.run_attempt }}
           path: task6-final-evidence.xml
           if-no-files-found: error
