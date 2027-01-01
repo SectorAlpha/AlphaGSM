@@ -92,6 +92,7 @@ def write_index(root, routing, routing_path, recheck_path=None):
         doc = {"schema_version": 1, "run_id": 102, "producer_attempt": 1, "job_id": number,
                "run_head_sha": "a" * 40, "tested_checkout_sha": "b" * 40, "workflow_sha": "c" * 40,
                "canonical": name, "logical_job_key": job, "matrix_key": "single", "role": "initial",
+               "manifest_text": path.read_bytes().decode("utf-8"),
                "upstream": {}, "executions": [], "files": {files[0]: ledger.digest(path.read_bytes())}}
         for offset, kind in enumerate(("result", "metadata")):
             doc[kind + "_artifact"] = {"name": ledger.physical_name(doc, kind), "id": number * 2 + offset,

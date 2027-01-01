@@ -298,6 +298,8 @@ def test_collector_materializes_only_validated_inherited_reports(ledger, tmp_pat
         doc = {**base, "job_id": None, "schema_version": 1, "canonical": name, "logical_job_key": key,
                "matrix_key": first["matrix_key"] if rows else "single", "executions": rows,
                "files": {filename: ledger.digest(data) for filename, data in files.items()}, "upstream": refs}
+        if name == ledger.ROUTING:
+            doc["manifest_text"] = files["ci-routing.json"].decode("utf-8")
         job(ledger.job_name(doc))
         docs[ledger.physical_name(doc, "metadata")] = doc
         for kind in ("result", "metadata"):
