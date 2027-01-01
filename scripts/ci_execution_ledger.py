@@ -872,7 +872,7 @@ def main():
         name = args.name
         if name.startswith("ci-meta-"):
             outputs["name"] = name
-        elif name.startswith("integration-diagnostics-") or name in ("ci-index", "ci-job-outcomes"):
+        elif name.startswith(("integration-diagnostics-", "smoke-diagnostics-")) or name in ("ci-index", "ci-job-outcomes"):
             outputs["name"] = f'{name}-r{os.environ["GITHUB_RUN_ID"]}-a{os.environ["GITHUB_RUN_ATTEMPT"]}'
         else:
             outputs["name"], outputs["metadata"] = prepare(name)

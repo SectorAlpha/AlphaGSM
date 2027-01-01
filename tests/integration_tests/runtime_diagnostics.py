@@ -515,10 +515,12 @@ def _selected_runtime(env, process_snapshot):
                 result['state'] = data
             elif isinstance(data, dict) and isinstance(data.get('processes'), list):
                 result['resources'] = data.get('resources')
-                result['native_processes'] = [
+                native = [
                     {field: row[field] for field in ('pid', 'comm', 'game_identity', 'native_exit', 'crash_metadata')
                      if field in row} for row in data['processes'][:32] if isinstance(row, dict) and 'game_identity' in row
                 ]
+                if native:
+                    result['native_processes'] = native
     except (OSError, ValueError, TypeError, AttributeError):
         return result
     return result
@@ -652,12 +654,9 @@ def _smoke_command_metadata(env, *, failed=False):
                    'checkout_sha': env.get('ALPHAGSM_DIAGNOSTIC_CHECKOUT_SHA', '')}
         if target:
             target.parent.mkdir(parents=True, exist_ok=True)
-            # Preserve the first failure; cleanup cannot replace its correlation.
-            try:
-                with target.open('x', encoding='utf-8') as handle:
-                    json.dump(context, handle)
-            except FileExistsError:
-                pass
+            # Advance the active cause; every prior command remains in JSONL evidence.
+            with target.open('w', encoding='utf-8') as handle:
+                json.dump(context, handle)
     elif target:
         try:
             context = _bounded_json(target)
@@ -671,10 +670,11 @@ def _smoke_command_metadata(env, *, failed=False):
     safe_env = dict(env)
     if isinstance(checkout, str) and re.fullmatch(r'[a-f0-9]{40}', checkout):
         safe_env['ALPHAGSM_DIAGNOSTIC_CHECKOUT_SHA'] = checkout
+    known_failure = failed or identifier is not None
     return capture_failure_evidence(safe_env, operation, 'command' if failed else 'before_cleanup',
-                                    'exit_status', command_id=identifier,
+                                    'exit_status' if known_failure else 'unknown', command_id=identifier,
                                     elapsed=context.get('elapsed'), remaining=context.get('remaining'),
-                                    failure_reason='command_failed')
+                                    failure_reason='command_failed' if known_failure else None)
 
 
 if __name__ == '__main__':
