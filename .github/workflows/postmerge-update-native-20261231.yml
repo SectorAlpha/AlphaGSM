@@ -14,7 +14,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 5c5b56ecfcb58c19574ddf820cecd7163800dcd2
+          ref: f2e5c82a393ce39cfd74fc81413d921e0c647765
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -34,7 +34,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 5c5b56ecfcb58c19574ddf820cecd7163800dcd2
+          ref: f2e5c82a393ce39cfd74fc81413d921e0c647765
       - uses: actions/setup-python@v5
         with:
           python-version: '3.10'
@@ -46,7 +46,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 5c5b56ecfcb58c19574ddf820cecd7163800dcd2
+          ref: f2e5c82a393ce39cfd74fc81413d921e0c647765
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -75,7 +75,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 5c5b56ecfcb58c19574ddf820cecd7163800dcd2
+          ref: f2e5c82a393ce39cfd74fc81413d921e0c647765
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -148,7 +148,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 5c5b56ecfcb58c19574ddf820cecd7163800dcd2
+          ref: f2e5c82a393ce39cfd74fc81413d921e0c647765
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -156,7 +156,6 @@ jobs:
       - run: python -m pip install -r requirements.txt
       - run: python -m pytest -q tests/unit_tests/core/test_update_transaction.py tests/unit_tests/core/test_binary_update.py
       - name: Install only the pinned freezer for the small native image fixture
-        run: python -m pip install pyinstaller==6.16.0 pyinstaller-hooks-contrib==2026.7 setuptools==84.0.0
+        run: python -m pip install pyinstaller==6.16.0 pyinstaller-hooks-contrib==2026.7 setuptools==84.1.0
       - name: Bind the actual onefile image and reject a stale installed path
         run: python tests/release_trust/check_frozen_update_transaction.py
-
