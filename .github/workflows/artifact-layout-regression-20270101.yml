@@ -1,0 +1,97 @@
+name: Artifact download directory contract
+on:
+  push:
+    branches: [codex/merge-verifier-20261230]
+    paths: [.github/workflows/artifact-layout-regression-20270101.yml]
+permissions:
+  contents: read
+  actions: read
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+jobs:
+  synthetic-fixtures:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Create synthetic layout fixtures, never game evidence
+        shell: bash
+        run: |
+          mkdir -p fixture/single fixture/many-one fixture/many-two
+          python3 - <<'PY'
+          from pathlib import Path
+          for kind in ('single', 'many-one', 'many-two'):
+              (Path('fixture') / kind / 'results.xml').write_text(
+                  '<testsuites><testsuite name="synthetic-layout-only" tests="1">'
+                  f'<testcase classname="synthetic" name="{kind}"/>'
+                  '</testsuite></testsuites>\n')
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: layout-single-fixture
+          path: fixture/single/results.xml
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: layout-many-one
+          path: fixture/many-one/results.xml
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: layout-many-two
+          path: fixture/many-two/results.xml
+          if-no-files-found: error
+  directory-contract:
+    needs: synthetic-fixtures
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [v4, v8]
+        case: [single, multiple, named]
+    steps:
+      - name: Download through the existing v4 client
+        if: matrix.version == 'v4'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ github.run_id }}
+          name: ${{ matrix.case == 'named' && 'layout-single-fixture' || '' }}
+          pattern: ${{ matrix.case == 'multiple' && 'layout-many-*' || (matrix.case == 'single' && 'layout-single-*' || '') }}
+          path: received
+          merge-multiple: false
+      - name: Download through the proposed v8 client
+        if: matrix.version == 'v8'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ github.run_id }}
+          name: ${{ matrix.case == 'named' && 'layout-single-fixture' || '' }}
+          pattern: ${{ matrix.case == 'multiple' && 'layout-many-*' || (matrix.case == 'single' && 'layout-single-*' || '') }}
+          path: received
+          merge-multiple: false
+      - name: Require the established consumer directory contract
+        env:
+          FIXTURE_CASE: ${{ matrix.case }}
+          CLIENT_VERSION: ${{ matrix.version }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          root = Path('received')
+          expected = {
+              'single': ['layout-single-fixture/results.xml'],
+              'multiple': ['layout-many-one/results.xml', 'layout-many-two/results.xml'],
+              'named': ['results.xml'],
+          }[os.environ['FIXTURE_CASE']]
+          actual = sorted(str(path.relative_to(root)) for path in root.rglob('results.xml'))
+          print('client=', os.environ['CLIENT_VERSION'], 'case=', os.environ['FIXTURE_CASE'])
+          print('expected=', expected, 'actual=', actual)
+          assert actual == expected, 'Downloader changed the artifact-directory consumer contract'
+          for name in actual:
+              suite = ET.parse(root / name).getroot().find('testsuite')
+              assert suite is not None and suite.get('name') == 'synthetic-layout-only'
+          print('PASS synthetic artifact directory contract')
+          PY
