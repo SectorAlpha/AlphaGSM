@@ -114,7 +114,10 @@ def test_sniper_elite_4_smoke_captures_exited_container_diagnostics():
     diagnostics_call = 'capture_container_process_diagnostics "$SERVER_NAME"'
 
     assert "capture_container_process_diagnostics()" in helpers
-    assert "ExitCode: {{.State.ExitCode}}" in helpers
+    assert '"$REPO_ROOT/tests/integration_tests/runtime_diagnostics.py"' in helpers
+    assert '--failure-metadata' in helpers
+    collector = Path("tests/integration_tests/runtime_diagnostics.py").read_text(encoding="utf-8")
+    assert '"ExitCode"' in collector and '"Running"' in collector
     assert diagnostics_call in text
 
 
@@ -215,9 +218,12 @@ def test_astroneer_smoke_captures_process_and_engine_config_before_cleanup():
     )
 
     assert "capture_container_process_diagnostics()" in helpers
-    assert "ExitCode: {{.State.ExitCode}}" in helpers
-    assert 'docker exec "$container_name" ps -eo pid,ppid,stat,comm,args' in helpers
-    assert "ALPHAGSM_PREFER_PROTON" in helpers
+    assert '"$REPO_ROOT/tests/integration_tests/runtime_diagnostics.py"' in helpers
+    assert '--failure-metadata' in helpers
+    assert 'ps -eo pid,ppid,stat,comm,args' not in helpers
+    assert '{{.Config.Cmd}}' not in helpers and '{{.Config.Entrypoint}}' not in helpers
+    assert '{{range .Config.Env}}' not in helpers
+    assert "sed -n '1,160p'" not in helpers
     assert diagnostics_call in text
     assert engine_config in text
     assert server_settings in text
@@ -267,7 +273,9 @@ def test_workflow_reports_smoke_skips_separately_from_passes_and_failures():
     assert text.count('if [ "$rc" -eq 77 ]; then') == 2
     assert "scripts/summarize_tests.py artifacts" in text
     summary = Path("scripts/summarize_tests.py").read_text(encoding="utf-8")
-    assert "('PASSED', 'SKIPPED', 'FAILED')" in summary
+    assert "smoke_record(line)" in summary
+    parser = Path("scripts/ci_recovery_evidence.py").read_text(encoding="utf-8")
+    assert "('PASSED', 'SKIPPED', 'FAILED')" in parser
 
 
 def test_strict_glob_readiness_alias_reuses_required_helper():

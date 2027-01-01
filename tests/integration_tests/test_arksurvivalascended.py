@@ -2,6 +2,7 @@
 
 import json
 import os
+import sys
 
 import pytest
 
@@ -16,8 +17,7 @@ from conftest import (
     write_config,
     alphagsm_env,
     run_and_assert_ok,
-    run_alphagsm,
-    log_command_result,
+    capture_alphagsm_stop,
     wait_for_info_protocol,
     wait_for_generic_udp_closed,
     wait_for_tcp_closed,
@@ -120,8 +120,7 @@ def test_arksurvivalascended_lifecycle(tmp_path):
         assert info_data["port"] == info_json["port"]
     finally:
         # stop
-        stop_result = run_alphagsm(env, server_name, "stop")
-        log_command_result("alphagsm stop", stop_result)
+        stop_result = capture_alphagsm_stop(env, server_name, sys.exc_info()[1])
 
     # verify stopped
     assert stop_result.returncode == 0, stop_result.stderr or stop_result.stdout

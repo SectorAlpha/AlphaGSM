@@ -48,8 +48,17 @@ jobs:
           assert not any(case.find(kind) is not None for case in cases for kind in ('skipped', 'failure', 'error'));
           print('All four native Windows cases passed without skips.')"
       - name: Upload native Windows evidence
+        id: evidence
         if: always()
         uses: ./.github/actions/upload-test-artifact
         with:
+          immutable: "true"
           name: windows-native-unit-results-windows
           path: windows-native-unit-results.xml
+      - name: Upload immutable producer metadata
+        if: ${{ always() && steps.evidence.outputs.metadata != '' }}
+        uses: ./.github/actions/upload-test-artifact
+        with:
+          immutable: "true"
+          name: ${{ steps.evidence.outputs.metadata }}
+          path: ${{ steps.evidence.outputs.metadata }}.json

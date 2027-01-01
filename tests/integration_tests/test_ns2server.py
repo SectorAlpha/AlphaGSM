@@ -14,6 +14,7 @@ from tests.smoke_tests.ns2_workshop import (
 import pytest
 
 from conftest import (
+    _failure_evidence,
     workshop_runtime_backends,
     alphagsm_env,
     capture_alphagsm_stop,
@@ -339,5 +340,8 @@ def _verify_workshop_execution(env, server_name, item_ids, query_port, http_port
             except (ValueError, OSError, AssertionError, subprocess.SubprocessError) as exc:
                 error = exc
         time.sleep(2)
+    _failure_evidence(env, "readiness", "readiness", "timeout",
+                      elapsed=max(0.0, time.monotonic() - deadline + 300.0),
+                      remaining=0.0, failure_reason="deadline_expired")
     output = run_and_assert_ok(env, server_name, 'logs', '-n', '20000').stdout
     pytest.fail(f'NS2 engine did not execute Workshop map {map_name} from {item}: {error}\n{output[-20000:]}')

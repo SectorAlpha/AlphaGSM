@@ -7,6 +7,11 @@ Historical detail lives in git history. Keep this file focused on release-facing
  high-level milestones.
 
 2027-01-01
+- CI diagnostics: retain opt-in failure metadata before cleanup, add safe RCON stage evidence and NS2 crash metadata, and exclude command arguments and configuration dumps from smoke diagnostics.
+- CI: distinguish inherited GitHub job aliases from actual rerun executions and retain their exact original producer references and audit evidence.
+- Downloads: bound Minecraft binary fixture acquisition to 120 seconds and Vintage Story release lookup to 30 seconds, retrying only transient failures.
+- CI: retain reports across workflow reruns, show actual execution counts and require matching source and runtime evidence for game recoveries and weekly issue closure.
+- CI: keep integration fixture errors blocking and require matching original reports, recheck manifests and successful isolated test exits before crediting a recovery or closing weekly issues.
 - CI: recognize Wreckfest's native prompt redraw before track display names while still requiring the exact Workshop event.
 - Dependencies and CI: update pinned Python packages, isolate UT99 downloader test doubles for pytest 9.2, and align binary and native updater acceptance with the updated test and build tools.
 - Runtime images: update the Docker manager to Python 3.15 slim.

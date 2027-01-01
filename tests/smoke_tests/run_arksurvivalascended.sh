@@ -11,6 +11,7 @@ START_TIMEOUT_SECONDS="${START_TIMEOUT_SECONDS:-300}"
 STOP_TIMEOUT_SECONDS="${STOP_TIMEOUT_SECONDS:-90}"
 SERVER_NAME="${SERVER_NAME:-itarksurviva}"
 SERVER_STARTED=0
+export ALPHAGSM_CI_SCRIPT="${ALPHAGSM_CI_SCRIPT:-tests/smoke_tests/run_arksurvivalascended.sh}"
 LOCAL_DOCKER_IMAGE="alphagsm-wine-proton-runtime:local"
 PUBLISHED_DOCKER_IMAGE="ghcr.io/sectoralpha/alphagsm-wine-proton-runtime:latest"
 
@@ -23,8 +24,8 @@ require_cmd() {
 
 run_alphagsm() {
   echo
-  echo "=== alphagsm $* ==="
-  ALPHAGSM_CONFIG_LOCATION="$CONFIG_PATH" PYTHONPATH="$REPO_ROOT/src" "$PYTHON_BIN" "$ALPHAGSM_SCRIPT" "$@"
+  echo "=== alphagsm ===" >&2
+  run_observed_alphagsm "$@"
 }
 
 resolve_docker_image() {
@@ -49,11 +50,12 @@ cleanup() {
   local rc=$?
   set +e
   if [[ "$rc" -ne 0 && -n "${INSTALL_DIR:-}" ]]; then
+    capture_container_process_diagnostics "$SERVER_NAME"
     capture_application_logs "$INSTALL_DIR"/ShooterGame/Saved/Logs/*.log
     capture_runtime_diagnostics "$SERVER_NAME"
   fi
   if [[ "${SERVER_STARTED:-0}" == "1" ]] && [[ -n "${CONFIG_PATH:-}" && -f "${CONFIG_PATH:-}" ]]; then
-    ALPHAGSM_CONFIG_LOCATION="$CONFIG_PATH" PYTHONPATH="$REPO_ROOT/src" "$PYTHON_BIN" "$ALPHAGSM_SCRIPT" "$SERVER_NAME" stop
+    run_observed_alphagsm "$SERVER_NAME" stop
   fi
 }
 

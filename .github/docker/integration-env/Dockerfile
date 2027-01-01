@@ -12,6 +12,7 @@ ARG DEBIAN_FRONTEND=noninteractive
 # All system packages the integration tests need, baked into the image so each
 # test runner starts ready to go without a per-job apt-get install.
 #
+#   git                                 — check out and identify the actual tested commit
 #   screen                              — AlphaGSM's process supervisor
 #   p7zip-full                          — .7z archive support
 #   zip unzip                          — real CLI backup and restore coverage
@@ -35,6 +36,7 @@ ARG DEBIAN_FRONTEND=noninteractive
 #                                         compile path during integration
 RUN apt-get update -qq \
  && apt-get install -y --no-install-recommends \
+        git \
         screen \
         p7zip-full \
         zip unzip bzip2 xz-utils \

@@ -1,0 +1,3544 @@
+{
+  "description": "Allowlisted REST records from the controlled Mumble-only rerun of run 53141105203; no logs, environment, URLs, actors, or configurations. Jobs are representative selected rows; pagination totals reflect this fixture subset.",
+  "sources": [
+    {
+      "file": "task2-live-attempt1-inventory.json",
+      "sha256": "5ae486515d9f77f8a424cfc6d0d469e1197a0e9031e2e95e27434485e982dd21"
+    },
+    {
+      "file": "TASK2-LIVE-PARTIAL-RERUN-FAILED.json",
+      "sha256": "5ecb93089be67166e021804d17378fefe41e98d2a71a6a7a4f36b29507fd331c"
+    },
+    {
+      "file": "task2-live-attempt2-run-metadata.json",
+      "sha256": "d68cba5f3bb409b1a832139781de90a60c53def0d4b5debfaf85b6d70d062475"
+    }
+  ],
+  "run": {
+    "id": 53141105203,
+    "head_sha": "5f56bbdf209c5d0c6d3f5b30326f28183fa813a3",
+    "run_attempt": 2,
+    "created_at": "2027-01-01T12:52:18Z",
+    "run_started_at": "2027-01-01T13:47:12Z"
+  },
+  "attempts": {
+    "1": {
+      "run": {
+        "id": 53141105203,
+        "head_sha": "5f56bbdf209c5d0c6d3f5b30326f28183fa813a3",
+        "run_attempt": 1,
+        "created_at": "2027-01-01T12:52:18Z",
+        "run_started_at": "2027-01-01T12:52:18Z"
+      },
+      "jobs": [
+        {
+          "id": 164558827373,
+          "run_id": 53141105203,
+          "run_attempt": 1,
+          "head_sha": "5f56bbdf209c5d0c6d3f5b30326f28183fa813a3",
+          "name": "classify-changes",
+          "status": "completed",
+          "conclusion": "success",
+          "created_at": "2027-01-01T12:52:20Z",
+          "started_at": "2027-01-01T12:52:22Z",
+          "completed_at": "2027-01-01T12:52:31Z",
+          "runner_id": 1000076546,
+          "steps": [
+            {
+              "name": "Set up job",
+              "number": 1,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:52:23Z",
+              "completed_at": "2027-01-01T12:52:23Z"
+            },
+            {
+              "name": "Checkout AlphaGSM code",
+              "number": 2,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:52:23Z",
+              "completed_at": "2027-01-01T12:52:27Z"
+            },
+            {
+              "name": "Fetch PR base commit",
+              "number": 3,
+              "status": "completed",
+              "conclusion": "skipped",
+              "started_at": "2027-01-01T12:52:27Z",
+              "completed_at": "2027-01-01T12:52:27Z"
+            },
+            {
+              "name": "Classify Linux game smoke and integration scope",
+              "number": 4,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:52:27Z",
+              "completed_at": "2027-01-01T12:52:27Z"
+            },
+            {
+              "name": "Upload routing manifest",
+              "number": 5,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:52:27Z",
+              "completed_at": "2027-01-01T12:52:28Z"
+            },
+            {
+              "name": "Upload immutable producer metadata",
+              "number": 6,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:52:28Z",
+              "completed_at": "2027-01-01T12:52:29Z"
+            },
+            {
+              "name": "Post Checkout AlphaGSM code",
+              "number": 12,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:52:29Z",
+              "completed_at": "2027-01-01T12:52:29Z"
+            },
+            {
+              "name": "Complete job",
+              "number": 13,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:52:29Z",
+              "completed_at": "2027-01-01T12:52:30Z"
+            }
+          ]
+        },
+        {
+          "id": 164558952038,
+          "run_id": 53141105203,
+          "run_attempt": 1,
+          "head_sha": "5f56bbdf209c5d0c6d3f5b30326f28183fa813a3",
+          "name": "windows-native-unit / windows-native-unit",
+          "status": "completed",
+          "conclusion": "success",
+          "created_at": "2027-01-01T12:52:43Z",
+          "started_at": "2027-01-01T12:53:05Z",
+          "completed_at": "2027-01-01T12:54:18Z",
+          "runner_id": 1000076554,
+          "steps": [
+            {
+              "name": "Set up job",
+              "number": 1,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:53:05Z",
+              "completed_at": "2027-01-01T12:53:06Z"
+            },
+            {
+              "name": "Checkout AlphaGSM code",
+              "number": 2,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:53:06Z",
+              "completed_at": "2027-01-01T12:53:12Z"
+            },
+            {
+              "name": "Set up Python 3.10",
+              "number": 3,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:53:12Z",
+              "completed_at": "2027-01-01T12:53:54Z"
+            },
+            {
+              "name": "Install pinned dependencies",
+              "number": 4,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:53:54Z",
+              "completed_at": "2027-01-01T12:54:09Z"
+            },
+            {
+              "name": "Run native Windows unit cases",
+              "number": 5,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:54:09Z",
+              "completed_at": "2027-01-01T12:54:11Z"
+            },
+            {
+              "name": "Require all four native Windows passes",
+              "number": 6,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:54:11Z",
+              "completed_at": "2027-01-01T12:54:12Z"
+            },
+            {
+              "name": "Upload native Windows evidence",
+              "number": 7,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:54:12Z",
+              "completed_at": "2027-01-01T12:54:13Z"
+            },
+            {
+              "name": "Upload immutable producer metadata",
+              "number": 8,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:54:13Z",
+              "completed_at": "2027-01-01T12:54:14Z"
+            },
+            {
+              "name": "Post Set up Python 3.10",
+              "number": 15,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:54:14Z",
+              "completed_at": "2027-01-01T12:54:15Z"
+            },
+            {
+              "name": "Post Checkout AlphaGSM code",
+              "number": 16,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:54:15Z",
+              "completed_at": "2027-01-01T12:54:16Z"
+            },
+            {
+              "name": "Complete job",
+              "number": 17,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:54:16Z",
+              "completed_at": "2027-01-01T12:54:16Z"
+            }
+          ]
+        },
+        {
+          "id": 164560174362,
+          "run_id": 53141105203,
+          "run_attempt": 1,
+          "head_sha": "5f56bbdf209c5d0c6d3f5b30326f28183fa813a3",
+          "name": "build-simple-tcp-runtime",
+          "status": "completed",
+          "conclusion": "success",
+          "created_at": "2027-01-01T12:56:21Z",
+          "started_at": "2027-01-01T13:00:33Z",
+          "completed_at": "2027-01-01T13:00:59Z",
+          "runner_id": 1000076586,
+          "steps": [
+            {
+              "name": "Set up job",
+              "number": 1,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:00:33Z",
+              "completed_at": "2027-01-01T13:00:36Z"
+            },
+            {
+              "name": "Checkout AlphaGSM code",
+              "number": 2,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:00:36Z",
+              "completed_at": "2027-01-01T13:00:40Z"
+            },
+            {
+              "name": "Compute simple-tcp runtime image tags from content hash",
+              "number": 3,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:00:40Z",
+              "completed_at": "2027-01-01T13:00:40Z"
+            },
+            {
+              "name": "Log in to GitHub Container Registry",
+              "number": 4,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:00:40Z",
+              "completed_at": "2027-01-01T13:00:41Z"
+            },
+            {
+              "name": "Set up Docker Buildx",
+              "number": 5,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:00:41Z",
+              "completed_at": "2027-01-01T13:00:49Z"
+            },
+            {
+              "name": "Build and push simple-tcp runtime image",
+              "number": 6,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:00:49Z",
+              "completed_at": "2027-01-01T13:00:55Z"
+            },
+            {
+              "name": "Post Build and push simple-tcp runtime image",
+              "number": 9,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:00:55Z",
+              "completed_at": "2027-01-01T13:00:55Z"
+            },
+            {
+              "name": "Post Set up Docker Buildx",
+              "number": 10,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:00:55Z",
+              "completed_at": "2027-01-01T13:00:56Z"
+            },
+            {
+              "name": "Post Log in to GitHub Container Registry",
+              "number": 11,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:00:56Z",
+              "completed_at": "2027-01-01T13:00:56Z"
+            },
+            {
+              "name": "Post Checkout AlphaGSM code",
+              "number": 12,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:00:56Z",
+              "completed_at": "2027-01-01T13:00:56Z"
+            },
+            {
+              "name": "Complete job",
+              "number": 13,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:00:56Z",
+              "completed_at": "2027-01-01T13:00:56Z"
+            }
+          ]
+        },
+        {
+          "id": 164560174377,
+          "run_id": 53141105203,
+          "run_attempt": 1,
+          "head_sha": "5f56bbdf209c5d0c6d3f5b30326f28183fa813a3",
+          "name": "build-wine-proton-runtime",
+          "status": "completed",
+          "conclusion": "success",
+          "created_at": "2027-01-01T12:56:21Z",
+          "started_at": "2027-01-01T12:57:57Z",
+          "completed_at": "2027-01-01T12:58:20Z",
+          "runner_id": 1000076577,
+          "steps": [
+            {
+              "name": "Set up job",
+              "number": 1,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:57:58Z",
+              "completed_at": "2027-01-01T12:58:00Z"
+            },
+            {
+              "name": "Checkout AlphaGSM code",
+              "number": 2,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:58:00Z",
+              "completed_at": "2027-01-01T12:58:02Z"
+            },
+            {
+              "name": "Compute wine-proton runtime image tags from content hash",
+              "number": 3,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:58:02Z",
+              "completed_at": "2027-01-01T12:58:02Z"
+            },
+            {
+              "name": "Log in to GitHub Container Registry",
+              "number": 4,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:58:02Z",
+              "completed_at": "2027-01-01T12:58:03Z"
+            },
+            {
+              "name": "Set up Docker Buildx",
+              "number": 5,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:58:03Z",
+              "completed_at": "2027-01-01T12:58:12Z"
+            },
+            {
+              "name": "Build and push wine-proton runtime image",
+              "number": 6,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:58:12Z",
+              "completed_at": "2027-01-01T12:58:17Z"
+            },
+            {
+              "name": "Post Build and push wine-proton runtime image",
+              "number": 9,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:58:17Z",
+              "completed_at": "2027-01-01T12:58:17Z"
+            },
+            {
+              "name": "Post Set up Docker Buildx",
+              "number": 10,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:58:17Z",
+              "completed_at": "2027-01-01T12:58:18Z"
+            },
+            {
+              "name": "Post Log in to GitHub Container Registry",
+              "number": 11,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:58:18Z",
+              "completed_at": "2027-01-01T12:58:18Z"
+            },
+            {
+              "name": "Post Checkout AlphaGSM code",
+              "number": 12,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:58:18Z",
+              "completed_at": "2027-01-01T12:58:18Z"
+            },
+            {
+              "name": "Complete job",
+              "number": 13,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:58:18Z",
+              "completed_at": "2027-01-01T12:58:18Z"
+            }
+          ]
+        },
+        {
+          "id": 164560174397,
+          "run_id": 53141105203,
+          "run_attempt": 1,
+          "head_sha": "5f56bbdf209c5d0c6d3f5b30326f28183fa813a3",
+          "name": "build-quake-linux-runtime",
+          "status": "completed",
+          "conclusion": "success",
+          "created_at": "2027-01-01T12:56:21Z",
+          "started_at": "2027-01-01T13:01:06Z",
+          "completed_at": "2027-01-01T13:01:21Z",
+          "runner_id": 1000076590,
+          "steps": [
+            {
+              "name": "Set up job",
+              "number": 1,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:01:06Z",
+              "completed_at": "2027-01-01T13:01:08Z"
+            },
+            {
+              "name": "Checkout AlphaGSM code",
+              "number": 2,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:01:08Z",
+              "completed_at": "2027-01-01T13:01:09Z"
+            },
+            {
+              "name": "Compute quake-linux runtime image tags from content hash",
+              "number": 3,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:01:09Z",
+              "completed_at": "2027-01-01T13:01:09Z"
+            },
+            {
+              "name": "Log in to GitHub Container Registry",
+              "number": 4,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:01:09Z",
+              "completed_at": "2027-01-01T13:01:10Z"
+            },
+            {
+              "name": "Set up Docker Buildx",
+              "number": 5,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:01:10Z",
+              "completed_at": "2027-01-01T13:01:14Z"
+            },
+            {
+              "name": "Build and push quake-linux runtime image",
+              "number": 6,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:01:14Z",
+              "completed_at": "2027-01-01T13:01:18Z"
+            },
+            {
+              "name": "Post Build and push quake-linux runtime image",
+              "number": 9,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:01:18Z",
+              "completed_at": "2027-01-01T13:01:18Z"
+            },
+            {
+              "name": "Post Set up Docker Buildx",
+              "number": 10,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:01:18Z",
+              "completed_at": "2027-01-01T13:01:19Z"
+            },
+            {
+              "name": "Post Log in to GitHub Container Registry",
+              "number": 11,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:01:19Z",
+              "completed_at": "2027-01-01T13:01:19Z"
+            },
+            {
+              "name": "Post Checkout AlphaGSM code",
+              "number": 12,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:01:19Z",
+              "completed_at": "2027-01-01T13:01:20Z"
+            },
+            {
+              "name": "Complete job",
+              "number": 13,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:01:20Z",
+              "completed_at": "2027-01-01T13:01:20Z"
+            }
+          ]
+        },
+        {
+          "id": 164560174426,
+          "run_id": 53141105203,
+          "run_attempt": 1,
+          "head_sha": "5f56bbdf209c5d0c6d3f5b30326f28183fa813a3",
+          "name": "build-java-runtime",
+          "status": "completed",
+          "conclusion": "success",
+          "created_at": "2027-01-01T12:56:21Z",
+          "started_at": "2027-01-01T12:57:36Z",
+          "completed_at": "2027-01-01T12:57:55Z",
+          "runner_id": 1000076575,
+          "steps": [
+            {
+              "name": "Set up job",
+              "number": 1,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:57:36Z",
+              "completed_at": "2027-01-01T12:57:38Z"
+            },
+            {
+              "name": "Checkout AlphaGSM code",
+              "number": 2,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:57:38Z",
+              "completed_at": "2027-01-01T12:57:39Z"
+            },
+            {
+              "name": "Compute java runtime image tags from content hash",
+              "number": 3,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:57:39Z",
+              "completed_at": "2027-01-01T12:57:39Z"
+            },
+            {
+              "name": "Log in to GitHub Container Registry",
+              "number": 4,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:57:39Z",
+              "completed_at": "2027-01-01T12:57:40Z"
+            },
+            {
+              "name": "Set up Docker Buildx",
+              "number": 5,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:57:40Z",
+              "completed_at": "2027-01-01T12:57:48Z"
+            },
+            {
+              "name": "Build and push java runtime image",
+              "number": 6,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:57:48Z",
+              "completed_at": "2027-01-01T12:57:53Z"
+            },
+            {
+              "name": "Post Build and push java runtime image",
+              "number": 9,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:57:53Z",
+              "completed_at": "2027-01-01T12:57:53Z"
+            },
+            {
+              "name": "Post Set up Docker Buildx",
+              "number": 10,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:57:53Z",
+              "completed_at": "2027-01-01T12:57:53Z"
+            },
+            {
+              "name": "Post Log in to GitHub Container Registry",
+              "number": 11,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:57:53Z",
+              "completed_at": "2027-01-01T12:57:54Z"
+            },
+            {
+              "name": "Post Checkout AlphaGSM code",
+              "number": 12,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:57:54Z",
+              "completed_at": "2027-01-01T12:57:54Z"
+            },
+            {
+              "name": "Complete job",
+              "number": 13,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:57:54Z",
+              "completed_at": "2027-01-01T12:57:54Z"
+            }
+          ]
+        },
+        {
+          "id": 164560174441,
+          "run_id": 53141105203,
+          "run_attempt": 1,
+          "head_sha": "5f56bbdf209c5d0c6d3f5b30326f28183fa813a3",
+          "name": "build-steamcmd-linux-runtime",
+          "status": "completed",
+          "conclusion": "success",
+          "created_at": "2027-01-01T12:56:21Z",
+          "started_at": "2027-01-01T12:57:44Z",
+          "completed_at": "2027-01-01T12:58:14Z",
+          "runner_id": 1000076576,
+          "steps": [
+            {
+              "name": "Set up job",
+              "number": 1,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:57:44Z",
+              "completed_at": "2027-01-01T12:57:47Z"
+            },
+            {
+              "name": "Checkout AlphaGSM code",
+              "number": 2,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:57:47Z",
+              "completed_at": "2027-01-01T12:57:51Z"
+            },
+            {
+              "name": "Compute steamcmd-linux runtime image tags from content hash",
+              "number": 3,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:57:51Z",
+              "completed_at": "2027-01-01T12:57:51Z"
+            },
+            {
+              "name": "Log in to GitHub Container Registry",
+              "number": 4,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:57:51Z",
+              "completed_at": "2027-01-01T12:57:53Z"
+            },
+            {
+              "name": "Set up Docker Buildx",
+              "number": 5,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:57:53Z",
+              "completed_at": "2027-01-01T12:58:03Z"
+            },
+            {
+              "name": "Build and push steamcmd-linux runtime image",
+              "number": 6,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:58:03Z",
+              "completed_at": "2027-01-01T12:58:10Z"
+            },
+            {
+              "name": "Post Build and push steamcmd-linux runtime image",
+              "number": 9,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:58:10Z",
+              "completed_at": "2027-01-01T12:58:10Z"
+            },
+            {
+              "name": "Post Set up Docker Buildx",
+              "number": 10,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:58:10Z",
+              "completed_at": "2027-01-01T12:58:11Z"
+            },
+            {
+              "name": "Post Log in to GitHub Container Registry",
+              "number": 11,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:58:11Z",
+              "completed_at": "2027-01-01T12:58:11Z"
+            },
+            {
+              "name": "Post Checkout AlphaGSM code",
+              "number": 12,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:58:11Z",
+              "completed_at": "2027-01-01T12:58:11Z"
+            },
+            {
+              "name": "Complete job",
+              "number": 13,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:58:11Z",
+              "completed_at": "2027-01-01T12:58:11Z"
+            }
+          ]
+        },
+        {
+          "id": 164560833238,
+          "run_id": 53141105203,
+          "run_attempt": 1,
+          "head_sha": "5f56bbdf209c5d0c6d3f5b30326f28183fa813a3",
+          "name": "build-integration-image",
+          "status": "completed",
+          "conclusion": "success",
+          "created_at": "2027-01-01T12:58:20Z",
+          "started_at": "2027-01-01T13:01:22Z",
+          "completed_at": "2027-01-01T13:08:58Z",
+          "runner_id": 1000076593,
+          "steps": [
+            {
+              "name": "Set up job",
+              "number": 1,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:01:23Z",
+              "completed_at": "2027-01-01T13:01:25Z"
+            },
+            {
+              "name": "Checkout AlphaGSM code",
+              "number": 2,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:01:25Z",
+              "completed_at": "2027-01-01T13:01:27Z"
+            },
+            {
+              "name": "Compute image tags from content hash",
+              "number": 3,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:01:27Z",
+              "completed_at": "2027-01-01T13:01:27Z"
+            },
+            {
+              "name": "Log in to GitHub Container Registry",
+              "number": 4,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:01:27Z",
+              "completed_at": "2027-01-01T13:01:27Z"
+            },
+            {
+              "name": "Set up Docker Buildx",
+              "number": 5,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:01:27Z",
+              "completed_at": "2027-01-01T13:01:34Z"
+            },
+            {
+              "name": "Build and push integration test image",
+              "number": 6,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:01:34Z",
+              "completed_at": "2027-01-01T13:08:47Z"
+            },
+            {
+              "name": "Post Build and push integration test image",
+              "number": 9,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:08:47Z",
+              "completed_at": "2027-01-01T13:08:47Z"
+            },
+            {
+              "name": "Post Set up Docker Buildx",
+              "number": 10,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:08:47Z",
+              "completed_at": "2027-01-01T13:08:55Z"
+            },
+            {
+              "name": "Post Log in to GitHub Container Registry",
+              "number": 11,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:08:55Z",
+              "completed_at": "2027-01-01T13:08:55Z"
+            },
+            {
+              "name": "Post Checkout AlphaGSM code",
+              "number": 12,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:08:55Z",
+              "completed_at": "2027-01-01T13:08:55Z"
+            },
+            {
+              "name": "Complete job",
+              "number": 13,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:08:55Z",
+              "completed_at": "2027-01-01T13:08:55Z"
+            }
+          ]
+        },
+        {
+          "id": 164561894265,
+          "run_id": 53141105203,
+          "run_attempt": 1,
+          "head_sha": "5f56bbdf209c5d0c6d3f5b30326f28183fa813a3",
+          "name": "smoke-test-standard (mumbleserver)",
+          "status": "completed",
+          "conclusion": "success",
+          "created_at": "2027-01-01T13:01:21Z",
+          "started_at": "2027-01-01T13:01:46Z",
+          "completed_at": "2027-01-01T13:24:31Z",
+          "runner_id": 1000076595,
+          "steps": [
+            {
+              "name": "Set up job",
+              "number": 1,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:01:47Z",
+              "completed_at": "2027-01-01T13:01:49Z"
+            },
+            {
+              "name": "Checkout AlphaGSM code",
+              "number": 2,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:01:49Z",
+              "completed_at": "2027-01-01T13:01:51Z"
+            },
+            {
+              "name": "Free runner disk space for large Docker smoke coverage",
+              "number": 3,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:01:51Z",
+              "completed_at": "2027-01-01T13:03:35Z"
+            },
+            {
+              "name": "Set up Python 3.10",
+              "number": 4,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:03:35Z",
+              "completed_at": "2027-01-01T13:03:43Z"
+            },
+            {
+              "name": "Install dependencies",
+              "number": 5,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:03:43Z",
+              "completed_at": "2027-01-01T13:03:48Z"
+            },
+            {
+              "name": "Install system dependencies",
+              "number": 6,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:03:48Z",
+              "completed_at": "2027-01-01T13:24:11Z"
+            },
+            {
+              "name": "Install legacy OpenSSL for Onset smoke coverage",
+              "number": 7,
+              "status": "completed",
+              "conclusion": "skipped",
+              "started_at": "2027-01-01T13:24:11Z",
+              "completed_at": "2027-01-01T13:24:11Z"
+            },
+            {
+              "name": "Install .NET 10 runtime for SS14 smoke coverage",
+              "number": 8,
+              "status": "completed",
+              "conclusion": "skipped",
+              "started_at": "2027-01-01T13:24:11Z",
+              "completed_at": "2027-01-01T13:24:11Z"
+            },
+            {
+              "name": "Verify .NET 10 runtime for SS14",
+              "number": 9,
+              "status": "completed",
+              "conclusion": "skipped",
+              "started_at": "2027-01-01T13:24:11Z",
+              "completed_at": "2027-01-01T13:24:11Z"
+            },
+            {
+              "name": "Install Proton-GE for Sons Of The Forest smoke coverage",
+              "number": 10,
+              "status": "completed",
+              "conclusion": "skipped",
+              "started_at": "2027-01-01T13:24:11Z",
+              "completed_at": "2027-01-01T13:24:11Z"
+            },
+            {
+              "name": "Set up Java",
+              "number": 11,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:24:11Z",
+              "completed_at": "2027-01-01T13:24:11Z"
+            },
+            {
+              "name": "AlphaGSM Smoke Tests",
+              "number": 12,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:24:11Z",
+              "completed_at": "2027-01-01T13:24:25Z"
+            },
+            {
+              "name": "Summarize smoke results",
+              "number": 13,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:24:25Z",
+              "completed_at": "2027-01-01T13:24:25Z"
+            },
+            {
+              "name": "Upload smoke test results",
+              "number": 14,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:24:25Z",
+              "completed_at": "2027-01-01T13:24:27Z"
+            },
+            {
+              "name": "Upload immutable producer metadata",
+              "number": 15,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:24:27Z",
+              "completed_at": "2027-01-01T13:24:28Z"
+            },
+            {
+              "name": "Post Set up Java",
+              "number": 28,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:24:28Z",
+              "completed_at": "2027-01-01T13:24:29Z"
+            },
+            {
+              "name": "Post Set up Python 3.10",
+              "number": 29,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:24:29Z",
+              "completed_at": "2027-01-01T13:24:29Z"
+            },
+            {
+              "name": "Post Checkout AlphaGSM code",
+              "number": 30,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:24:29Z",
+              "completed_at": "2027-01-01T13:24:29Z"
+            },
+            {
+              "name": "Complete job",
+              "number": 31,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:24:29Z",
+              "completed_at": "2027-01-01T13:24:29Z"
+            }
+          ]
+        },
+        {
+          "id": 164564591469,
+          "run_id": 53141105203,
+          "run_attempt": 1,
+          "head_sha": "5f56bbdf209c5d0c6d3f5b30326f28183fa813a3",
+          "name": "integration-test-standard (minecraft_vanilla-process)",
+          "status": "completed",
+          "conclusion": "success",
+          "created_at": "2027-01-01T13:08:58Z",
+          "started_at": "2027-01-01T13:29:18Z",
+          "completed_at": "2027-01-01T13:32:32Z",
+          "runner_id": 1000076657,
+          "steps": [
+            {
+              "name": "Set up job",
+              "number": 1,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:29:18Z",
+              "completed_at": "2027-01-01T13:29:19Z"
+            },
+            {
+              "name": "Initialize containers",
+              "number": 2,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:29:19Z",
+              "completed_at": "2027-01-01T13:30:54Z"
+            },
+            {
+              "name": "Checkout AlphaGSM code",
+              "number": 3,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:30:54Z",
+              "completed_at": "2027-01-01T13:30:56Z"
+            },
+            {
+              "name": "Free runner disk space for large Docker integration coverage",
+              "number": 4,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:30:56Z",
+              "completed_at": "2027-01-01T13:32:02Z"
+            },
+            {
+              "name": "AlphaGSM Pytest Integration Tests",
+              "number": 5,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:32:02Z",
+              "completed_at": "2027-01-01T13:32:26Z"
+            },
+            {
+              "name": "Upload integration test results",
+              "number": 6,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:32:26Z",
+              "completed_at": "2027-01-01T13:32:28Z"
+            },
+            {
+              "name": "Upload immutable producer metadata",
+              "number": 7,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:32:28Z",
+              "completed_at": "2027-01-01T13:32:29Z"
+            },
+            {
+              "name": "Upload structured failure diagnostics",
+              "number": 8,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:32:29Z",
+              "completed_at": "2027-01-01T13:32:30Z"
+            },
+            {
+              "name": "Post Checkout AlphaGSM code",
+              "number": 15,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:32:30Z",
+              "completed_at": "2027-01-01T13:32:30Z"
+            },
+            {
+              "name": "Stop containers",
+              "number": 16,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:32:30Z",
+              "completed_at": "2027-01-01T13:32:30Z"
+            },
+            {
+              "name": "Complete job",
+              "number": 17,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:32:30Z",
+              "completed_at": "2027-01-01T13:32:30Z"
+            }
+          ]
+        },
+        {
+          "id": 164564591504,
+          "run_id": 53141105203,
+          "run_attempt": 1,
+          "head_sha": "5f56bbdf209c5d0c6d3f5b30326f28183fa813a3",
+          "name": "backend-integration-test",
+          "status": "completed",
+          "conclusion": "success",
+          "created_at": "2027-01-01T13:08:58Z",
+          "started_at": "2027-01-01T13:29:19Z",
+          "completed_at": "2027-01-01T13:40:20Z",
+          "runner_id": 1000076658,
+          "steps": [
+            {
+              "name": "Set up job",
+              "number": 1,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:29:19Z",
+              "completed_at": "2027-01-01T13:29:21Z"
+            },
+            {
+              "name": "Checkout AlphaGSM code",
+              "number": 2,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:29:21Z",
+              "completed_at": "2027-01-01T13:29:26Z"
+            },
+            {
+              "name": "Set up Python 3.10",
+              "number": 3,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:29:26Z",
+              "completed_at": "2027-01-01T13:29:31Z"
+            },
+            {
+              "name": "Install dependencies",
+              "number": 4,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:29:31Z",
+              "completed_at": "2027-01-01T13:29:37Z"
+            },
+            {
+              "name": "Install tmux",
+              "number": 5,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:29:37Z",
+              "completed_at": "2027-01-01T13:29:57Z"
+            },
+            {
+              "name": "Log in to GitHub Container Registry",
+              "number": 6,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:29:57Z",
+              "completed_at": "2027-01-01T13:29:58Z"
+            },
+            {
+              "name": "Set up Java",
+              "number": 7,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:29:58Z",
+              "completed_at": "2027-01-01T13:29:59Z"
+            },
+            {
+              "name": "Backend Integration Tests (screen, tmux, subprocess)",
+              "number": 8,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:29:59Z",
+              "completed_at": "2027-01-01T13:32:05Z"
+            },
+            {
+              "name": "Backend Docker Integration Tests (active matrix cases)",
+              "number": 9,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:32:05Z",
+              "completed_at": "2027-01-01T13:40:15Z"
+            },
+            {
+              "name": "Upload backend integration test results",
+              "number": 10,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:40:15Z",
+              "completed_at": "2027-01-01T13:40:17Z"
+            },
+            {
+              "name": "Upload immutable producer metadata",
+              "number": 11,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:40:17Z",
+              "completed_at": "2027-01-01T13:40:18Z"
+            },
+            {
+              "name": "Upload structured failure diagnostics",
+              "number": 12,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:40:18Z",
+              "completed_at": "2027-01-01T13:40:18Z"
+            },
+            {
+              "name": "Post Set up Java",
+              "number": 21,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:40:18Z",
+              "completed_at": "2027-01-01T13:40:18Z"
+            },
+            {
+              "name": "Post Log in to GitHub Container Registry",
+              "number": 22,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:40:18Z",
+              "completed_at": "2027-01-01T13:40:18Z"
+            },
+            {
+              "name": "Post Set up Python 3.10",
+              "number": 23,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:40:18Z",
+              "completed_at": "2027-01-01T13:40:18Z"
+            },
+            {
+              "name": "Post Checkout AlphaGSM code",
+              "number": 24,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:40:18Z",
+              "completed_at": "2027-01-01T13:40:19Z"
+            },
+            {
+              "name": "Complete job",
+              "number": 25,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:40:19Z",
+              "completed_at": "2027-01-01T13:40:19Z"
+            }
+          ]
+        },
+        {
+          "id": 164564591540,
+          "run_id": 53141105203,
+          "run_attempt": 1,
+          "head_sha": "5f56bbdf209c5d0c6d3f5b30326f28183fa813a3",
+          "name": "integration-test-standard (minecraft_vanilla-docker)",
+          "status": "completed",
+          "conclusion": "success",
+          "created_at": "2027-01-01T13:08:58Z",
+          "started_at": "2027-01-01T13:29:20Z",
+          "completed_at": "2027-01-01T13:33:10Z",
+          "runner_id": 1000076661,
+          "steps": [
+            {
+              "name": "Set up job",
+              "number": 1,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:29:21Z",
+              "completed_at": "2027-01-01T13:29:22Z"
+            },
+            {
+              "name": "Initialize containers",
+              "number": 2,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:29:22Z",
+              "completed_at": "2027-01-01T13:31:15Z"
+            },
+            {
+              "name": "Checkout AlphaGSM code",
+              "number": 3,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:31:15Z",
+              "completed_at": "2027-01-01T13:31:17Z"
+            },
+            {
+              "name": "Free runner disk space for large Docker integration coverage",
+              "number": 4,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:31:17Z",
+              "completed_at": "2027-01-01T13:32:20Z"
+            },
+            {
+              "name": "AlphaGSM Pytest Integration Tests",
+              "number": 5,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:32:20Z",
+              "completed_at": "2027-01-01T13:33:04Z"
+            },
+            {
+              "name": "Upload integration test results",
+              "number": 6,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:33:04Z",
+              "completed_at": "2027-01-01T13:33:06Z"
+            },
+            {
+              "name": "Upload immutable producer metadata",
+              "number": 7,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:33:06Z",
+              "completed_at": "2027-01-01T13:33:07Z"
+            },
+            {
+              "name": "Upload structured failure diagnostics",
+              "number": 8,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:33:07Z",
+              "completed_at": "2027-01-01T13:33:08Z"
+            },
+            {
+              "name": "Post Checkout AlphaGSM code",
+              "number": 15,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:33:08Z",
+              "completed_at": "2027-01-01T13:33:08Z"
+            },
+            {
+              "name": "Stop containers",
+              "number": 16,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:33:08Z",
+              "completed_at": "2027-01-01T13:33:08Z"
+            },
+            {
+              "name": "Complete job",
+              "number": 17,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:33:08Z",
+              "completed_at": "2027-01-01T13:33:08Z"
+            }
+          ]
+        },
+        {
+          "id": 164564591566,
+          "run_id": 53141105203,
+          "run_attempt": 1,
+          "head_sha": "5f56bbdf209c5d0c6d3f5b30326f28183fa813a3",
+          "name": "integration-test-standard (mumbleserver)",
+          "status": "completed",
+          "conclusion": "success",
+          "created_at": "2027-01-01T13:08:58Z",
+          "started_at": "2027-01-01T13:29:20Z",
+          "completed_at": "2027-01-01T13:31:34Z",
+          "runner_id": 1000076660,
+          "steps": [
+            {
+              "name": "Set up job",
+              "number": 1,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:29:21Z",
+              "completed_at": "2027-01-01T13:29:23Z"
+            },
+            {
+              "name": "Initialize containers",
+              "number": 2,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:29:23Z",
+              "completed_at": "2027-01-01T13:30:29Z"
+            },
+            {
+              "name": "Checkout AlphaGSM code",
+              "number": 3,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:30:29Z",
+              "completed_at": "2027-01-01T13:30:32Z"
+            },
+            {
+              "name": "Free runner disk space for large Docker integration coverage",
+              "number": 4,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:30:32Z",
+              "completed_at": "2027-01-01T13:31:15Z"
+            },
+            {
+              "name": "AlphaGSM Pytest Integration Tests",
+              "number": 5,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:31:15Z",
+              "completed_at": "2027-01-01T13:31:26Z"
+            },
+            {
+              "name": "Upload integration test results",
+              "number": 6,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:31:26Z",
+              "completed_at": "2027-01-01T13:31:28Z"
+            },
+            {
+              "name": "Upload immutable producer metadata",
+              "number": 7,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:31:28Z",
+              "completed_at": "2027-01-01T13:31:30Z"
+            },
+            {
+              "name": "Upload structured failure diagnostics",
+              "number": 8,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:31:30Z",
+              "completed_at": "2027-01-01T13:31:31Z"
+            },
+            {
+              "name": "Post Checkout AlphaGSM code",
+              "number": 15,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:31:31Z",
+              "completed_at": "2027-01-01T13:31:31Z"
+            },
+            {
+              "name": "Stop containers",
+              "number": 16,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:31:31Z",
+              "completed_at": "2027-01-01T13:31:31Z"
+            },
+            {
+              "name": "Complete job",
+              "number": 17,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:31:31Z",
+              "completed_at": "2027-01-01T13:31:31Z"
+            }
+          ]
+        },
+        {
+          "id": 164575566702,
+          "run_id": 53141105203,
+          "run_attempt": 1,
+          "head_sha": "5f56bbdf209c5d0c6d3f5b30326f28183fa813a3",
+          "name": "collect-integration-rechecks",
+          "status": "completed",
+          "conclusion": "success",
+          "created_at": "2027-01-01T13:40:20Z",
+          "started_at": "2027-01-01T13:40:23Z",
+          "completed_at": "2027-01-01T13:40:37Z",
+          "runner_id": 1000076666,
+          "steps": [
+            {
+              "name": "Set up job",
+              "number": 1,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:40:24Z",
+              "completed_at": "2027-01-01T13:40:25Z"
+            },
+            {
+              "name": "Checkout AlphaGSM code",
+              "number": 2,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:40:25Z",
+              "completed_at": "2027-01-01T13:40:27Z"
+            },
+            {
+              "name": "Inventory producer attempts and immutable artifacts",
+              "number": 3,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:40:27Z",
+              "completed_at": "2027-01-01T13:40:29Z"
+            },
+            {
+              "name": "Download integration test results",
+              "number": 4,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:40:29Z",
+              "completed_at": "2027-01-01T13:40:30Z"
+            },
+            {
+              "name": "Download routing manifest",
+              "number": 5,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:40:30Z",
+              "completed_at": "2027-01-01T13:40:31Z"
+            },
+            {
+              "name": "Download separate execution documents",
+              "number": 6,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:40:31Z",
+              "completed_at": "2027-01-01T13:40:32Z"
+            },
+            {
+              "name": "Verify producer history and restore canonical report directories",
+              "number": 7,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:40:32Z",
+              "completed_at": "2027-01-01T13:40:32Z"
+            },
+            {
+              "name": "Collect failed integration cases",
+              "number": 8,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:40:32Z",
+              "completed_at": "2027-01-01T13:40:33Z"
+            },
+            {
+              "name": "Upload recheck manifest",
+              "number": 9,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:40:33Z",
+              "completed_at": "2027-01-01T13:40:34Z"
+            },
+            {
+              "name": "Upload immutable producer metadata",
+              "number": 10,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:40:34Z",
+              "completed_at": "2027-01-01T13:40:35Z"
+            },
+            {
+              "name": "Post Checkout AlphaGSM code",
+              "number": 20,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:40:35Z",
+              "completed_at": "2027-01-01T13:40:35Z"
+            },
+            {
+              "name": "Complete job",
+              "number": 21,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:40:35Z",
+              "completed_at": "2027-01-01T13:40:36Z"
+            }
+          ]
+        },
+        {
+          "id": 164575665514,
+          "run_id": 53141105203,
+          "run_attempt": 1,
+          "head_sha": "5f56bbdf209c5d0c6d3f5b30326f28183fa813a3",
+          "name": "summarize-tests",
+          "status": "completed",
+          "conclusion": "success",
+          "created_at": "2027-01-01T13:40:37Z",
+          "started_at": "2027-01-01T13:40:40Z",
+          "completed_at": "2027-01-01T13:40:52Z",
+          "runner_id": 1000076667,
+          "steps": [
+            {
+              "name": "Set up job",
+              "number": 1,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:40:40Z",
+              "completed_at": "2027-01-01T13:40:42Z"
+            },
+            {
+              "name": "Checkout AlphaGSM code",
+              "number": 2,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:40:42Z",
+              "completed_at": "2027-01-01T13:40:44Z"
+            },
+            {
+              "name": "Inventory producer attempts and immutable artifacts",
+              "number": 3,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:40:44Z",
+              "completed_at": "2027-01-01T13:40:45Z"
+            },
+            {
+              "name": "Download all test results",
+              "number": 4,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:40:45Z",
+              "completed_at": "2027-01-01T13:40:46Z"
+            },
+            {
+              "name": "Download routing manifest",
+              "number": 5,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:40:46Z",
+              "completed_at": "2027-01-01T13:40:46Z"
+            },
+            {
+              "name": "Download recheck manifest",
+              "number": 6,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:40:46Z",
+              "completed_at": "2027-01-01T13:40:47Z"
+            },
+            {
+              "name": "Download separate execution documents",
+              "number": 7,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:40:47Z",
+              "completed_at": "2027-01-01T13:40:48Z"
+            },
+            {
+              "name": "Verify producer history and restore canonical report directories",
+              "number": 8,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:40:48Z",
+              "completed_at": "2027-01-01T13:40:48Z"
+            },
+            {
+              "name": "Validate required jobs and summarize test results",
+              "number": 9,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:40:48Z",
+              "completed_at": "2027-01-01T13:40:48Z"
+            },
+            {
+              "name": "Preserve native job outcomes even if execution evidence is incomplete",
+              "number": 10,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:40:48Z",
+              "completed_at": "2027-01-01T13:40:49Z"
+            },
+            {
+              "name": "Preserve verified execution index",
+              "number": 11,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:40:49Z",
+              "completed_at": "2027-01-01T13:40:51Z"
+            },
+            {
+              "name": "Post Checkout AlphaGSM code",
+              "number": 22,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:40:51Z",
+              "completed_at": "2027-01-01T13:40:51Z"
+            },
+            {
+              "name": "Complete job",
+              "number": 23,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:40:51Z",
+              "completed_at": "2027-01-01T13:40:51Z"
+            }
+          ]
+        }
+      ]
+    },
+    "2": {
+      "run": {
+        "id": 53141105203,
+        "head_sha": "5f56bbdf209c5d0c6d3f5b30326f28183fa813a3",
+        "run_attempt": 2,
+        "created_at": "2027-01-01T13:47:13Z",
+        "run_started_at": "2027-01-01T13:47:12Z"
+      },
+      "jobs": [
+        {
+          "id": 164578009990,
+          "run_id": 53141105203,
+          "run_attempt": 2,
+          "head_sha": "5f56bbdf209c5d0c6d3f5b30326f28183fa813a3",
+          "name": "integration-test-standard (mumbleserver)",
+          "status": "completed",
+          "conclusion": "success",
+          "created_at": "2027-01-01T13:47:15Z",
+          "started_at": "2027-01-01T13:47:17Z",
+          "completed_at": "2027-01-01T13:50:25Z",
+          "runner_id": 1000076692,
+          "steps": [
+            {
+              "name": "Set up job",
+              "number": 1,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:47:18Z",
+              "completed_at": "2027-01-01T13:47:19Z"
+            },
+            {
+              "name": "Initialize containers",
+              "number": 2,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:47:19Z",
+              "completed_at": "2027-01-01T13:49:03Z"
+            },
+            {
+              "name": "Checkout AlphaGSM code",
+              "number": 3,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:49:03Z",
+              "completed_at": "2027-01-01T13:49:04Z"
+            },
+            {
+              "name": "Free runner disk space for large Docker integration coverage",
+              "number": 4,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:49:04Z",
+              "completed_at": "2027-01-01T13:50:06Z"
+            },
+            {
+              "name": "AlphaGSM Pytest Integration Tests",
+              "number": 5,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:50:06Z",
+              "completed_at": "2027-01-01T13:50:19Z"
+            },
+            {
+              "name": "Upload integration test results",
+              "number": 6,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:50:19Z",
+              "completed_at": "2027-01-01T13:50:21Z"
+            },
+            {
+              "name": "Upload immutable producer metadata",
+              "number": 7,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:50:21Z",
+              "completed_at": "2027-01-01T13:50:22Z"
+            },
+            {
+              "name": "Upload structured failure diagnostics",
+              "number": 8,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:50:22Z",
+              "completed_at": "2027-01-01T13:50:23Z"
+            },
+            {
+              "name": "Post Checkout AlphaGSM code",
+              "number": 15,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:50:23Z",
+              "completed_at": "2027-01-01T13:50:23Z"
+            },
+            {
+              "name": "Stop containers",
+              "number": 16,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:50:23Z",
+              "completed_at": "2027-01-01T13:50:23Z"
+            },
+            {
+              "name": "Complete job",
+              "number": 17,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:50:23Z",
+              "completed_at": "2027-01-01T13:50:23Z"
+            }
+          ]
+        },
+        {
+          "id": 164578010517,
+          "run_id": 53141105203,
+          "run_attempt": 2,
+          "head_sha": "5f56bbdf209c5d0c6d3f5b30326f28183fa813a3",
+          "name": "build-wine-proton-runtime",
+          "status": "completed",
+          "conclusion": "success",
+          "created_at": "2027-01-01T13:47:15Z",
+          "started_at": "2027-01-01T12:57:57Z",
+          "completed_at": "2027-01-01T12:58:20Z",
+          "runner_id": 1000076577,
+          "steps": [
+            {
+              "name": "Set up job",
+              "number": 1,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:57:58Z",
+              "completed_at": "2027-01-01T12:58:00Z"
+            },
+            {
+              "name": "Checkout AlphaGSM code",
+              "number": 2,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:58:00Z",
+              "completed_at": "2027-01-01T12:58:02Z"
+            },
+            {
+              "name": "Compute wine-proton runtime image tags from content hash",
+              "number": 3,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:58:02Z",
+              "completed_at": "2027-01-01T12:58:02Z"
+            },
+            {
+              "name": "Log in to GitHub Container Registry",
+              "number": 4,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:58:02Z",
+              "completed_at": "2027-01-01T12:58:03Z"
+            },
+            {
+              "name": "Set up Docker Buildx",
+              "number": 5,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:58:03Z",
+              "completed_at": "2027-01-01T12:58:12Z"
+            },
+            {
+              "name": "Build and push wine-proton runtime image",
+              "number": 6,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:58:12Z",
+              "completed_at": "2027-01-01T12:58:17Z"
+            },
+            {
+              "name": "Post Build and push wine-proton runtime image",
+              "number": 9,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:58:17Z",
+              "completed_at": "2027-01-01T12:58:17Z"
+            },
+            {
+              "name": "Post Set up Docker Buildx",
+              "number": 10,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:58:17Z",
+              "completed_at": "2027-01-01T12:58:18Z"
+            },
+            {
+              "name": "Post Log in to GitHub Container Registry",
+              "number": 11,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:58:18Z",
+              "completed_at": "2027-01-01T12:58:18Z"
+            },
+            {
+              "name": "Post Checkout AlphaGSM code",
+              "number": 12,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:58:18Z",
+              "completed_at": "2027-01-01T12:58:18Z"
+            },
+            {
+              "name": "Complete job",
+              "number": 13,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:58:18Z",
+              "completed_at": "2027-01-01T12:58:18Z"
+            }
+          ]
+        },
+        {
+          "id": 164578010590,
+          "run_id": 53141105203,
+          "run_attempt": 2,
+          "head_sha": "5f56bbdf209c5d0c6d3f5b30326f28183fa813a3",
+          "name": "build-java-runtime",
+          "status": "completed",
+          "conclusion": "success",
+          "created_at": "2027-01-01T13:47:15Z",
+          "started_at": "2027-01-01T12:57:36Z",
+          "completed_at": "2027-01-01T12:57:55Z",
+          "runner_id": 1000076575,
+          "steps": [
+            {
+              "name": "Set up job",
+              "number": 1,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:57:36Z",
+              "completed_at": "2027-01-01T12:57:38Z"
+            },
+            {
+              "name": "Checkout AlphaGSM code",
+              "number": 2,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:57:38Z",
+              "completed_at": "2027-01-01T12:57:39Z"
+            },
+            {
+              "name": "Compute java runtime image tags from content hash",
+              "number": 3,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:57:39Z",
+              "completed_at": "2027-01-01T12:57:39Z"
+            },
+            {
+              "name": "Log in to GitHub Container Registry",
+              "number": 4,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:57:39Z",
+              "completed_at": "2027-01-01T12:57:40Z"
+            },
+            {
+              "name": "Set up Docker Buildx",
+              "number": 5,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:57:40Z",
+              "completed_at": "2027-01-01T12:57:48Z"
+            },
+            {
+              "name": "Build and push java runtime image",
+              "number": 6,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:57:48Z",
+              "completed_at": "2027-01-01T12:57:53Z"
+            },
+            {
+              "name": "Post Build and push java runtime image",
+              "number": 9,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:57:53Z",
+              "completed_at": "2027-01-01T12:57:53Z"
+            },
+            {
+              "name": "Post Set up Docker Buildx",
+              "number": 10,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:57:53Z",
+              "completed_at": "2027-01-01T12:57:53Z"
+            },
+            {
+              "name": "Post Log in to GitHub Container Registry",
+              "number": 11,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:57:53Z",
+              "completed_at": "2027-01-01T12:57:54Z"
+            },
+            {
+              "name": "Post Checkout AlphaGSM code",
+              "number": 12,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:57:54Z",
+              "completed_at": "2027-01-01T12:57:54Z"
+            },
+            {
+              "name": "Complete job",
+              "number": 13,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:57:54Z",
+              "completed_at": "2027-01-01T12:57:54Z"
+            }
+          ]
+        },
+        {
+          "id": 164578010741,
+          "run_id": 53141105203,
+          "run_attempt": 2,
+          "head_sha": "5f56bbdf209c5d0c6d3f5b30326f28183fa813a3",
+          "name": "build-integration-image",
+          "status": "completed",
+          "conclusion": "success",
+          "created_at": "2027-01-01T13:47:15Z",
+          "started_at": "2027-01-01T13:01:22Z",
+          "completed_at": "2027-01-01T13:08:58Z",
+          "runner_id": 1000076593,
+          "steps": [
+            {
+              "name": "Set up job",
+              "number": 1,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:01:23Z",
+              "completed_at": "2027-01-01T13:01:25Z"
+            },
+            {
+              "name": "Checkout AlphaGSM code",
+              "number": 2,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:01:25Z",
+              "completed_at": "2027-01-01T13:01:27Z"
+            },
+            {
+              "name": "Compute image tags from content hash",
+              "number": 3,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:01:27Z",
+              "completed_at": "2027-01-01T13:01:27Z"
+            },
+            {
+              "name": "Log in to GitHub Container Registry",
+              "number": 4,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:01:27Z",
+              "completed_at": "2027-01-01T13:01:27Z"
+            },
+            {
+              "name": "Set up Docker Buildx",
+              "number": 5,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:01:27Z",
+              "completed_at": "2027-01-01T13:01:34Z"
+            },
+            {
+              "name": "Build and push integration test image",
+              "number": 6,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:01:34Z",
+              "completed_at": "2027-01-01T13:08:47Z"
+            },
+            {
+              "name": "Post Build and push integration test image",
+              "number": 9,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:08:47Z",
+              "completed_at": "2027-01-01T13:08:47Z"
+            },
+            {
+              "name": "Post Set up Docker Buildx",
+              "number": 10,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:08:47Z",
+              "completed_at": "2027-01-01T13:08:55Z"
+            },
+            {
+              "name": "Post Log in to GitHub Container Registry",
+              "number": 11,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:08:55Z",
+              "completed_at": "2027-01-01T13:08:55Z"
+            },
+            {
+              "name": "Post Checkout AlphaGSM code",
+              "number": 12,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:08:55Z",
+              "completed_at": "2027-01-01T13:08:55Z"
+            },
+            {
+              "name": "Complete job",
+              "number": 13,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:08:55Z",
+              "completed_at": "2027-01-01T13:08:55Z"
+            }
+          ]
+        },
+        {
+          "id": 164578011031,
+          "run_id": 53141105203,
+          "run_attempt": 2,
+          "head_sha": "5f56bbdf209c5d0c6d3f5b30326f28183fa813a3",
+          "name": "build-steamcmd-linux-runtime",
+          "status": "completed",
+          "conclusion": "success",
+          "created_at": "2027-01-01T13:47:15Z",
+          "started_at": "2027-01-01T12:57:44Z",
+          "completed_at": "2027-01-01T12:58:14Z",
+          "runner_id": 1000076576,
+          "steps": [
+            {
+              "name": "Set up job",
+              "number": 1,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:57:44Z",
+              "completed_at": "2027-01-01T12:57:47Z"
+            },
+            {
+              "name": "Checkout AlphaGSM code",
+              "number": 2,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:57:47Z",
+              "completed_at": "2027-01-01T12:57:51Z"
+            },
+            {
+              "name": "Compute steamcmd-linux runtime image tags from content hash",
+              "number": 3,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:57:51Z",
+              "completed_at": "2027-01-01T12:57:51Z"
+            },
+            {
+              "name": "Log in to GitHub Container Registry",
+              "number": 4,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:57:51Z",
+              "completed_at": "2027-01-01T12:57:53Z"
+            },
+            {
+              "name": "Set up Docker Buildx",
+              "number": 5,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:57:53Z",
+              "completed_at": "2027-01-01T12:58:03Z"
+            },
+            {
+              "name": "Build and push steamcmd-linux runtime image",
+              "number": 6,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:58:03Z",
+              "completed_at": "2027-01-01T12:58:10Z"
+            },
+            {
+              "name": "Post Build and push steamcmd-linux runtime image",
+              "number": 9,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:58:10Z",
+              "completed_at": "2027-01-01T12:58:10Z"
+            },
+            {
+              "name": "Post Set up Docker Buildx",
+              "number": 10,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:58:10Z",
+              "completed_at": "2027-01-01T12:58:11Z"
+            },
+            {
+              "name": "Post Log in to GitHub Container Registry",
+              "number": 11,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:58:11Z",
+              "completed_at": "2027-01-01T12:58:11Z"
+            },
+            {
+              "name": "Post Checkout AlphaGSM code",
+              "number": 12,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:58:11Z",
+              "completed_at": "2027-01-01T12:58:11Z"
+            },
+            {
+              "name": "Complete job",
+              "number": 13,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:58:11Z",
+              "completed_at": "2027-01-01T12:58:11Z"
+            }
+          ]
+        },
+        {
+          "id": 164578011311,
+          "run_id": 53141105203,
+          "run_attempt": 2,
+          "head_sha": "5f56bbdf209c5d0c6d3f5b30326f28183fa813a3",
+          "name": "backend-integration-test",
+          "status": "completed",
+          "conclusion": "success",
+          "created_at": "2027-01-01T13:47:15Z",
+          "started_at": "2027-01-01T13:29:19Z",
+          "completed_at": "2027-01-01T13:40:20Z",
+          "runner_id": 1000076658,
+          "steps": [
+            {
+              "name": "Set up job",
+              "number": 1,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:29:19Z",
+              "completed_at": "2027-01-01T13:29:21Z"
+            },
+            {
+              "name": "Checkout AlphaGSM code",
+              "number": 2,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:29:21Z",
+              "completed_at": "2027-01-01T13:29:26Z"
+            },
+            {
+              "name": "Set up Python 3.10",
+              "number": 3,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:29:26Z",
+              "completed_at": "2027-01-01T13:29:31Z"
+            },
+            {
+              "name": "Install dependencies",
+              "number": 4,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:29:31Z",
+              "completed_at": "2027-01-01T13:29:37Z"
+            },
+            {
+              "name": "Install tmux",
+              "number": 5,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:29:37Z",
+              "completed_at": "2027-01-01T13:29:57Z"
+            },
+            {
+              "name": "Log in to GitHub Container Registry",
+              "number": 6,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:29:57Z",
+              "completed_at": "2027-01-01T13:29:58Z"
+            },
+            {
+              "name": "Set up Java",
+              "number": 7,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:29:58Z",
+              "completed_at": "2027-01-01T13:29:59Z"
+            },
+            {
+              "name": "Backend Integration Tests (screen, tmux, subprocess)",
+              "number": 8,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:29:59Z",
+              "completed_at": "2027-01-01T13:32:05Z"
+            },
+            {
+              "name": "Backend Docker Integration Tests (active matrix cases)",
+              "number": 9,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:32:05Z",
+              "completed_at": "2027-01-01T13:40:15Z"
+            },
+            {
+              "name": "Upload backend integration test results",
+              "number": 10,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:40:15Z",
+              "completed_at": "2027-01-01T13:40:17Z"
+            },
+            {
+              "name": "Upload immutable producer metadata",
+              "number": 11,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:40:17Z",
+              "completed_at": "2027-01-01T13:40:18Z"
+            },
+            {
+              "name": "Upload structured failure diagnostics",
+              "number": 12,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:40:18Z",
+              "completed_at": "2027-01-01T13:40:18Z"
+            },
+            {
+              "name": "Post Set up Java",
+              "number": 21,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:40:18Z",
+              "completed_at": "2027-01-01T13:40:18Z"
+            },
+            {
+              "name": "Post Log in to GitHub Container Registry",
+              "number": 22,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:40:18Z",
+              "completed_at": "2027-01-01T13:40:18Z"
+            },
+            {
+              "name": "Post Set up Python 3.10",
+              "number": 23,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:40:18Z",
+              "completed_at": "2027-01-01T13:40:18Z"
+            },
+            {
+              "name": "Post Checkout AlphaGSM code",
+              "number": 24,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:40:18Z",
+              "completed_at": "2027-01-01T13:40:19Z"
+            },
+            {
+              "name": "Complete job",
+              "number": 25,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:40:19Z",
+              "completed_at": "2027-01-01T13:40:19Z"
+            }
+          ]
+        },
+        {
+          "id": 164578011314,
+          "run_id": 53141105203,
+          "run_attempt": 2,
+          "head_sha": "5f56bbdf209c5d0c6d3f5b30326f28183fa813a3",
+          "name": "integration-test-standard (minecraft_vanilla-docker)",
+          "status": "completed",
+          "conclusion": "success",
+          "created_at": "2027-01-01T13:47:15Z",
+          "started_at": "2027-01-01T13:29:20Z",
+          "completed_at": "2027-01-01T13:33:10Z",
+          "runner_id": 1000076661,
+          "steps": [
+            {
+              "name": "Set up job",
+              "number": 1,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:29:21Z",
+              "completed_at": "2027-01-01T13:29:22Z"
+            },
+            {
+              "name": "Initialize containers",
+              "number": 2,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:29:22Z",
+              "completed_at": "2027-01-01T13:31:15Z"
+            },
+            {
+              "name": "Checkout AlphaGSM code",
+              "number": 3,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:31:15Z",
+              "completed_at": "2027-01-01T13:31:17Z"
+            },
+            {
+              "name": "Free runner disk space for large Docker integration coverage",
+              "number": 4,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:31:17Z",
+              "completed_at": "2027-01-01T13:32:20Z"
+            },
+            {
+              "name": "AlphaGSM Pytest Integration Tests",
+              "number": 5,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:32:20Z",
+              "completed_at": "2027-01-01T13:33:04Z"
+            },
+            {
+              "name": "Upload integration test results",
+              "number": 6,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:33:04Z",
+              "completed_at": "2027-01-01T13:33:06Z"
+            },
+            {
+              "name": "Upload immutable producer metadata",
+              "number": 7,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:33:06Z",
+              "completed_at": "2027-01-01T13:33:07Z"
+            },
+            {
+              "name": "Upload structured failure diagnostics",
+              "number": 8,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:33:07Z",
+              "completed_at": "2027-01-01T13:33:08Z"
+            },
+            {
+              "name": "Post Checkout AlphaGSM code",
+              "number": 15,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:33:08Z",
+              "completed_at": "2027-01-01T13:33:08Z"
+            },
+            {
+              "name": "Stop containers",
+              "number": 16,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:33:08Z",
+              "completed_at": "2027-01-01T13:33:08Z"
+            },
+            {
+              "name": "Complete job",
+              "number": 17,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:33:08Z",
+              "completed_at": "2027-01-01T13:33:08Z"
+            }
+          ]
+        },
+        {
+          "id": 164578011387,
+          "run_id": 53141105203,
+          "run_attempt": 2,
+          "head_sha": "5f56bbdf209c5d0c6d3f5b30326f28183fa813a3",
+          "name": "build-quake-linux-runtime",
+          "status": "completed",
+          "conclusion": "success",
+          "created_at": "2027-01-01T13:47:15Z",
+          "started_at": "2027-01-01T13:01:06Z",
+          "completed_at": "2027-01-01T13:01:21Z",
+          "runner_id": 1000076590,
+          "steps": [
+            {
+              "name": "Set up job",
+              "number": 1,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:01:06Z",
+              "completed_at": "2027-01-01T13:01:08Z"
+            },
+            {
+              "name": "Checkout AlphaGSM code",
+              "number": 2,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:01:08Z",
+              "completed_at": "2027-01-01T13:01:09Z"
+            },
+            {
+              "name": "Compute quake-linux runtime image tags from content hash",
+              "number": 3,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:01:09Z",
+              "completed_at": "2027-01-01T13:01:09Z"
+            },
+            {
+              "name": "Log in to GitHub Container Registry",
+              "number": 4,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:01:09Z",
+              "completed_at": "2027-01-01T13:01:10Z"
+            },
+            {
+              "name": "Set up Docker Buildx",
+              "number": 5,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:01:10Z",
+              "completed_at": "2027-01-01T13:01:14Z"
+            },
+            {
+              "name": "Build and push quake-linux runtime image",
+              "number": 6,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:01:14Z",
+              "completed_at": "2027-01-01T13:01:18Z"
+            },
+            {
+              "name": "Post Build and push quake-linux runtime image",
+              "number": 9,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:01:18Z",
+              "completed_at": "2027-01-01T13:01:18Z"
+            },
+            {
+              "name": "Post Set up Docker Buildx",
+              "number": 10,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:01:18Z",
+              "completed_at": "2027-01-01T13:01:19Z"
+            },
+            {
+              "name": "Post Log in to GitHub Container Registry",
+              "number": 11,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:01:19Z",
+              "completed_at": "2027-01-01T13:01:19Z"
+            },
+            {
+              "name": "Post Checkout AlphaGSM code",
+              "number": 12,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:01:19Z",
+              "completed_at": "2027-01-01T13:01:20Z"
+            },
+            {
+              "name": "Complete job",
+              "number": 13,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:01:20Z",
+              "completed_at": "2027-01-01T13:01:20Z"
+            }
+          ]
+        },
+        {
+          "id": 164578011415,
+          "run_id": 53141105203,
+          "run_attempt": 2,
+          "head_sha": "5f56bbdf209c5d0c6d3f5b30326f28183fa813a3",
+          "name": "smoke-test-standard (mumbleserver)",
+          "status": "completed",
+          "conclusion": "success",
+          "created_at": "2027-01-01T13:47:15Z",
+          "started_at": "2027-01-01T13:01:46Z",
+          "completed_at": "2027-01-01T13:24:31Z",
+          "runner_id": 1000076595,
+          "steps": [
+            {
+              "name": "Set up job",
+              "number": 1,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:01:47Z",
+              "completed_at": "2027-01-01T13:01:49Z"
+            },
+            {
+              "name": "Checkout AlphaGSM code",
+              "number": 2,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:01:49Z",
+              "completed_at": "2027-01-01T13:01:51Z"
+            },
+            {
+              "name": "Free runner disk space for large Docker smoke coverage",
+              "number": 3,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:01:51Z",
+              "completed_at": "2027-01-01T13:03:35Z"
+            },
+            {
+              "name": "Set up Python 3.10",
+              "number": 4,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:03:35Z",
+              "completed_at": "2027-01-01T13:03:43Z"
+            },
+            {
+              "name": "Install dependencies",
+              "number": 5,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:03:43Z",
+              "completed_at": "2027-01-01T13:03:48Z"
+            },
+            {
+              "name": "Install system dependencies",
+              "number": 6,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:03:48Z",
+              "completed_at": "2027-01-01T13:24:11Z"
+            },
+            {
+              "name": "Install legacy OpenSSL for Onset smoke coverage",
+              "number": 7,
+              "status": "completed",
+              "conclusion": "skipped",
+              "started_at": "2027-01-01T13:24:11Z",
+              "completed_at": "2027-01-01T13:24:11Z"
+            },
+            {
+              "name": "Install .NET 10 runtime for SS14 smoke coverage",
+              "number": 8,
+              "status": "completed",
+              "conclusion": "skipped",
+              "started_at": "2027-01-01T13:24:11Z",
+              "completed_at": "2027-01-01T13:24:11Z"
+            },
+            {
+              "name": "Verify .NET 10 runtime for SS14",
+              "number": 9,
+              "status": "completed",
+              "conclusion": "skipped",
+              "started_at": "2027-01-01T13:24:11Z",
+              "completed_at": "2027-01-01T13:24:11Z"
+            },
+            {
+              "name": "Install Proton-GE for Sons Of The Forest smoke coverage",
+              "number": 10,
+              "status": "completed",
+              "conclusion": "skipped",
+              "started_at": "2027-01-01T13:24:11Z",
+              "completed_at": "2027-01-01T13:24:11Z"
+            },
+            {
+              "name": "Set up Java",
+              "number": 11,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:24:11Z",
+              "completed_at": "2027-01-01T13:24:11Z"
+            },
+            {
+              "name": "AlphaGSM Smoke Tests",
+              "number": 12,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:24:11Z",
+              "completed_at": "2027-01-01T13:24:25Z"
+            },
+            {
+              "name": "Summarize smoke results",
+              "number": 13,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:24:25Z",
+              "completed_at": "2027-01-01T13:24:25Z"
+            },
+            {
+              "name": "Upload smoke test results",
+              "number": 14,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:24:25Z",
+              "completed_at": "2027-01-01T13:24:27Z"
+            },
+            {
+              "name": "Upload immutable producer metadata",
+              "number": 15,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:24:27Z",
+              "completed_at": "2027-01-01T13:24:28Z"
+            },
+            {
+              "name": "Post Set up Java",
+              "number": 28,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:24:28Z",
+              "completed_at": "2027-01-01T13:24:29Z"
+            },
+            {
+              "name": "Post Set up Python 3.10",
+              "number": 29,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:24:29Z",
+              "completed_at": "2027-01-01T13:24:29Z"
+            },
+            {
+              "name": "Post Checkout AlphaGSM code",
+              "number": 30,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:24:29Z",
+              "completed_at": "2027-01-01T13:24:29Z"
+            },
+            {
+              "name": "Complete job",
+              "number": 31,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:24:29Z",
+              "completed_at": "2027-01-01T13:24:29Z"
+            }
+          ]
+        },
+        {
+          "id": 164578012040,
+          "run_id": 53141105203,
+          "run_attempt": 2,
+          "head_sha": "5f56bbdf209c5d0c6d3f5b30326f28183fa813a3",
+          "name": "integration-test-standard (minecraft_vanilla-process)",
+          "status": "completed",
+          "conclusion": "success",
+          "created_at": "2027-01-01T13:47:15Z",
+          "started_at": "2027-01-01T13:29:18Z",
+          "completed_at": "2027-01-01T13:32:32Z",
+          "runner_id": 1000076657,
+          "steps": [
+            {
+              "name": "Set up job",
+              "number": 1,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:29:18Z",
+              "completed_at": "2027-01-01T13:29:19Z"
+            },
+            {
+              "name": "Initialize containers",
+              "number": 2,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:29:19Z",
+              "completed_at": "2027-01-01T13:30:54Z"
+            },
+            {
+              "name": "Checkout AlphaGSM code",
+              "number": 3,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:30:54Z",
+              "completed_at": "2027-01-01T13:30:56Z"
+            },
+            {
+              "name": "Free runner disk space for large Docker integration coverage",
+              "number": 4,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:30:56Z",
+              "completed_at": "2027-01-01T13:32:02Z"
+            },
+            {
+              "name": "AlphaGSM Pytest Integration Tests",
+              "number": 5,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:32:02Z",
+              "completed_at": "2027-01-01T13:32:26Z"
+            },
+            {
+              "name": "Upload integration test results",
+              "number": 6,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:32:26Z",
+              "completed_at": "2027-01-01T13:32:28Z"
+            },
+            {
+              "name": "Upload immutable producer metadata",
+              "number": 7,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:32:28Z",
+              "completed_at": "2027-01-01T13:32:29Z"
+            },
+            {
+              "name": "Upload structured failure diagnostics",
+              "number": 8,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:32:29Z",
+              "completed_at": "2027-01-01T13:32:30Z"
+            },
+            {
+              "name": "Post Checkout AlphaGSM code",
+              "number": 15,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:32:30Z",
+              "completed_at": "2027-01-01T13:32:30Z"
+            },
+            {
+              "name": "Stop containers",
+              "number": 16,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:32:30Z",
+              "completed_at": "2027-01-01T13:32:30Z"
+            },
+            {
+              "name": "Complete job",
+              "number": 17,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:32:30Z",
+              "completed_at": "2027-01-01T13:32:30Z"
+            }
+          ]
+        },
+        {
+          "id": 164578058107,
+          "run_id": 53141105203,
+          "run_attempt": 2,
+          "head_sha": "5f56bbdf209c5d0c6d3f5b30326f28183fa813a3",
+          "name": "classify-changes",
+          "status": "completed",
+          "conclusion": "success",
+          "created_at": "2027-01-01T13:47:23Z",
+          "started_at": "2027-01-01T12:52:22Z",
+          "completed_at": "2027-01-01T12:52:31Z",
+          "runner_id": 1000076546,
+          "steps": [
+            {
+              "name": "Set up job",
+              "number": 1,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:52:23Z",
+              "completed_at": "2027-01-01T12:52:23Z"
+            },
+            {
+              "name": "Checkout AlphaGSM code",
+              "number": 2,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:52:23Z",
+              "completed_at": "2027-01-01T12:52:27Z"
+            },
+            {
+              "name": "Fetch PR base commit",
+              "number": 3,
+              "status": "completed",
+              "conclusion": "skipped",
+              "started_at": "2027-01-01T12:52:27Z",
+              "completed_at": "2027-01-01T12:52:27Z"
+            },
+            {
+              "name": "Classify Linux game smoke and integration scope",
+              "number": 4,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:52:27Z",
+              "completed_at": "2027-01-01T12:52:27Z"
+            },
+            {
+              "name": "Upload routing manifest",
+              "number": 5,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:52:27Z",
+              "completed_at": "2027-01-01T12:52:28Z"
+            },
+            {
+              "name": "Upload immutable producer metadata",
+              "number": 6,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:52:28Z",
+              "completed_at": "2027-01-01T12:52:29Z"
+            },
+            {
+              "name": "Post Checkout AlphaGSM code",
+              "number": 12,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:52:29Z",
+              "completed_at": "2027-01-01T12:52:29Z"
+            },
+            {
+              "name": "Complete job",
+              "number": 13,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:52:29Z",
+              "completed_at": "2027-01-01T12:52:30Z"
+            }
+          ]
+        },
+        {
+          "id": 164578060538,
+          "run_id": 53141105203,
+          "run_attempt": 2,
+          "head_sha": "5f56bbdf209c5d0c6d3f5b30326f28183fa813a3",
+          "name": "windows-native-unit / windows-native-unit",
+          "status": "completed",
+          "conclusion": "success",
+          "created_at": "2027-01-01T13:47:23Z",
+          "started_at": "2027-01-01T12:53:05Z",
+          "completed_at": "2027-01-01T12:54:18Z",
+          "runner_id": 1000076554,
+          "steps": [
+            {
+              "name": "Set up job",
+              "number": 1,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:53:05Z",
+              "completed_at": "2027-01-01T12:53:06Z"
+            },
+            {
+              "name": "Checkout AlphaGSM code",
+              "number": 2,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:53:06Z",
+              "completed_at": "2027-01-01T12:53:12Z"
+            },
+            {
+              "name": "Set up Python 3.10",
+              "number": 3,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:53:12Z",
+              "completed_at": "2027-01-01T12:53:54Z"
+            },
+            {
+              "name": "Install pinned dependencies",
+              "number": 4,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:53:54Z",
+              "completed_at": "2027-01-01T12:54:09Z"
+            },
+            {
+              "name": "Run native Windows unit cases",
+              "number": 5,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:54:09Z",
+              "completed_at": "2027-01-01T12:54:11Z"
+            },
+            {
+              "name": "Require all four native Windows passes",
+              "number": 6,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:54:11Z",
+              "completed_at": "2027-01-01T12:54:12Z"
+            },
+            {
+              "name": "Upload native Windows evidence",
+              "number": 7,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:54:12Z",
+              "completed_at": "2027-01-01T12:54:13Z"
+            },
+            {
+              "name": "Upload immutable producer metadata",
+              "number": 8,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:54:13Z",
+              "completed_at": "2027-01-01T12:54:14Z"
+            },
+            {
+              "name": "Post Set up Python 3.10",
+              "number": 15,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:54:14Z",
+              "completed_at": "2027-01-01T12:54:15Z"
+            },
+            {
+              "name": "Post Checkout AlphaGSM code",
+              "number": 16,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:54:15Z",
+              "completed_at": "2027-01-01T12:54:16Z"
+            },
+            {
+              "name": "Complete job",
+              "number": 17,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T12:54:16Z",
+              "completed_at": "2027-01-01T12:54:16Z"
+            }
+          ]
+        },
+        {
+          "id": 164578065554,
+          "run_id": 53141105203,
+          "run_attempt": 2,
+          "head_sha": "5f56bbdf209c5d0c6d3f5b30326f28183fa813a3",
+          "name": "build-simple-tcp-runtime",
+          "status": "completed",
+          "conclusion": "success",
+          "created_at": "2027-01-01T13:47:24Z",
+          "started_at": "2027-01-01T13:00:33Z",
+          "completed_at": "2027-01-01T13:00:59Z",
+          "runner_id": 1000076586,
+          "steps": [
+            {
+              "name": "Set up job",
+              "number": 1,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:00:33Z",
+              "completed_at": "2027-01-01T13:00:36Z"
+            },
+            {
+              "name": "Checkout AlphaGSM code",
+              "number": 2,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:00:36Z",
+              "completed_at": "2027-01-01T13:00:40Z"
+            },
+            {
+              "name": "Compute simple-tcp runtime image tags from content hash",
+              "number": 3,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:00:40Z",
+              "completed_at": "2027-01-01T13:00:40Z"
+            },
+            {
+              "name": "Log in to GitHub Container Registry",
+              "number": 4,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:00:40Z",
+              "completed_at": "2027-01-01T13:00:41Z"
+            },
+            {
+              "name": "Set up Docker Buildx",
+              "number": 5,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:00:41Z",
+              "completed_at": "2027-01-01T13:00:49Z"
+            },
+            {
+              "name": "Build and push simple-tcp runtime image",
+              "number": 6,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:00:49Z",
+              "completed_at": "2027-01-01T13:00:55Z"
+            },
+            {
+              "name": "Post Build and push simple-tcp runtime image",
+              "number": 9,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:00:55Z",
+              "completed_at": "2027-01-01T13:00:55Z"
+            },
+            {
+              "name": "Post Set up Docker Buildx",
+              "number": 10,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:00:55Z",
+              "completed_at": "2027-01-01T13:00:56Z"
+            },
+            {
+              "name": "Post Log in to GitHub Container Registry",
+              "number": 11,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:00:56Z",
+              "completed_at": "2027-01-01T13:00:56Z"
+            },
+            {
+              "name": "Post Checkout AlphaGSM code",
+              "number": 12,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:00:56Z",
+              "completed_at": "2027-01-01T13:00:56Z"
+            },
+            {
+              "name": "Complete job",
+              "number": 13,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:00:56Z",
+              "completed_at": "2027-01-01T13:00:56Z"
+            }
+          ]
+        },
+        {
+          "id": 164579121557,
+          "run_id": 53141105203,
+          "run_attempt": 2,
+          "head_sha": "5f56bbdf209c5d0c6d3f5b30326f28183fa813a3",
+          "name": "collect-integration-rechecks",
+          "status": "completed",
+          "conclusion": "failure",
+          "created_at": "2027-01-01T13:50:25Z",
+          "started_at": "2027-01-01T13:51:12Z",
+          "completed_at": "2027-01-01T13:51:25Z",
+          "runner_id": 1000076738,
+          "steps": [
+            {
+              "name": "Set up job",
+              "number": 1,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:51:13Z",
+              "completed_at": "2027-01-01T13:51:14Z"
+            },
+            {
+              "name": "Checkout AlphaGSM code",
+              "number": 2,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:51:14Z",
+              "completed_at": "2027-01-01T13:51:16Z"
+            },
+            {
+              "name": "Inventory producer attempts and immutable artifacts",
+              "number": 3,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:51:16Z",
+              "completed_at": "2027-01-01T13:51:22Z"
+            },
+            {
+              "name": "Download integration test results",
+              "number": 4,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:51:22Z",
+              "completed_at": "2027-01-01T13:51:23Z"
+            },
+            {
+              "name": "Download routing manifest",
+              "number": 5,
+              "status": "completed",
+              "conclusion": "failure",
+              "started_at": "2027-01-01T13:51:23Z",
+              "completed_at": "2027-01-01T13:51:23Z"
+            },
+            {
+              "name": "Download separate execution documents",
+              "number": 6,
+              "status": "completed",
+              "conclusion": "skipped",
+              "started_at": "2027-01-01T13:51:23Z",
+              "completed_at": "2027-01-01T13:51:23Z"
+            },
+            {
+              "name": "Verify producer history and restore canonical report directories",
+              "number": 7,
+              "status": "completed",
+              "conclusion": "failure",
+              "started_at": "2027-01-01T13:51:23Z",
+              "completed_at": "2027-01-01T13:51:23Z"
+            },
+            {
+              "name": "Collect failed integration cases",
+              "number": 8,
+              "status": "completed",
+              "conclusion": "skipped",
+              "started_at": "2027-01-01T13:51:23Z",
+              "completed_at": "2027-01-01T13:51:23Z"
+            },
+            {
+              "name": "Upload recheck manifest",
+              "number": 9,
+              "status": "completed",
+              "conclusion": "skipped",
+              "started_at": "2027-01-01T13:51:23Z",
+              "completed_at": "2027-01-01T13:51:23Z"
+            },
+            {
+              "name": "Upload immutable producer metadata",
+              "number": 10,
+              "status": "completed",
+              "conclusion": "skipped",
+              "started_at": "2027-01-01T13:51:23Z",
+              "completed_at": "2027-01-01T13:51:23Z"
+            },
+            {
+              "name": "Post Checkout AlphaGSM code",
+              "number": 20,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:51:23Z",
+              "completed_at": "2027-01-01T13:51:23Z"
+            },
+            {
+              "name": "Complete job",
+              "number": 21,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:51:23Z",
+              "completed_at": "2027-01-01T13:51:23Z"
+            }
+          ]
+        },
+        {
+          "id": 164579466347,
+          "run_id": 53141105203,
+          "run_attempt": 2,
+          "head_sha": "5f56bbdf209c5d0c6d3f5b30326f28183fa813a3",
+          "name": "summarize-tests",
+          "status": "completed",
+          "conclusion": "failure",
+          "created_at": "2027-01-01T13:51:25Z",
+          "started_at": "2027-01-01T13:51:28Z",
+          "completed_at": "2027-01-01T13:51:43Z",
+          "runner_id": 1000076740,
+          "steps": [
+            {
+              "name": "Set up job",
+              "number": 1,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:51:28Z",
+              "completed_at": "2027-01-01T13:51:30Z"
+            },
+            {
+              "name": "Checkout AlphaGSM code",
+              "number": 2,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:51:30Z",
+              "completed_at": "2027-01-01T13:51:32Z"
+            },
+            {
+              "name": "Inventory producer attempts and immutable artifacts",
+              "number": 3,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:51:32Z",
+              "completed_at": "2027-01-01T13:51:38Z"
+            },
+            {
+              "name": "Download all test results",
+              "number": 4,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:51:38Z",
+              "completed_at": "2027-01-01T13:51:39Z"
+            },
+            {
+              "name": "Download routing manifest",
+              "number": 5,
+              "status": "completed",
+              "conclusion": "failure",
+              "started_at": "2027-01-01T13:51:39Z",
+              "completed_at": "2027-01-01T13:51:39Z"
+            },
+            {
+              "name": "Download recheck manifest",
+              "number": 6,
+              "status": "completed",
+              "conclusion": "skipped",
+              "started_at": "2027-01-01T13:51:39Z",
+              "completed_at": "2027-01-01T13:51:39Z"
+            },
+            {
+              "name": "Download separate execution documents",
+              "number": 7,
+              "status": "completed",
+              "conclusion": "skipped",
+              "started_at": "2027-01-01T13:51:39Z",
+              "completed_at": "2027-01-01T13:51:39Z"
+            },
+            {
+              "name": "Verify producer history and restore canonical report directories",
+              "number": 8,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:51:39Z",
+              "completed_at": "2027-01-01T13:51:39Z"
+            },
+            {
+              "name": "Validate required jobs and summarize test results",
+              "number": 9,
+              "status": "completed",
+              "conclusion": "failure",
+              "started_at": "2027-01-01T13:51:39Z",
+              "completed_at": "2027-01-01T13:51:39Z"
+            },
+            {
+              "name": "Preserve native job outcomes even if execution evidence is incomplete",
+              "number": 10,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:51:39Z",
+              "completed_at": "2027-01-01T13:51:41Z"
+            },
+            {
+              "name": "Preserve verified execution index",
+              "number": 11,
+              "status": "completed",
+              "conclusion": "failure",
+              "started_at": "2027-01-01T13:51:41Z",
+              "completed_at": "2027-01-01T13:51:41Z"
+            },
+            {
+              "name": "Post Checkout AlphaGSM code",
+              "number": 22,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:51:41Z",
+              "completed_at": "2027-01-01T13:51:42Z"
+            },
+            {
+              "name": "Complete job",
+              "number": 23,
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2027-01-01T13:51:42Z",
+              "completed_at": "2027-01-01T13:51:42Z"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "artifacts": [
+    {
+      "id": 18405046216,
+      "name": "ci-meta-r53141105203-a2-2f98bd4657a592a7d8a16b040126a5bb",
+      "digest": "sha256:114c34d48aa1d807b7b9608d53191537dade095c88c71fe8fdcfd8bd6c3513b9",
+      "expired": false,
+      "workflow_run": {
+        "id": 53141105203,
+        "head_sha": "5f56bbdf209c5d0c6d3f5b30326f28183fa813a3"
+      }
+    },
+    {
+      "id": 18404886389,
+      "name": "backend-integration-results-linux-r53141105203-a1-7669c1a50c9d7607bd7e4f7cd169a785",
+      "digest": "sha256:6afc0fd1c5cfc6bb39553c9c7da162a2b87713f123c7ca03765de9173fced350",
+      "expired": false,
+      "workflow_run": {
+        "id": 53141105203,
+        "head_sha": "5f56bbdf209c5d0c6d3f5b30326f28183fa813a3"
+      }
+    },
+    {
+      "id": 18404880133,
+      "name": "ci-meta-r53141105203-a1-4aff868afb08b76412c409a1fc78cd2f",
+      "digest": "sha256:84625a5ede9c8ee4713db3a3327cbafb55a75bc269d0ba16b432fe905f3eeaab",
+      "expired": false,
+      "workflow_run": {
+        "id": 53141105203,
+        "head_sha": "5f56bbdf209c5d0c6d3f5b30326f28183fa813a3"
+      }
+    },
+    {
+      "id": 18404650146,
+      "name": "integration-results-standard-minecraft_vanilla-process-r53141105203-a1-651637be8a442d668308449121ad5499",
+      "digest": "sha256:58ae014dc6e2dced1378e4967690e2a5e335dfe0f0087e30c5f4e34abf8bf401",
+      "expired": false,
+      "workflow_run": {
+        "id": 53141105203,
+        "head_sha": "5f56bbdf209c5d0c6d3f5b30326f28183fa813a3"
+      }
+    },
+    {
+      "id": 18404626059,
+      "name": "ci-rechecks-manifest-r53141105203-a1-f755113311340b02137828941b7c9be9",
+      "digest": "sha256:a9b86af1a5c42629e1ee28d40843fd0da7b41481bba15170e0fd8d61a7181621",
+      "expired": false,
+      "workflow_run": {
+        "id": 53141105203,
+        "head_sha": "5f56bbdf209c5d0c6d3f5b30326f28183fa813a3"
+      }
+    },
+    {
+      "id": 18404610002,
+      "name": "integration-results-standard-mumbleserver-r53141105203-a1-701ec113ee533e88f623f5bbef078b36",
+      "digest": "sha256:0c6e8380f1b6df9f6e4784f09378a5aeb6a755cd88da081318ed75bc9f15a0c2",
+      "expired": false,
+      "workflow_run": {
+        "id": 53141105203,
+        "head_sha": "5f56bbdf209c5d0c6d3f5b30326f28183fa813a3"
+      }
+    },
+    {
+      "id": 18404377894,
+      "name": "ci-meta-r53141105203-a1-7669c1a50c9d7607bd7e4f7cd169a785",
+      "digest": "sha256:532300ed5f5ce0dd5bd71bbc4d0e409eb3d3285497f0a6ec04d65828751afe6a",
+      "expired": false,
+      "workflow_run": {
+        "id": 53141105203,
+        "head_sha": "5f56bbdf209c5d0c6d3f5b30326f28183fa813a3"
+      }
+    },
+    {
+      "id": 18404166149,
+      "name": "integration-results-standard-minecraft_vanilla-docker-r53141105203-a1-4aff868afb08b76412c409a1fc78cd2f",
+      "digest": "sha256:7bbe64137f921accdca79b481625116c3fb8a2819d190cbfec73305d206c5e7b",
+      "expired": false,
+      "workflow_run": {
+        "id": 53141105203,
+        "head_sha": "5f56bbdf209c5d0c6d3f5b30326f28183fa813a3"
+      }
+    },
+    {
+      "id": 18404046433,
+      "name": "smoke-results-standard-mumbleserver-r53141105203-a1-2907407f9e209be30d72896701bee0c6",
+      "digest": "sha256:4eb8813a8d92bc0822124b91b249bc851682290ea67b231423995dc7e78d220b",
+      "expired": false,
+      "workflow_run": {
+        "id": 53141105203,
+        "head_sha": "5f56bbdf209c5d0c6d3f5b30326f28183fa813a3"
+      }
+    },
+    {
+      "id": 18403957471,
+      "name": "ci-meta-r53141105203-a1-f755113311340b02137828941b7c9be9",
+      "digest": "sha256:13d63eedd3d980d462f46e827f0558737bd11d1a188d7ec940e75de011934045",
+      "expired": false,
+      "workflow_run": {
+        "id": 53141105203,
+        "head_sha": "5f56bbdf209c5d0c6d3f5b30326f28183fa813a3"
+      }
+    },
+    {
+      "id": 18403861890,
+      "name": "ci-meta-r53141105203-a1-651637be8a442d668308449121ad5499",
+      "digest": "sha256:213488ad847284e30c9dafd82505d0c4f39bd6e973662ffd70a0335fee9ecb59",
+      "expired": false,
+      "workflow_run": {
+        "id": 53141105203,
+        "head_sha": "5f56bbdf209c5d0c6d3f5b30326f28183fa813a3"
+      }
+    },
+    {
+      "id": 18403564848,
+      "name": "integration-results-standard-mumbleserver-r53141105203-a2-2f98bd4657a592a7d8a16b040126a5bb",
+      "digest": "sha256:724a23bf56b1ee76b3fac461ec67643a1865d054ecea26183d827c9e859c4893",
+      "expired": false,
+      "workflow_run": {
+        "id": 53141105203,
+        "head_sha": "5f56bbdf209c5d0c6d3f5b30326f28183fa813a3"
+      }
+    },
+    {
+      "id": 18403058738,
+      "name": "ci-meta-r53141105203-a1-2907407f9e209be30d72896701bee0c6",
+      "digest": "sha256:c50c579c7241fbf22f7e3168c5d9689ac4bb51200eea1b0b7f0f81a892db7078",
+      "expired": false,
+      "workflow_run": {
+        "id": 53141105203,
+        "head_sha": "5f56bbdf209c5d0c6d3f5b30326f28183fa813a3"
+      }
+    },
+    {
+      "id": 18402924363,
+      "name": "ci-meta-r53141105203-a1-701ec113ee533e88f623f5bbef078b36",
+      "digest": "sha256:c3dd20133f9c3d3a9c4d90964ba6b78a1ef9ec19114c48fca2c320fc4958fec4",
+      "expired": false,
+      "workflow_run": {
+        "id": 53141105203,
+        "head_sha": "5f56bbdf209c5d0c6d3f5b30326f28183fa813a3"
+      }
+    },
+    {
+      "id": 18402890009,
+      "name": "ci-routing-manifest-r53141105203-a1-b0ad5993de9d4d4ee5f80adf07a6e4fb",
+      "digest": "sha256:f510e739f881baf4c418ccd964ce189928bf54f6b087350a9361c3aa693aec81",
+      "expired": false,
+      "workflow_run": {
+        "id": 53141105203,
+        "head_sha": "5f56bbdf209c5d0c6d3f5b30326f28183fa813a3"
+      }
+    },
+    {
+      "id": 18402700591,
+      "name": "ci-meta-r53141105203-a1-ed1066c08ac3a5aa1165df2574cc89be",
+      "digest": "sha256:2f43fae1b50382a7d9baf65ec336962c309706952b1115c289e9de5b868cd255",
+      "expired": false,
+      "workflow_run": {
+        "id": 53141105203,
+        "head_sha": "5f56bbdf209c5d0c6d3f5b30326f28183fa813a3"
+      }
+    },
+    {
+      "id": 18401678150,
+      "name": "ci-meta-r53141105203-a1-b0ad5993de9d4d4ee5f80adf07a6e4fb",
+      "digest": "sha256:1da46473f5055a28ba9e06acc0117cc4fd4679c102e74280be3f0e7be432f963",
+      "expired": false,
+      "workflow_run": {
+        "id": 53141105203,
+        "head_sha": "5f56bbdf209c5d0c6d3f5b30326f28183fa813a3"
+      }
+    },
+    {
+      "id": 18400984855,
+      "name": "windows-native-unit-results-windows-r53141105203-a1-ed1066c08ac3a5aa1165df2574cc89be",
+      "digest": "sha256:690188d8140306217e5c4a360a919b379a1e6016ed207867c48a3e7d7e57305e",
+      "expired": false,
+      "workflow_run": {
+        "id": 53141105203,
+        "head_sha": "5f56bbdf209c5d0c6d3f5b30326f28183fa813a3"
+      }
+    }
+  ]
+}
