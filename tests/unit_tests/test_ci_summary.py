@@ -427,3 +427,28 @@ def test_system_install_required_job_must_succeed(tmp_path, outcome):
     result = gate(tmp_path, needs)
     assert result.returncode == 1, result.stdout + result.stderr
     assert 'system-install-test' in result.stdout, result.stdout
+
+
+@pytest.mark.parametrize("damage", ["missing", "malformed"])
+def test_unreadable_recheck_manifest_retains_original_failure_and_job_diagnostics(tmp_path, damage):
+    needs = context()
+    backend(tmp_path)
+    source = select_integration(needs)
+    report(tmp_path, source, content="<testsuite>" + CASE.format("<failure/>") + "</testsuite>")
+    report(tmp_path, source, "exit-code.txt", "1")
+    needs["lint"]["result"] = "failure"
+    needs["collect-integration-rechecks"]["result"] = "failure"
+    routing, rechecks = manifests(tmp_path, needs)
+    if damage == "missing":
+        rechecks.unlink()
+    else:
+        rechecks.write_text("{")
+
+    result = file_gate(tmp_path, needs, routing, rechecks)
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "Invalid or missing CI evidence" in result.stdout
+    assert "lint: expected success, got failure" in result.stdout
+    assert "collect-integration-rechecks: expected success, got failure" in result.stdout
+    assert f"FAILED tests/integration_tests/test_alpha.py::test_lifecycle [{source}] (initial failure retained)" in result.stdout
+    assert "0 recovered by one recheck" in result.stdout
