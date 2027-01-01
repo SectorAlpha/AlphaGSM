@@ -67,6 +67,18 @@ def test_collect_failed_rechecks_keeps_each_runtime_lane(tmp_path):
     ]
 
 
+def test_fixture_error_is_excluded_while_call_failure_is_rechecked(tmp_path):
+    source = "integration-results-standard-batch-1-of-1-process"
+    write_report(tmp_path / source / "results.xml", [
+        ("tests.integration_tests.test_alpha", "test_setup_error", "error"),
+        ("tests.integration_tests.test_alpha", "test_live_call", "failure"),
+    ])
+
+    rows = load_collector_module().collect_failed_rechecks(tmp_path)
+
+    assert [row["nodeid"] for row in rows] == ["tests/integration_tests/test_alpha.py::test_live_call"]
+
+
 def test_collect_failed_rechecks_rejects_malformed_junit_reports(tmp_path):
     collector = load_collector_module()
     artifacts = tmp_path / "artifacts"

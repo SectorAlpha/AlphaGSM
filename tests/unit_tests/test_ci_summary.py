@@ -223,12 +223,14 @@ def test_selected_integration_requires_complete_reports(tmp_path, damage):
     assert gate(tmp_path, needs).returncode == 1
 
 
-@pytest.mark.parametrize('recheck', ['pass', 'fail', 'skip', 'missing', 'wrong-lane', 'duplicate'])
+@pytest.mark.parametrize('recheck', ['pass', 'fail', 'skip', 'missing', 'wrong-lane', 'duplicate', 'fixture-error'])
 def test_one_matching_recheck_can_recover_initial_failure(tmp_path, recheck):
     needs = context()
     backend(tmp_path)
     artifact = select_integration(needs)
-    report(tmp_path, artifact, content='<testsuite>' + CASE.format('<failure message="timeout"/>') + '</testsuite>')
+    outcome = 'error' if recheck == 'fixture-error' else 'failure'
+    suite = f'<testsuite tests="1" errors="{int(outcome == "error")}" failures="{int(outcome == "failure")}">'
+    report(tmp_path, artifact, content=suite + CASE.format(f'<{outcome} message="timeout"/>') + '</testsuite>')
     report(tmp_path, artifact, 'exit-code.txt', '1')
     entry = {'source_artifact': artifact, 'nodeid': 'tests/integration_tests/test_alpha.py::test_lifecycle',
              'runtime_backend': 'process', 'runner_class': 'standard'}

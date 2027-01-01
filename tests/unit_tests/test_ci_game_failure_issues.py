@@ -4,6 +4,8 @@ from __future__ import annotations
 from pathlib import Path
 import sys
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 
@@ -75,6 +77,31 @@ def test_collect_counts_a_case_that_passed_its_recheck_as_passed(tmp_path):
     results = gi.collect_results(tmp_path).results
 
     assert (results["tf2"].failures, results["tf2"].passed) == ([], 1)
+
+
+@pytest.mark.parametrize("recheck", ["extra-failure", "duplicate", "wrong-case", "missing"])
+def test_invalid_recheck_keeps_original_failure_and_issue_open(tmp_path, recheck):
+    game = "mumbleserver"
+    source = "integration-results-standard-batch-1-of-1-docker"
+    write_integration(tmp_path, source, [case(game, message=QUERY)])
+    cases = {
+        "extra-failure": [case(game), case(game, name="another", message=QUERY)],
+        "duplicate": [case(game), case(game)],
+        "wrong-case": [case(game, name="another")],
+    }
+    if recheck != "missing":
+        folder = tmp_path / f"integration-recheck-results-{source}-0"
+        folder.mkdir()
+        rows = cases[recheck]
+        suite = f'<testsuite tests="{len(rows)}" failures="{int(recheck == "extra-failure")}" errors="0">'
+        (folder / "recheck-results.xml").write_text(suite + "".join(rows) + "</testsuite>", encoding="utf-8")
+
+    results = gi.collect_results(tmp_path).results
+    actions = gi.plan_actions(results, {game: 7}, "RUN", ROOT, max_new=15)
+
+    assert [(action.kind, action.number) for action in actions if action.key == game] == [("comment", 7)]
+    assert len(results[game].failures) == 1
+    assert results[game].passed == 0
 
 
 def test_categorize_reads_the_message_not_the_traceback(tmp_path):
