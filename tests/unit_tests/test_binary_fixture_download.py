@@ -203,3 +203,30 @@ def test_certificate_failure_is_permanent_and_verified(target, monkeypatch):
     assert contexts[0].check_hostname and contexts[0].verify_mode == ssl.CERT_REQUIRED
     assert "private" not in str(failure.value)
     assert not list(target.parent.iterdir())
+
+
+def test_standalone_filesystem_failure_hides_destination(tmp_path):
+    destination = tmp_path / "private-destination"
+    destination.mkdir()
+    result = subprocess.run(
+        [sys.executable, "-I", str(Path(fixture.__file__).resolve()), str(destination)],
+        cwd=tmp_path, capture_output=True, text=True, check=False, timeout=5,
+    )
+    assert result.returncode != 0
+    assert "private-destination" not in result.stdout + result.stderr
+    assert "Traceback" not in result.stdout + result.stderr
+    assert "phase=fixture transport_attempts=0 reason=filesystem" in result.stderr
+
+
+def test_fixture_tls_initialization_failure_is_safe(target, monkeypatch):
+    calls = []
+
+    def fail(*args, **kwargs):
+        calls.append(True)
+        raise OSError("private-certificate-path")
+
+    monkeypatch.setattr(ssl, "create_default_context", fail)
+    with pytest.raises(OSError) as failure:
+        fixture.main(target)
+    assert len(calls) == 1 and not target.exists()
+    assert str(failure.value) == "phase=fixture transport_attempts=0 reason=initialization"

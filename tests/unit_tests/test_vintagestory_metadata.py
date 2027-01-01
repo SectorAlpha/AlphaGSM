@@ -111,3 +111,18 @@ def test_backoff_must_fit_remaining_budget(transport, monkeypatch):
     with pytest.raises(ServerError, match="transport_attempts=1"):
         vintage.resolve_download("latest")
     assert time.monotonic() - started < 1 and len(requests) == 1
+
+
+def test_metadata_opener_initialization_failure_is_safe(monkeypatch):
+    calls = []
+
+    def fail(*args, **kwargs):
+        calls.append(True)
+        raise ValueError("private-proxy-config")
+
+    monkeypatch.setattr(urllib.request, "build_opener", fail)
+    with pytest.raises(ServerError) as failure:
+        vintage.resolve_download("latest")
+    assert len(calls) == 1
+    assert "phase=metadata transport_attempts=0 reason=initialization" in str(failure.value)
+    assert "private-proxy-config" not in str(failure.value)
