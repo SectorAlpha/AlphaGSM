@@ -29,10 +29,18 @@ def collect_process_diagnostics(proc_root="/proc", home_roots=None):
         except OSError as exc:
             return f"unavailable: {exc}"
 
+    def read_pid_namespace(path):
+        try:
+            value = os.readlink(path)
+            return value if re.fullmatch(r"pid:\[[0-9]{1,20}\]", value) else None
+        except OSError:
+            return None
+
     def native_metadata(process, row, args):
         # Identify the installed NS2 executable, not an arbitrary process name.
         if row["comm"] != "server_linux":
             return
+        row["pid_namespace"] = read_pid_namespace(process / "ns" / "pid")
         native = {"status": "unavailable", "signal": None, "exit_code": None}
         fields = read_text(process / "stat").rpartition(")")[2].split()
         if len(fields) >= 50 and fields[0] == "Z" and fields[49].isascii() and fields[49].isdigit():
@@ -69,6 +77,8 @@ def collect_process_diagnostics(proc_root="/proc", home_roots=None):
                     identity["mod_ids"] = identifiers
         row["game_identity"] = identity
         row["observed_install_root"] = str(root)
+        metadata = root.stat()
+        row["install_device"], row["install_inode"] = metadata.st_dev, metadata.st_ino
         row["crash_metadata"] = []
         try:
             for entry in islice(root.iterdir(), 256):
@@ -200,7 +210,8 @@ def collect_process_diagnostics(proc_root="/proc", home_roots=None):
         except OSError as exc:
             table["error"] = str(exc)
     return {"processes": process_rows, "steam_logs": log_rows, "steam_state": steam_state,
-            "sockets": sockets, "resources": resources}
+            "sockets": sockets, "resources": resources,
+            "pid_namespace": read_pid_namespace(Path(proc_root) / "self" / "ns" / "pid")}
 
 
 def collect_source_stacks(proc_root="/proc"):
@@ -381,7 +392,7 @@ def _source_identity(env):
             'run_head_sha': run_head if re.fullmatch(r'[a-f0-9]{40}', run_head) else None, 'runner': runner}
 
 
-def observe_native_install(command, install_root):
+def observe_native_install(command, install_root, *, container=None, container_root=None):
     """Keep a selected NS2 install and observed process identities, never argv."""
     if not isinstance(command, (list, tuple)) or not command or not isinstance(install_root, str):
         return None
@@ -411,17 +422,59 @@ def observe_native_install(command, install_root):
             identifiers = value.split()
             if len(identifiers) <= 32 and all(re.fullmatch(r'[a-fA-F0-9]{1,16}', item) for item in identifiers):
                 game['mod_ids'] = identifiers
-    processes = []
+    selection = {'install_root': str(root), 'install_device': metadata.st_dev, 'install_inode': metadata.st_ino,
+                 'game_identity': game, 'processes': []}
+    if container is not None:
+        if (not isinstance(container_root, str) or not container_root.startswith('/')
+                or len(container_root) > 4096 or '..' in container_root.split('/')):
+            return selection
+        selection['container_root'] = container_root.rstrip('/') or '/'
+        # Exactly one existing bounded process sample in the selected sibling.
+        # The manager's /proc is a different namespace and supplies no game PID.
+        for _label, probe in collect_docker_runtime_diagnostics(container, metadata_only=True):
+            if probe.returncode != 0:
+                continue
+            try:
+                data = json.loads(probe.stdout)
+            except ValueError:
+                continue
+            if not isinstance(data, dict) or not isinstance(data.get('processes'), list):
+                continue
+            namespace = data.get('pid_namespace')
+            for row in data['processes'][:32]:
+                if not isinstance(row, dict) or row.get('comm') != 'server_linux':
+                    continue
+                identity = row.get('game_identity')
+                if not isinstance(identity, dict) or identity.get('module') != 'ns2server':
+                    continue
+                current_namespace = row.get('pid_namespace') or namespace
+                if (row.get('observed_install_root') != selection['container_root']
+                        or not isinstance(current_namespace, str)
+                        or not re.fullmatch(r'pid:\[[0-9]{1,20}\]', current_namespace)
+                        or type(row.get('pid')) is not int or row['pid'] <= 0
+                        or type(row.get('start_ticks')) is not int or row['start_ticks'] < 0):
+                    continue
+                if isinstance(namespace, str) and namespace != current_namespace:
+                    continue
+                if selection.get('pid_namespace') not in (None, current_namespace):
+                    continue
+                selection['pid_namespace'] = current_namespace
+                observed = {'pid': row['pid'], 'start_ticks': row['start_ticks'],
+                            'pid_namespace': current_namespace, 'observed_install_root': selection['container_root']}
+                for source, field in (('install_device', 'container_device'), ('install_inode', 'container_inode')):
+                    if type(row.get(source)) is int and row[source] >= 0:
+                        observed[field] = row[source]
+                selection['processes'].append(observed)
+        return selection
     for row in collect_process_diagnostics(home_roots=[])['processes']:
         if row.get('observed_install_root') != str(root) or row.get('comm') != 'server_linux':
             continue
         if type(row.get('pid')) is int and type(row.get('start_ticks')) is int:
-            processes.append({'pid': row['pid'], 'start_ticks': row['start_ticks']})
-    return {'install_root': str(root), 'install_device': metadata.st_dev, 'install_inode': metadata.st_ino,
-            'game_identity': game, 'processes': processes[:32]}
+            selection['processes'].append({'pid': row['pid'], 'start_ticks': row['start_ticks']})
+    return selection
 
 
-def _native_snapshot(selection, processes=None):
+def _native_snapshot(selection, processes=None, *, pid_namespace=None):
     """Use retained launch identity plus fresh stat metadata after process death."""
     import stat
     from itertools import islice
@@ -457,17 +510,54 @@ def _native_snapshot(selection, processes=None):
             if len(crashes) >= 16:
                 break
         rows = []
-        for observed in selection.get('processes', [])[:32]:
+        container_root = selection.get('container_root')
+        namespace = selection.get('pid_namespace')
+        container_selection = isinstance(container_root, str) and isinstance(namespace, str)
+        if container_root is not None and (not isinstance(container_root, str) or not container_root.startswith('/')
+                                           or len(container_root) > 4096 or '..' in container_root.split('/')):
+            return []
+        observations = selection.get('processes', []) if container_root is None or container_selection else []
+        for observed in observations[:32]:
             if not isinstance(observed, dict) or type(observed.get('pid')) is not int or type(observed.get('start_ticks')) is not int:
                 continue
+            row = {'pid': observed['pid'], 'comm': 'server_linux', 'game_identity': game,
+                   'native_exit': {'status': 'unavailable', 'signal': None, 'exit_code': None},
+                   'crash_metadata': crashes}
+            if container_selection:
+                if (not re.fullmatch(r'pid:\[[0-9]{1,20}\]', namespace)
+                        or observed.get('pid_namespace') != namespace
+                        or observed.get('observed_install_root') != container_root):
+                    continue
+                row.update(start_ticks=observed['start_ticks'], pid_namespace=namespace,
+                           observed_install_root=container_root)
             for current in processes or ():
-                if (current.get('pid') != observed['pid'] or current.get('start_ticks') != observed['start_ticks']
+                if (not isinstance(current, dict) or current.get('pid') != observed['pid']
+                        or current.get('start_ticks') != observed['start_ticks']
                         or current.get('comm') != 'server_linux'):
                     continue
+                if container_selection:
+                    current_namespace = current.get('pid_namespace') or pid_namespace
+                    if (current_namespace != namespace or pid_namespace not in (None, namespace)
+                            or current.get('observed_install_root') not in (None, container_root)):
+                        continue
+                    # Host/job mount identity above and these container numbers
+                    # belong to different filesystems: compare each only in its own namespace.
+                    if any(key in observed and current.get(source) not in (None, observed[key])
+                           for key, source in (('container_device', 'install_device'), ('container_inode', 'install_inode'))):
+                        continue
                 native = current.get('native_exit', {})
-                rows.append({'pid': observed['pid'], 'comm': 'server_linux', 'game_identity': game,
-                             'native_exit': {key: native.get(key) for key in ('status', 'signal', 'exit_code')},
-                             'crash_metadata': crashes})
+                if not isinstance(native, dict) or native.get('status') != 'observed':
+                    continue
+                signal, exit_code = native.get('signal'), native.get('exit_code')
+                if signal is not None and (type(signal) is not int or not 1 <= signal <= 127):
+                    continue
+                if exit_code is not None and (type(exit_code) is not int or not 0 <= exit_code <= 255):
+                    continue
+                if (signal is None) == (exit_code is None):
+                    continue
+                row['native_exit'] = {'status': 'observed', 'signal': signal, 'exit_code': exit_code}
+                break
+            rows.append(row)
         if not rows:
             rows.append({'pid': None, 'comm': 'server_linux', 'game_identity': game,
                          'native_exit': {'status': 'unavailable', 'signal': None, 'exit_code': None},
@@ -515,12 +605,8 @@ def _selected_runtime(env, process_snapshot):
                 result['state'] = data
             elif isinstance(data, dict) and isinstance(data.get('processes'), list):
                 result['resources'] = data.get('resources')
-                native = [
-                    {field: row[field] for field in ('pid', 'comm', 'game_identity', 'native_exit', 'crash_metadata')
-                     if field in row} for row in data['processes'][:32] if isinstance(row, dict) and 'game_identity' in row
-                ]
-                if native:
-                    result['native_processes'] = native
+                result['native_processes'] = _native_snapshot(
+                    launch.get('native_identity'), data['processes'], pid_namespace=data.get('pid_namespace'))
     except (OSError, ValueError, TypeError, AttributeError):
         return result
     return result

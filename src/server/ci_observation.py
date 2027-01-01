@@ -1,6 +1,7 @@
 """Opt-in, identity-only CI launch observations. Never log launch arguments."""
 
 import hashlib
+import importlib
 import json
 import os
 from pathlib import Path
@@ -19,7 +20,7 @@ def _image_id(container):
     return value if re.fullmatch(r"sha256:[a-f0-9]{64}", value) else None
 
 
-def observe_launch(*, process_backend=None, container=None, family=None, command=None, install_root=None):
+def observe_launch(*, process_backend=None, container=None, family=None, command=None, install_root=None, container_root=None):
     """Record only observed adapter or Docker config identity after a real launch."""
     directory = os.environ.get("ALPHAGSM_CI_OBSERVATIONS")
     if not directory or os.environ.get("GITHUB_ACTIONS") != "true":
@@ -55,9 +56,9 @@ def observe_launch(*, process_backend=None, container=None, family=None, command
                 # Only an opted-in CI source checkout has this stdlib-only bridge.
                 # Distributed applications must not depend on the test harness.
                 try:
-                    from tests.integration_tests.runtime_diagnostics import observe_native_install
-
-                    selected["native_identity"] = observe_native_install(command, install_root)
+                    bridge = importlib.import_module("tests.integration_tests.runtime_diagnostics")
+                    selected["native_identity"] = bridge.observe_native_install(
+                        command, install_root, container=container, container_root=container_root)
                 except (ImportError, OSError, ValueError):
                     selected["native_identity"] = None
             destination = Path(diagnostics)

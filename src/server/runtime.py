@@ -2975,9 +2975,13 @@ def _observe_ci_launch(spec=None, *, command=None, cwd=None):
         if spec is None:
             observe_launch(process_backend=screen.get_backend, command=command, install_root=cwd)
         else:
-            install_root = None
+            # Keep the manager-visible install source separate from Docker-host
+            # mount paths and the game's container-visible working directory.
+            install_root = cwd
             working = spec.get("working_dir")
             for mount in (spec.get("mounts") or ())[:32]:
+                if install_root is not None:
+                    break
                 if not isinstance(mount, dict) or not isinstance(working, str):
                     continue
                 source, target = mount.get("source"), mount.get("target")
@@ -2988,7 +2992,7 @@ def _observe_ci_launch(spec=None, *, command=None, cwd=None):
                     install_root = os.path.join(source, relative)
                     break
             observe_launch(container=spec["container_name"], family=spec.get("runtime_family"),
-                           command=spec.get("command"), install_root=install_root)
+                           command=spec.get("command"), install_root=install_root, container_root=working)
     except Exception:  # pylint: disable=broad-exception-caught
         return
 
@@ -3941,7 +3945,7 @@ class ContainerRuntime(BaseRuntime):
         command.append(spec["image"])
         command.extend(launch_command)
         self._run_check_output(command, text=True)
-        _observe_ci_launch(spec)
+        _observe_ci_launch(spec, cwd=server.data.get("dir"))
 
     def is_running(self, server):
         name = resolve_runtime_metadata(server).get("container_name", "alphagsm-" + server.name)
