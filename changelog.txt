@@ -38,6 +38,7 @@ Historical detail lives in git history. Keep this file focused on release-facing
 - CLI: output is line-buffered even when piped, so scripts and AlphaGSM Desktop see progress as it happens.
 
 2026-12-23
+- Security: bump pins flagged by Dependabot: dnspython 2.9.2 on Python 3.11+ (CPU/memory exhaustion fixes, also in the hash-locked release verifier), pytest 9.0.3 (tmpdir handling), pylint 4.0.9 (pickle cache deserialisation) and setuptools 84.1.0 for builds. Python 3.10 keeps dnspython 2.7.0 because no patched release supports it.
 - Security: CI and manually dispatched image builds no longer move the `:latest` tag of runtime images that Docker-backend servers pull. Only the default-branch runtime image workflow does, so an unreviewed branch cannot replace the images users run.
 - Security: backup targets and exclusions must be relative paths inside the server folder, so they can no longer pass options such as `-TT` to zip. Restores refuse archives with escaping entries, entries under archived symlinks, or paths that would write through a symlink already in the server folder.
 - Security: tmux logging shell-quotes its log path, server names can no longer start with `-` or contain control characters, and `activate` refuses names cron would run as shell code.
