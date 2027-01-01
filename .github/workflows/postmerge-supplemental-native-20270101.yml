@@ -265,6 +265,8 @@ jobs:
           export SDL_VIDEODRIVER=offscreen
           export SDL_AUDIODRIVER=dummy
           export DISPLAY=
+          # Match the canonical pytest bootstrap before importing project helpers.
+          export ALPHAGSM_CONFIG_LOCATION="$GITHUB_WORKSPACE/tests/alphagsm-test.conf"
           command -v cc
           docker info >/dev/null
           docker image inspect "$FRESH_WINE_IMAGE" >/dev/null
