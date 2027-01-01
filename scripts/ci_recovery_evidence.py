@@ -190,13 +190,19 @@ def failed_rows(source, data, cases, selection):
             for case in cases if outcome(case) == "failed"]
 
 
-def validate_rechecks(artifacts, outputs, expected_rows):
-    """Match the entire manifest and artifact inventory before crediting any pass."""
+def validate_recheck_matrix(outputs, expected_rows):
+    """Validate the same ordered dispatch contract for archived and downloaded manifests."""
     rows = matrix_rows(outputs["matrix"])
     if not isinstance(rows, list) or rows != expected_rows:
         raise ValueError("Recheck matrix does not match original failures and runner metadata")
     if outputs.get("has_rechecks") != str(bool(rows)).lower():
         raise ValueError("Recheck matrix and selection flag disagree")
+    return rows
+
+
+def validate_rechecks(artifacts, outputs, expected_rows):
+    """Match the entire manifest and artifact inventory before crediting any pass."""
+    rows = validate_recheck_matrix(outputs, expected_rows)
     folders = [artifacts / f"integration-recheck-results-{row['source_artifact']}-{index}"
                for index, row in enumerate(rows)]
     remaining = set(folders)

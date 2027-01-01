@@ -16,9 +16,9 @@ import tempfile
 import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from ci_recovery_evidence import (eligible_rechecks, matrix_rows, outcome, parse_cases, parse_manifest,
+from ci_recovery_evidence import (eligible_rechecks, outcome, parse_cases, parse_manifest,
                                   pytest_nodeid_from_testcase, read_bytes, read_manifest, routing_rows,
-                                  selected_sources, smoke_record, strict_json, validate_rechecks)
+                                  selected_sources, smoke_record, strict_json, validate_recheck_matrix, validate_rechecks)
 
 SHA = re.compile("[a-f0-9]{40}")
 HASH = re.compile("[a-f0-9]{64}")
@@ -467,21 +467,132 @@ def collector_inputs(docs):
                                 or doc["canonical"].startswith("integration-results-")])
 
 
-def empty_matrix_jobs(doc):
-    """Bind the empty lanes to one specific manifest producer, including old attempts."""
+def manifest_outputs(doc):
+    """Read the exact payload of one manifest producer, including old attempts."""
     text = doc.get("manifest_text")
     filename, = FIXED[doc["canonical"]][1]
     require(isinstance(text, str), "missing historical manifest")
     data = text.encode("utf-8")
     require(digest(data) == doc["files"][filename], "changed historical manifest")
-    outputs = parse_manifest(data)
-    if doc["canonical"] == COLLECTOR:
-        rows = matrix_rows(outputs["matrix"])
-        require(outputs.get("has_rechecks") == str(bool(rows)).lower(), "recheck selection flag disagrees")
-        return set() if rows else {"integration-recheck (${{ matrix.runtime_backend }}: ${{ matrix.nodeid }})"}
-    return {f"{kind}-test-{runner}" + " (${{ matrix.label }})"
-            for kind in ("integration", "smoke") for runner in ("standard", "heavy")
-            if not routing_rows(outputs, f"{kind}_{runner}")}
+    return parse_manifest(data)
+
+
+def routed_shards(outputs, collecting):
+    """Map each routed shard to its exact lane, backend and file or script inventory."""
+    sources = selected_sources(outputs)
+    if not collecting:
+        for runner in ("standard", "heavy"):
+            for row in routing_rows(outputs, "smoke_" + runner):
+                name = f'smoke-results-{runner}-{row["label"]}'
+                require(GAME.fullmatch(name) and name not in sources, "invalid smoke selection")
+                scripts = row["scripts"].split()
+                require(len(scripts) == len(set(scripts)), "duplicate routed smoke script")
+                sources[name] = (runner, "script", set(scripts))
+    return sources
+
+
+def check_shard(doc, sources):
+    name = doc["canonical"]
+    require(name in sources, "unrouted historical shard")
+    runner, backend, files = sources[name]
+    rows = doc["executions"]
+    inventory = {row["case"] if backend == "script" else row["case"].split("::")[0] for row in rows}
+    require(rows and inventory == files
+            and all(row["runner_class"] == runner and row["selected_backend"] == backend for row in rows),
+            "wrong historical shard selection")
+
+
+def execution_histories(docs, run_id, attempt):
+    grouped = defaultdict(list)
+    for doc in docs:
+        for row in doc["executions"]:
+            grouped[row["logical_source"], row["case"]].append(row)
+    result = {}
+    lanes = set()
+    for key, rows in grouped.items():
+        lane = (rows[0]["selected_backend"], key[1])
+        require(lane not in lanes, "case selected more than once in the same backend")
+        lanes.add(lane)
+        result[key] = case_history(rows, run_id=run_id, attempt=attempt)
+    return result
+
+
+def collector_dispatch(index, doc, routes):
+    """Replay only the original shards visible when this collector froze its inputs."""
+    through = doc["producer_attempt"]
+    visible = [item for item in index["producers"] if item["producer_attempt"] <= through
+               and (item["canonical"] == ROUTING or item["canonical"].startswith("integration-results-"))]
+    consumed = selected_documents(visible)
+    require(doc["inputs"] == collector_inputs(consumed) and ROUTING in doc["inputs"], "wrong collector input producers")
+    route = doc["inputs"][ROUTING]
+    job = checked_job(index, FIXED[ROUTING][0], route["producer_attempt"], through)
+    require(job["job_id"] == route["job_id"] and job["conclusion"] == "success", "wrong collector route")
+    sources = routes[route["job_id"]]
+    originals = {item["canonical"]: item for item in consumed if item["canonical"] != ROUTING}
+    require(set(originals) == {name for name in sources if name.startswith("integration-results-")},
+            "incomplete historical collector inputs")
+    histories_at_dispatch = execution_histories(visible, index["run_id"], through)
+    failures = []
+    for source, original in sorted(originals.items()):
+        check_shard(original, sources)
+        for row in original["executions"]:
+            if row["outcome"] == "failed":
+                failures.append({"source_artifact": source, "nodeid": row["case"], "runtime_backend": row["selected_backend"],
+                                 "runner_class": row["runner_class"], "original_report_sha256": row["report_sha256"]})
+    expected = eligible_rechecks(failures, histories_at_dispatch)
+    rows = validate_recheck_matrix(manifest_outputs(doc), expected)
+    dispatch = {}
+    for ordinal, row in enumerate(rows):
+        source = row["source_artifact"]
+        dispatch[f"integration-recheck-results-{source}-{ordinal}"] = histories_at_dispatch[
+            source, row["nodeid"]]["executions"][-1]
+    return dispatch
+
+
+def validate_manifest_history(index, collecting, upstream_ids):
+    """Require both a selection for every execution and evidence for every selection."""
+    docs = index["producers"]
+    routes = {}
+    empty_jobs = {}
+    for doc in docs:
+        if doc["canonical"] == ROUTING:
+            outputs = manifest_outputs(doc)
+            routes[doc["job_id"]] = routed_shards(outputs, collecting)
+            empty_jobs[doc["job_id"]] = {f"{kind}-test-{runner}" + " (${{ matrix.label }})"
+                                         for kind in ("integration", "smoke") for runner in ("standard", "heavy")
+                                         if not routing_rows(outputs, f"{kind}_{runner}")}
+    dispatched = {}
+    routed = defaultdict(set)
+    completed = set()
+    successful = {job["job_id"] for job in index["jobs"] if job["conclusion"] == "success"}
+    for doc in docs:
+        name = doc["canonical"]
+        if GAME.fullmatch(name):
+            route_id = upstream_ids[doc["job_id"]]
+            require(route_id in routes, "missing historical routing producer")
+            check_shard(doc, routes[route_id])
+            routed[route_id].add(name)
+        elif name == COLLECTOR:
+            jobs = collector_dispatch(index, doc, routes)
+            if not jobs:
+                empty_jobs[doc["job_id"]] = {"integration-recheck (${{ matrix.runtime_backend }}: ${{ matrix.nodeid }})"}
+            if doc["job_id"] in successful:
+                dispatched.update({(doc["job_id"], key): row for key, row in jobs.items()})
+    for route_id, sources in routes.items():
+        if route_id in successful:
+            require(routed[route_id] == set(sources), "missing historical shard")
+    for doc in docs:
+        if RETRY.fullmatch(doc["canonical"]):
+            key = (upstream_ids[doc["job_id"]], doc["canonical"])
+            require(key in dispatched, "missing or changed historical dispatch")
+            original = dispatched[key]
+            row, = doc["executions"]
+            require(row["original_execution_id"] == original["execution_id"]
+                    and row["original_report_sha256"] == original["report_sha256"]
+                    and all(row[field] == original[field] for field in IDENTITY), "wrong dispatched original")
+            completed.add(key)
+    require(completed == set(dispatched), "missing historical retry execution")
+    return empty_jobs
 
 
 def unused_matrix_placeholder(label, index, through, empty_jobs):
@@ -510,7 +621,7 @@ def validate_graph(index, manifests):
     selected = selected_documents(docs)
     require(index["selected"] == producer_references(selected), "missing or changed producer reference")
     bound_jobs = set()
-    empty_jobs = {}
+    upstream_ids = {}
     ids = set()
     for doc in docs:
         name = doc["canonical"]
@@ -528,16 +639,14 @@ def validate_graph(index, manifests):
         bound_jobs.add(doc["job_id"])
         require(set(doc["upstream"]) == dependencies(name), "missing image, collector or routing reference")
         for upstream, ref in doc["upstream"].items():
-            require(type(ref) is int and 0 < ref <= number
-                    and checked_job(index, upstream, ref, number)["conclusion"] == "success", "invalid upstream reference")
+            require(type(ref) is int and 0 < ref <= number, "invalid upstream attempt")
+            producer = checked_job(index, upstream, ref, number)
+            require(producer["conclusion"] == "success", "invalid upstream reference")
+            if upstream in (FIXED[ROUTING][0], FIXED[COLLECTOR][0]):
+                upstream_ids[doc["job_id"]] = producer["job_id"]
         if name in FIXED:
             require(doc["role"] == "initial" and doc["matrix_key"] == "single" and not doc["executions"],
                     "invalid fixed producer")
-        if name in (ROUTING, COLLECTOR):
-            empty_jobs[doc["job_id"]] = empty_matrix_jobs(doc)
-        if name == COLLECTOR:
-            consumed = selected_documents([d for d in docs if d["producer_attempt"] <= number])
-            require(doc["inputs"] == collector_inputs(consumed), "wrong collector input producers")
         for kind in ("result", "metadata"):
             artifact = doc[kind + "_artifact"]
             require(artifact["name"] == physical_name(doc, kind) and IMAGE.fullmatch(artifact["digest"])
@@ -569,8 +678,11 @@ def validate_graph(index, manifests):
             require(digest(read_bytes(manifests[name])) == doc["files"][FIXED[name][1][0]], "manifest digest changed")
         if name == COLLECTOR:
             require(doc["inputs"] == collector_inputs(selected), "collector did not select current input producers")
+    empty_jobs = validate_manifest_history(index, collecting, upstream_ids)
     for job in jobs:
         label = job["name"].split(" / ")[-1]
+        if job["conclusion"] == "success" and (label == FIXED[ROUTING][0] or not collecting and label == FIXED[COLLECTOR][0]):
+            require(job["job_id"] in bound_jobs, "missing historical manifest producer")
         if (label.startswith(("integration-test-standard (", "integration-test-heavy ("))
                 or not collecting and label.startswith(("smoke-test-standard (", "smoke-test-heavy (", "integration-recheck ("))):
             require(job["job_id"] in bound_jobs
@@ -657,11 +769,7 @@ def histories(artifacts, routing, routing_path, recheck_path=None):
         manifests[COLLECTOR] = recheck_path
     selected = validate_graph(index, manifests)
     sources = selected_sources(routing)
-    grouped = defaultdict(list)
     by_name = {}
-    for doc in index["producers"]:
-        for row in doc["executions"]:
-            grouped[row["logical_source"], row["case"]].append(row)
     for doc in selected:
         name = doc["canonical"]
         if name in FIXED and name not in manifests:
@@ -675,14 +783,7 @@ def histories(artifacts, routing, routing_path, recheck_path=None):
                     require(row["selected_backend"] == sources[row["logical_source"]][1], "wrong selected backend")
     require(set(by_name) == {folder.name for folder in artifacts.iterdir()
                              if GAME.fullmatch(folder.name) or RETRY.fullmatch(folder.name)}, "unindexed game reports")
-    result = {}
-    lanes = set()
-    for key, rows in grouped.items():
-        lane = (rows[0]["selected_backend"], key[1])
-        require(lane not in lanes, "case selected more than once in the same backend")
-        lanes.add(lane)
-        result[key] = case_history(rows, run_id=index["run_id"], attempt=index["attempt"])
-    return result
+    return execution_histories(index["producers"], index["run_id"], index["attempt"])
 
 
 def describe(history):
