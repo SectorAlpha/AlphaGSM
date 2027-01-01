@@ -25,8 +25,8 @@ jobs:
       fail-fast: false
       matrix:
         source:
-          - label: m57
-            sha: c98287c84ac03e1000c809a062f14160e7bce75f
+          - label: m58
+            sha: 869884d61d31b104f25b6791ba7fb9e6205c7158
     env:
       SOURCE_SHA: ${{ matrix.source.sha }}
       FRESH_WINE_IMAGE: alphagsm-wreckfest-supplemental:${{ matrix.source.label }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -432,8 +432,8 @@ jobs:
       fail-fast: false
       matrix:
         source:
-          - label: m57
-            sha: c98287c84ac03e1000c809a062f14160e7bce75f
+          - label: m58
+            sha: 869884d61d31b104f25b6791ba7fb9e6205c7158
         target:
           - runner: windows-2022
             architecture: x86_64
