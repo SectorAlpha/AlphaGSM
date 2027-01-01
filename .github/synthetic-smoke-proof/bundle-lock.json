@@ -1,0 +1,10 @@
+{
+  "files": {
+    ".github/synthetic-smoke-proof/fixture_cli.py": "1ad0a71266acb03de0f3a1b93d749bf5a06f251584cacef02de6efb2c5976767",
+    ".github/synthetic-smoke-proof/proof.py": "0ca01d5b0e4201eff4dfca73d9d2da4ebd814a458e379dca4d5447e1cf48b5f0",
+    ".github/synthetic-smoke-proof/source-lock.json": "0edd3d101edfd7c2af69e97072931240eedb757e52840f96ff13464f7110f504",
+    ".github/workflows/synthetic-smoke-recovery-proof.yml": "42da86ae2723e02bdd228d061fa1e303726a4c0eebe2ba7dda0f82c25f20e975"
+  },
+  "schema_version": 1,
+  "verification": "AST/hash/Git metadata only; no local project execution"
+}

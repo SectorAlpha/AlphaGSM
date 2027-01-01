@@ -1,0 +1,224 @@
+name: Synthetic Smoke Recovery Proof
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - codex/ci-smoke-synthetic-20270101
+    paths:
+      - .github/workflows/synthetic-smoke-recovery-proof.yml
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  CI_HEAD_SHA: ${{ github.sha }}
+  CI_WORKFLOW_SHA: ${{ github.workflow_sha }}
+  CI_BACKEND: script
+  PYTHONDONTWRITEBYTECODE: "1"
+  PYTHONPATH: .:src
+
+jobs:
+  classify-changes:
+    name: classify-changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout isolated proof
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Set up Python 3.10
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.10"
+      - name: Freeze isolated routing
+        id: producer
+        run: python3 .github/synthetic-smoke-proof/proof.py route
+      - name: Upload synthetic routing bytes
+        uses: ./.github/actions/upload-test-artifact
+        with:
+          name: ${{ steps.producer.outputs.result_name }}
+          path: ci-routing.json
+      - name: Upload unchanged prepared routing metadata
+        uses: ./.github/actions/upload-test-artifact
+        with:
+          name: ${{ steps.producer.outputs.metadata_name }}
+          path: ${{ steps.producer.outputs.metadata_file }}
+      - name: Preserve routing source audit
+        if: always()
+        uses: ./.github/actions/upload-test-artifact
+        with:
+          name: synthetic-smoke-proof-v1-r${{ github.run_id }}-a${{ github.run_attempt }}-routing-audit
+          path: proof-evidence
+
+  smoke-test-standard:
+    name: smoke-test-standard (${{ matrix.label }})
+    needs: classify-changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: synthetic-recoverable
+            script: tests/smoke_tests/run_synthetic_recoverable.sh
+          - label: synthetic-persistent
+            script: tests/smoke_tests/run_synthetic_persistent.sh
+    env:
+      CI_CASE: ${{ matrix.script }}
+    steps:
+      - name: Checkout isolated proof
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Set up Python 3.10
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.10"
+      - name: Install declared requirements
+        run: python3 -m pip install -r requirements.txt
+      - name: AlphaGSM Smoke Tests
+        id: producer
+        run: python3 .github/synthetic-smoke-proof/proof.py execute --role initial
+      - name: Upload synthetic original result
+        if: always() && steps.producer.outputs.result_name != ''
+        uses: ./.github/actions/upload-test-artifact
+        with:
+          name: ${{ steps.producer.outputs.result_name }}
+          path: smoke-results.txt
+      - name: Upload unchanged prepared original metadata
+        if: always() && steps.producer.outputs.metadata_name != ''
+        uses: ./.github/actions/upload-test-artifact
+        with:
+          name: ${{ steps.producer.outputs.metadata_name }}
+          path: ${{ steps.producer.outputs.metadata_file }}
+      - name: Preserve original raw exits and runtime source audit
+        if: always()
+        uses: ./.github/actions/upload-test-artifact
+        with:
+          name: synthetic-smoke-proof-v1-r${{ github.run_id }}-a${{ github.run_attempt }}-initial-${{ matrix.label }}-audit
+          path: proof-evidence
+
+  collect-smoke-rechecks:
+    name: collect-smoke-rechecks
+    needs: [classify-changes, smoke-test-standard]
+    if: ${{ always() && !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    outputs:
+      matrix: ${{ steps.producer.outputs.matrix }}
+      has_rechecks: ${{ steps.producer.outputs.has_rechecks }}
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Checkout isolated proof
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Set up Python 3.10
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.10"
+      - name: Collect narrow verified synthetic failures through real APIs
+        id: producer
+        run: python3 .github/synthetic-smoke-proof/proof.py collect
+      - name: Upload synthetic collector bytes
+        uses: ./.github/actions/upload-test-artifact
+        with:
+          name: ${{ steps.producer.outputs.result_name }}
+          path: ci-smoke-rechecks.json
+      - name: Upload unchanged prepared collector metadata
+        uses: ./.github/actions/upload-test-artifact
+        with:
+          name: ${{ steps.producer.outputs.metadata_name }}
+          path: ${{ steps.producer.outputs.metadata_file }}
+      - name: Preserve raw collector REST and dispatch audit
+        if: always()
+        uses: ./.github/actions/upload-test-artifact
+        with:
+          name: synthetic-smoke-proof-v1-r${{ github.run_id }}-a${{ github.run_attempt }}-collector-audit
+          path: |
+            proof-evidence/**
+            !proof-evidence/downloads/**
+
+  smoke-flake-recheck:
+    name: 'smoke-recheck (${{ matrix.runner_class }}: ${{ matrix.script }})'
+    needs: collect-smoke-rechecks
+    if: needs.collect-smoke-rechecks.outputs.has_rechecks == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.collect-smoke-rechecks.outputs.matrix) }}
+    env:
+      CI_CASE: ${{ matrix.script }}
+      CI_ORIGINAL_ID: ${{ matrix.original_execution_id }}
+      CI_ORIGINAL_ATTEMPT: ${{ matrix.original_producer_attempt }}
+      CI_ORIGINAL_DIGEST: ${{ matrix.original_report_sha256 }}
+      CI_RETRY_CANONICAL: ${{ matrix.retry_canonical }}
+    steps:
+      - name: Checkout isolated proof
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Set up Python 3.10
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.10"
+      - name: Install declared requirements
+        run: python3 -m pip install -r requirements.txt
+      - name: Recheck failed smoke script on a fresh runner
+        id: producer
+        run: python3 .github/synthetic-smoke-proof/proof.py execute --role recheck
+      - name: Upload isolated synthetic recheck result
+        if: always() && steps.producer.outputs.result_name != ''
+        uses: ./.github/actions/upload-test-artifact
+        with:
+          name: ${{ steps.producer.outputs.result_name }}
+          path: |
+            smoke-results.txt
+            exit-code.txt
+      - name: Upload unchanged prepared recheck metadata
+        if: always() && steps.producer.outputs.metadata_name != ''
+        uses: ./.github/actions/upload-test-artifact
+        with:
+          name: ${{ steps.producer.outputs.metadata_name }}
+          path: ${{ steps.producer.outputs.metadata_file }}
+      - name: Preserve recheck raw exits and runtime source audit
+        if: always()
+        uses: ./.github/actions/upload-test-artifact
+        with:
+          name: synthetic-smoke-proof-v1-r${{ github.run_id }}-a${{ github.run_attempt }}-recheck-${{ strategy.job-index }}-audit
+          path: proof-evidence
+
+  synthetic-summary:
+    name: synthetic-summary
+    needs: [classify-changes, smoke-test-standard, collect-smoke-rechecks, smoke-flake-recheck]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Checkout isolated proof
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Set up Python 3.10
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.10"
+      - name: Assert recovered gate passes and persistent gate blocks
+        run: python3 .github/synthetic-smoke-proof/proof.py summary
+      - name: Upload immutable synthetic summary audit
+        if: always()
+        uses: ./.github/actions/upload-test-artifact
+        with:
+          name: synthetic-smoke-proof-v1-r${{ github.run_id }}-a${{ github.run_attempt }}-audit
+          path: |
+            proof-evidence/**
+            !proof-evidence/downloads/**
+      - name: Expose deliberately blocking persistent narrow gate
+        run: python3 .github/synthetic-smoke-proof/proof.py gate --case synthetic-persistent --state proof-evidence/gate-state.json
