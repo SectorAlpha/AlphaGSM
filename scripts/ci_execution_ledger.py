@@ -16,6 +16,7 @@ import tempfile
 import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from run_ci_workshop_tests import WORKSHOP_SMOKE_FILES
 from ci_recovery_evidence import (eligible_rechecks, outcome, parse_cases, parse_manifest,
                                   pytest_nodeid_from_testcase, read_bytes, read_manifest, routing_rows,
                                   selected_sources, smoke_record, strict_json, validate_recheck_matrix, validate_rechecks)
@@ -97,11 +98,32 @@ def verify_files(folder, expected):
                 "changed report bytes")
 
 
+def valid_smoke_exit(child, wrapper):
+    if type(child) is not int or not -127 <= child <= 255:
+        return False
+    if child == 77:
+        return wrapper == 1
+    return wrapper == (child if child >= 0 else 128 - child)
+
+
+def observed_smoke_exit(case, wrapper):
+    """Missing, duplicate or contradictory wrapper observations cannot prove recovery."""
+    try:
+        child = strict_json(read_bytes(OBS / (digest(case.encode()) + ".workshop-exit"), 32))
+    except (OSError, ValueError):
+        return None
+    return child if valid_smoke_exit(child, wrapper) else None
+
+
 def runtime_observed(row):
     runtime = row["runtime"]
     backend = row["effective_backend"]
     if row.get("required_skip") is not False:
         return False
+    if row["case"] in WORKSHOP_SMOKE_FILES:
+        child = row.get("smoke_child_exit")
+        if not valid_smoke_exit(child, row["raw_exit"]) or child == 77:
+            return False
     if not all(runtime.get(key) for key in ("os", "architecture", "python_version")):
         return False
     if row["selected_backend"] not in ("auto", backend, "script"):
@@ -200,7 +222,7 @@ def observation(case, status, job_image):
                 and (phase != "call" if status == "error" else phase == "call")]
     phase, required_skip = relevant[0] if len(relevant) == 1 else (None, None)
     if case.endswith(".sh"):
-        phase, required_skip = "script", False
+        phase, required_skip = "script", None if case in WORKSHOP_SMOKE_FILES else False
     runtime = {key: launch.get(key) for key in ("family", "game_image_id", "process_adapter",
                                                 "os", "architecture", "python_version")}
     runtime["job_image_id"] = job_image
@@ -285,6 +307,10 @@ def prepare(name):
                    "report_file": report, "report_sha256": doc["files"][report],
                    "original_report_sha256": env["CI_ORIGINAL_DIGEST"] if retry else doc["files"][report],
                    "original_execution_id": env["CI_ORIGINAL_ID"] if retry else None}
+            if smoke and case in WORKSHOP_SMOKE_FILES:
+                child = observed_smoke_exit(case, row["raw_exit"])
+                row["smoke_child_exit"] = child
+                row["required_skip"] = child == 77 if child is not None else None
             row["execution_id"] = execution_id(row)
             doc["executions"].append(row)
     meta = physical_name(doc, "metadata")
@@ -789,8 +815,9 @@ def histories(artifacts, routing, routing_path, recheck_path=None):
 def describe(history):
     trail = ", ".join(f'a{row["producer_attempt"]} {row["role"]} {row["outcome"]}'
                       for row in history["executions"])
+    note = "" if history["verified"] else " (unverified runtime identity)"
     return (f'{history["classification"]} ({history["execution_count"]} executions, '
-            f'{history["attempt_count"]} workflow attempts) [{trail}]')
+            f'{history["attempt_count"]} workflow attempts) [{trail}]{note}')
 
 
 def retain_triage_reports(raw, destination):

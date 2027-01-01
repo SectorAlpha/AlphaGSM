@@ -104,6 +104,7 @@ class GameResult:
     skipped: int = 0
     seen: set[str] = field(default_factory=set)  # test files that reported this run
     history: list[str] = field(default_factory=list)
+    unverified_pass: bool = False
 
 
 @dataclass
@@ -268,10 +269,12 @@ def collect_results(artifacts: Path, routing_path: Path | None = None,
                 artifacts, routing, read_manifest(recheck_manifest), originals, routing_path, recheck_manifest)
             for (_, case), item in history.items():
                 game = Path(case.split("::")[0]).stem.removeprefix("test_").removeprefix("run_")
-                _game(results, game).history.append(f"{safe_name(case)} {describe(item)}")
-                print(f"{safe_name(case)} {describe(item)}")
+                result = _game(results, game)
+                entry = f"{safe_name(case)} {describe(item)}"
+                result.history.append(entry)
+                print(entry)
                 if not item["verified"] and item["executions"][-1]["outcome"] == "passed":
-                    problems.append("unverified runtime identity")
+                    result.unverified_pass = True
             evidence_verified = True
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             recovered.clear()
@@ -494,7 +497,7 @@ class Action:
 
 def _fixed(root: Path, game: str, result: GameResult | None) -> bool:
     """Require every game file to report and every observed case to pass."""
-    if result is None or result.failures or result.skipped or not result.passed:
+    if result is None or result.failures or result.skipped or result.unverified_pass or not result.passed:
         return False
     return all(path in result.seen for path in test_paths(root, game))
 
@@ -540,7 +543,7 @@ def plan_actions(
     targets = prior.pending | (set(open_issues) - {SUMMARY_KEY}) | set(failing)
     recovery = RecoveryState(frozenset(game for game in targets
                                       if not _fixed(root, game, results.get(game))), prior.unknown)
-    recovered = (not failing and any(result.passed for result in results.values())
+    recovered = (not failing and any(result.passed and not result.unverified_pass for result in results.values())
                  and not recovery.pending and not recovery.unknown)
     if SUMMARY_KEY in open_issues and recovered:
         actions.append(Action("close", SUMMARY_KEY, number=open_issues[SUMMARY_KEY],
