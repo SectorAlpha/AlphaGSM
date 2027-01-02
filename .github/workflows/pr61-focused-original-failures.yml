@@ -1,0 +1,217 @@
+name: PR61 focused original failure evidence
+on:
+  push:
+    branches: [codex/merge-verifier-20261230]
+    paths: [.github/workflows/pr61-focused-original-failures.yml]
+permissions:
+  contents: read
+jobs:
+  empyrion-startup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    container:
+      image: ghcr.io/sectoralpha/alphagsm-integration-test@sha256:73cfce143d72eb8d66cef4905e918e22d1b2d269a5b226d46f9c3781af7dec14
+    env:
+      SOURCE_SHA: c2478ea49ef1e5ef917f5d951ec33355d67004b1
+      WINE_IMAGE: ghcr.io/sectoralpha/alphagsm-wine-proton-runtime@sha256:1d067271623e3fa4b9b414edc6359c30d6c41f32b53068a91af43c624aa879f8
+      PYTHONPATH: .:src
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 008d80755ec57cbda0b55f2ed2286d4d77d5cf9f
+          path: proof
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: c2478ea49ef1e5ef917f5d951ec33355d67004b1
+          path: source
+          persist-credentials: false
+      - name: Bind source and frozen runtime image
+        shell: bash
+        run: |
+          test "$(git -C source rev-parse HEAD)" = "$SOURCE_SHA"
+          chown -R gsmuser:gsmuser "$GITHUB_WORKSPACE/source"
+          su - gsmuser -c "test -w '$GITHUB_WORKSPACE/source'"
+          python3 - <<'PY'
+          from pathlib import Path
+          import hashlib
+          p=Path('proof/.ci-proof/empyrion/empyrion_diagnostic.py')
+          assert hashlib.sha256(p.read_bytes()).hexdigest() == '37bca83d90814c6220f84ba2851ecc028ee1f142d663dfb920840317585b10c6'
+          PY
+          rm -rf /__t/*
+          docker pull "$WINE_IMAGE"
+          test "$(docker image inspect --format '{{.Id}}' "$WINE_IMAGE")" = 'sha256:a0e08d1ac302f75a4dd67638d4b5a6d09985ba0d34407f5476a915a2c94fba7f'
+      - name: Run unchanged canonical Empyrion once
+        id: lifecycle
+        continue-on-error: true
+        shell: bash
+        run: |
+          sock_gid="$(stat -c '%g' /var/run/docker.sock)"
+          if ! getent group "$sock_gid" >/dev/null; then
+            groupadd -g "$sock_gid" dockerhost
+          fi
+          usermod -aG "$sock_gid" gsmuser
+          set +e
+          su - gsmuser -c "
+            set -e
+            cd '$GITHUB_WORKSPACE/source'
+            export PYTHONPATH=.:src
+            export ALPHAGSM_RUN_INTEGRATION=1
+            export ALPHAGSM_RUN_STEAMCMD=1
+            export ALPHAGSM_TEST_RUNTIME_BACKEND=auto
+            export ALPHAGSM_WORK_DIR='$RUNNER_TEMP/pr61-empyrion-work'
+            export ALPHAGSM_KEEP_INTEGRATION_TMP=1
+            export ALPHAGSM_DIAGNOSTICS_DIR='$GITHUB_WORKSPACE/source/probe-metadata'
+            export ALPHAGSM_BACKEND_DOCKER_IMAGE_WINE_PROTON='$WINE_IMAGE'
+            export GITHUB_ACTIONS=true
+            export GITHUB_SHA='$GITHUB_SHA'
+            export GITHUB_RUN_ID='$GITHUB_RUN_ID'
+            export GITHUB_RUN_ATTEMPT='$GITHUB_RUN_ATTEMPT'
+            export GITHUB_JOB='$GITHUB_JOB'
+            export WINEPREFIX=/opt/wine
+            export WINEDEBUG=-all
+            export WINEDLLOVERRIDES='winex11.drv='
+            export SDL_VIDEODRIVER=offscreen
+            export SDL_AUDIODRIVER=dummy
+            export DISPLAY=
+            python3 -m pytest -rs -o junit_logging=all --junitxml=focused-results.xml tests/integration_tests/test_empyrionserver.py::test_empyrionserver_lifecycle
+          "
+          case_exit=$?
+          printf '%s\n' "$case_exit" > source/focused-exit.txt
+          exit "$case_exit"
+      - name: Classify fixed native log before disposable cleanup
+        if: always()
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, os, re, subprocess, sys
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          root=Path(os.environ['GITHUB_WORKSPACE'])
+          source=root/'source'
+          evidence={'schema_version':1,'source_sha':os.environ['SOURCE_SHA'],'helper_sha':os.environ['GITHUB_SHA'],'run_id':os.environ['GITHUB_RUN_ID'],'run_attempt':os.environ['GITHUB_RUN_ATTEMPT'],'scope':'one unchanged canonical lifecycle; no retry, no causal fix or full-PR-CI claim'}
+          raw=source/'focused-exit.txt'
+          evidence['pytest_exit']=int(raw.read_text().strip()) if raw.is_file() else None
+          report=source/'focused-results.xml'
+          if report.is_file() and report.stat().st_size < 4*1024*1024:
+              import hashlib
+              body=report.read_bytes()
+              tree=ET.fromstring(body)
+              cases=list(tree.iter('testcase'))
+              evidence['junit']={'sha256':hashlib.sha256(body).hexdigest(),'cases':len(cases),'failed':sum(c.find('failure') is not None for c in cases),'errors':sum(c.find('error') is not None for c in cases),'skipped':sum(c.find('skipped') is not None for c in cases)}
+          names=set()
+          for p in list((source/'probe-metadata').glob('launch-runtime-*.json'))[:16]:
+              if p.is_symlink() or not p.is_file() or p.stat().st_size>32768:
+                  continue
+              launch=json.loads(p.read_bytes())
+              name=launch.get('container_name','')
+              if re.fullmatch(r'alphagsm-itempy[A-Za-z0-9_.-]{1,80}',name):
+                  names.add(name)
+          env_body=b'[]'
+          if len(names)==1:
+              name=next(iter(names))
+              result=subprocess.run(['docker','inspect','--format','{{json .Config.Env}}',name],capture_output=True,timeout=10,check=False)
+              if result.returncode==0 and len(result.stdout)<=65536:
+                  env_body=result.stdout
+              template='{"ExitCode":{{json .State.ExitCode}},"OOMKilled":{{json .State.OOMKilled}},"Running":{{json .State.Running}},"StartedAt":{{json .State.StartedAt}},"FinishedAt":{{json .State.FinishedAt}}}'
+              state=subprocess.run(['docker','inspect','--format',template,name],capture_output=True,timeout=10,check=False)
+              if state.returncode==0 and len(state.stdout)<4096:
+                  evidence['selected_runtime_state']=json.loads(state.stdout)
+          collector=root/'proof/.ci-proof/empyrion/empyrion_diagnostic.py'
+          result=subprocess.run([sys.executable,str(collector),os.environ['RUNNER_TEMP']+'/pr61-empyrion-work','--verified-docker-env-stdin'],input=env_body,capture_output=True,timeout=15,check=False)
+          evidence['collector_exit']=result.returncode
+          if len(result.stdout)<32768:
+              evidence['safe_metadata']=json.loads(result.stdout)
+          body=json.dumps(evidence,sort_keys=True)
+          assert len(body)<32768
+          (root/'empyrion-startup-safe.json').write_text(body+'\n')
+          print(body)
+          PY
+      - name: Preserve only bounded startup metadata
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: empyrion-startup-safe-${{ github.run_id }}-${{ github.run_attempt }}
+          path: empyrion-startup-safe.json
+          if-no-files-found: error
+      - name: Preserve actual lifecycle status
+        if: always()
+        shell: bash
+        run: |
+          test -f source/focused-exit.txt
+          exit "$(cat source/focused-exit.txt)"
+  cod-acquisition:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        module: [codserver, coduoserver]
+    container:
+      image: ghcr.io/sectoralpha/alphagsm-integration-test@sha256:73cfce143d72eb8d66cef4905e918e22d1b2d269a5b226d46f9c3781af7dec14
+    env:
+      SOURCE_SHA: c2478ea49ef1e5ef917f5d951ec33355d67004b1
+      TARGET_MODULE: ${{ matrix.module }}
+      STEAM_IMAGE: ghcr.io/sectoralpha/alphagsm-steamcmd-linux-runtime@sha256:04ead67d4732c5a30c9474155c64912ecc5d0f9a2af1c464eef52ddfd293131c
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: c2478ea49ef1e5ef917f5d951ec33355d67004b1
+          persist-credentials: false
+      - name: Verify exact source
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+      - name: Run canonical acquisition and lifecycle once
+        continue-on-error: true
+        shell: bash
+        run: |
+          sock_gid="$(stat -c '%g' /var/run/docker.sock)"
+          if ! getent group "$sock_gid" >/dev/null; then
+            groupadd -g "$sock_gid" dockerhost
+          fi
+          usermod -aG "$sock_gid" gsmuser
+          set +e
+          su - gsmuser -c "
+            set -e
+            cd '$GITHUB_WORKSPACE'
+            export PYTHONPATH=.:src
+            export ALPHAGSM_RUN_INTEGRATION=1
+            export ALPHAGSM_TEST_RUNTIME_BACKEND=docker
+            export ALPHAGSM_WORK_DIR='$RUNNER_TEMP/pr61-cod-work'
+            export ALPHAGSM_BACKEND_DOCKER_IMAGE_STEAMCMD_LINUX='$STEAM_IMAGE'
+            export GITHUB_ACTIONS=true
+            python3 -m pytest -rs -o junit_logging=all --junitxml=focused-results.xml tests/integration_tests/test_${TARGET_MODULE}.py::test_${TARGET_MODULE}_lifecycle
+          "
+          case_exit=$?
+          printf '%s\n' "$case_exit" > focused-exit.txt
+          exit "$case_exit"
+      - name: Retain counts and exact raw exit
+        if: always()
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import hashlib,json,os
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          result={'schema_version':1,'source_sha':os.environ['SOURCE_SHA'],'module':os.environ['TARGET_MODULE'],'scope':'one unchanged canonical case; skipped case is not a lifecycle pass'}
+          p=Path('focused-exit.txt')
+          result['pytest_exit']=int(p.read_text()) if p.is_file() else None
+          p=Path('focused-results.xml')
+          if p.is_file() and p.stat().st_size<4*1024*1024:
+              body=p.read_bytes();cases=list(ET.fromstring(body).iter('testcase'))
+              result['junit']={'sha256':hashlib.sha256(body).hexdigest(),'cases':len(cases),'failed':sum(c.find('failure') is not None for c in cases),'errors':sum(c.find('error') is not None for c in cases),'skipped':sum(c.find('skipped') is not None for c in cases)}
+          Path('cod-focused-safe.json').write_text(json.dumps(result,sort_keys=True)+'\n')
+          print(json.dumps(result,sort_keys=True))
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: cod-focused-safe-${{ matrix.module }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: cod-focused-safe.json
+          if-no-files-found: error
+      - name: Preserve actual canonical status
+        if: always()
+        shell: bash
+        run: |
+          test -f focused-exit.txt
+          exit "$(cat focused-exit.txt)"
