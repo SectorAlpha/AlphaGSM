@@ -1,0 +1,40 @@
+name: CI inventory pagination contract proof
+on:
+  push:
+    branches: [codex/merge-verifier-20261230]
+    paths: [.github/workflows/ci-inventory-pagination-proof.yml]
+permissions:
+  contents: read
+jobs:
+  pagination-contract:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    env:
+      PYTHONPATH: .:src
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 394d89717f15e053b6e56d7ce485e400e563f191
+          persist-credentials: false
+      - name: Assert exact tests-only source
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = "394d89717f15e053b6e56d7ce485e400e563f191"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.10"
+      - name: Install declared dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Exercise bounded pagination regressions
+        run: >-
+          python -m pytest -q
+          tests/unit_tests/test_ci_inventory_pagination.py
+          tests/unit_tests/test_ci_inherited_job_identity.py::test_inherited_rest_alias_audit_retains_raw_identity_and_exact_original_reference
+          tests/unit_tests/test_ci_execution_ledger.py::test_inventory_pages_and_attempt_jobs_use_the_source_run
+          --junitxml=inventory-pages-proof.xml
+      - name: Retain synthetic contract result
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: inventory-pages-contract-${{ github.run_id }}-${{ github.run_attempt }}
+          path: inventory-pages-proof.xml
+          if-no-files-found: error
