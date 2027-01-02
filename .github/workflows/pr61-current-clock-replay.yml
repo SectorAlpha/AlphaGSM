@@ -1,0 +1,251 @@
+name: C1AA REST inventory replay
+
+# Frozen original metadata from separately timed nonterminal snapshots.
+# Rows are unchanged; metadata is re-paginated to the collector request sizes.
+# No terminal fleet verdict or new game execution is claimed.
+on:
+  push:
+    branches: [codex/merge-verifier-20261230]
+    paths: [.github/workflows/pr61-current-clock-replay.yml]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  replay-original-rest-inventory:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    env:
+      SOURCE_SHA: f69c7d1f2bef464b050d3e18a73c00a9d70b333e
+      SOURCE_TREE: 1259f4c64d2ea46a97cdfe15aec5fdacfaf218e6
+      LEDGER_HASH: acd44d4229077f58f5b7c0455b9ec548d85414c106f0a2ff5befca97984ccbed
+      FROZEN_FIXTURE_SHA256: cf459af8fbec35793b431ad6c8bf82328ad002b203fd5fa8e351dd59f187b50a
+      FROZEN_JOB_COUNT: 222
+      FROZEN_JOB_PROJECTION_SHA256: 7f140e0679e331cdcbe62888f4ed0ecd559c8efd459f75b2b418fef55b5bc5a4
+      FROZEN_RUN_PROJECTION_SHA256: a80b71e2ac596039fa6dee9c1ac2221349ffd190da247ba74075c74ff47c7b8d
+    steps:
+      - name: Check out the reviewed candidate source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          path: source
+          persist-credentials: false
+      - name: Check out the immutable helper metadata fixture
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          path: proof-input
+          sparse-checkout: proof-input/step-clock-original-rest-responses.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Select the existing proof interpreter
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.10"
+      - name: Replay candidate inventory against frozen original REST metadata
+        working-directory: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          from copy import deepcopy
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import subprocess
+
+          RUN_ID = 53284322682
+          ORIGINAL_HEAD = "c1aa3eba59de608279b072bebfe1f8993e70f137"
+          TARGET_JOB_ID = 165014147451
+          RUN_KEYS = (
+              "id", "head_sha", "run_attempt", "status", "conclusion",
+              "created_at", "run_started_at",
+          )
+          JOB_KEYS = (
+              "id", "run_id", "run_attempt", "head_sha", "name", "status", "conclusion",
+              "created_at", "started_at", "completed_at", "runner_id", "steps",
+          )
+          STEP_KEYS = (
+              "name", "number", "status", "conclusion", "started_at", "completed_at",
+          )
+          # Root freezes these exact projections using this canonical encoding:
+          # json.dumps(value, sort_keys=True, separators=(",", ":"),
+          #            ensure_ascii=True, allow_nan=False).encode("utf-8")
+          # FROZEN_RUN_PROJECTION_SHA256 hashes RUN_KEYS from the frozen run.
+          # FROZEN_JOB_PROJECTION_SHA256 hashes all JOB_KEYS projections sorted by
+          # numeric id; each original steps list keeps its order.
+          # FROZEN_FIXTURE_SHA256 hashes the exact entire fixture file bytes.
+          def canonical(value):
+              return json.dumps(value, sort_keys=True, separators=(",", ":"),
+                                ensure_ascii=True, allow_nan=False).encode("utf-8")
+
+          def fingerprint(value):
+              return hashlib.sha256(canonical(value)).hexdigest()
+
+          def require(condition, message):
+              if not condition:
+                  raise RuntimeError(message)
+
+          def git(*args):
+              return subprocess.check_output(["git", *args], text=True).strip()
+
+          for key, size in (("SOURCE_SHA", 40), ("SOURCE_TREE", 40), ("LEDGER_HASH", 64),
+                            ("FROZEN_JOB_PROJECTION_SHA256", 64),
+                            ("FROZEN_RUN_PROJECTION_SHA256", 64),
+                            ("FROZEN_FIXTURE_SHA256", 64)):
+              require(re.fullmatch(r"[a-f0-9]{%d}" % size, os.environ[key]) is not None,
+                      "unfilled or invalid proof pin: " + key)
+          require(re.fullmatch(r"[1-9][0-9]{0,4}", os.environ["FROZEN_JOB_COUNT"]) is not None,
+                  "unfilled or invalid job count")
+          expected_count = int(os.environ["FROZEN_JOB_COUNT"])
+          require(expected_count <= 10000, "job count exceeds collector budget")
+          require(git("rev-parse", "HEAD") == os.environ["SOURCE_SHA"], "wrong candidate checkout")
+          require(git("rev-parse", "HEAD^{tree}") == os.environ["SOURCE_TREE"], "wrong candidate tree")
+          ledger_path = Path("scripts/ci_execution_ledger.py")
+          require(hashlib.sha256(ledger_path.read_bytes()).hexdigest() == os.environ["LEDGER_HASH"],
+                  "wrong candidate ledger bytes")
+          # Import happens only here on the hosted proof runner, after source pins.
+          from scripts import ci_execution_ledger as ledger
+          require(tuple(ledger.JOB_OBSERVATION) == JOB_KEYS, "changed job projection contract")
+          require(tuple(ledger.STEP_OBSERVATION) == STEP_KEYS, "changed step projection contract")
+
+          def project_job(row):
+              return {**{key: row[key] for key in JOB_KEYS if key != "steps"},
+                      "steps": [{key: step[key] for key in STEP_KEYS} for step in row["steps"]]}
+
+          require(os.environ["GITHUB_REPOSITORY"] == "SectorAlpha/AlphaGSM", "wrong proof repository")
+          fixture_path = Path("../proof-input/proof-input/step-clock-original-rest-responses.json")
+          fixture_bytes = fixture_path.read_bytes()
+          require(len(fixture_bytes) <= 16 * 1024 * 1024, "frozen metadata exceeds input budget")
+          require(hashlib.sha256(fixture_bytes).hexdigest() == os.environ["FROZEN_FIXTURE_SHA256"],
+                  "wrong frozen REST fixture bytes")
+          # Fixture shape: {"schema_version": 1, "captured_at": "...Z", "responses": {...}}.
+          # Response keys are the exact get(path) strings consumed by fetch_inventory.
+          # Root copies original run/attempt metadata, JOB_KEYS/STEP_KEYS projections,
+          # and artifact metadata from separately timed documented freezes,
+          # re-paginated without changing rows. No fabricated empty
+          # artifact list, altered statuses, timestamps, logs, or artifact bytes.
+          fixture = ledger.strict_json(fixture_bytes)
+          require(isinstance(fixture, dict) and set(fixture) ==
+                  {"schema_version", "captured_at", "responses"} and fixture["schema_version"] == 1 and
+                  isinstance(fixture["captured_at"], str) and isinstance(fixture["responses"], dict),
+                  "invalid frozen REST fixture")
+          frozen_responses = fixture["responses"]
+          frozen_response_digest = fingerprint(frozen_responses)
+          api_calls, run_rows, raw_jobs = [], [], []
+          artifact_count = 0
+          job_total = None
+          artifact_total = None
+
+          def get(path):
+              global artifact_count, job_total, artifact_total
+              require(path == "" or path == "/attempts/1" or
+                      re.fullmatch(r"/attempts/1/jobs\?per_page=30&page=[1-9][0-9]*", path) or
+                      re.fullmatch(r"/artifacts\?per_page=100&page=[1-9][0-9]*", path),
+                      "unexpected collector REST request")
+              require(path not in api_calls, "duplicate collector REST request")
+              api_calls.append(path)
+              require(path in frozen_responses, "missing frozen REST response")
+              payload = deepcopy(frozen_responses[path])
+              if path in ("", "/attempts/1"):
+                  projection = {key: payload[key] for key in RUN_KEYS}
+                  require(projection["id"] == RUN_ID and projection["head_sha"] == ORIGINAL_HEAD and
+                          projection["run_attempt"] == 1, "original run identity changed")
+                  require(fingerprint(projection) == os.environ["FROZEN_RUN_PROJECTION_SHA256"],
+                          "original run differs from watcher freeze")
+                  run_rows.append(projection)
+              elif path.startswith("/attempts/1/jobs?"):
+                  require(type(payload["total_count"]) is int and
+                          payload["total_count"] == expected_count, "raw job total changed")
+                  job_total = payload["total_count"]
+                  raw_jobs.extend(project_job(row) for row in payload["jobs"])
+              else:
+                  require(type(payload["total_count"]) is int and
+                          0 <= payload["total_count"] <= 10000, "invalid artifact metadata count")
+                  artifact_total = payload["total_count"]
+                  artifact_count += len(payload["artifacts"])
+              # The independent raw projection cannot be changed by the candidate.
+              return deepcopy(payload)
+
+          inventory = ledger.fetch_inventory(RUN_ID, get)
+          raw_jobs.sort(key=lambda row: row["id"])
+          require(len(raw_jobs) == expected_count == job_total, "raw job inventory incomplete")
+          require(len({row["id"] for row in raw_jobs}) == expected_count, "duplicate raw job IDs")
+          require(fingerprint(raw_jobs) == os.environ["FROZEN_JOB_PROJECTION_SHA256"],
+                  "raw jobs differ from watcher projection")
+          require(run_rows == [run_rows[0], run_rows[0]], "run and attempt observations differ")
+          require(inventory["run_id"] == RUN_ID and inventory["run_head_sha"] == ORIGINAL_HEAD and
+                  inventory["attempt"] == 1, "normalized source identity changed")
+          require(inventory["job_aliases"] == [], "attempt one acquired aliases")
+          normalized = inventory["jobs"]
+          require(len(normalized) == expected_count, "normalized execution count differs from raw count")
+          require(sorted([job["observed"] for job in normalized], key=lambda row: row["id"]) == raw_jobs,
+                  "normalization changed raw observations or timestamps")
+          require(all(job["job_id"] == job["observed"]["id"] and job["producer_attempt"] == 1 and
+                      job["run_id"] == RUN_ID and job["name"] == job["observed"]["name"] and
+                      job["conclusion"] == job["observed"]["conclusion"] for job in normalized),
+                  "normalization changed producer attribution")
+          require(inventory["job_attempts"] == [{
+              **{key: run_rows[0][key] for key in ledger.RUN_OBSERVATION},
+              "job_count": expected_count,
+          }], "normalized attempt boundary changed")
+          require(len(inventory["artifacts"]) == artifact_count == artifact_total,
+                  "artifact metadata inventory incomplete")
+          expected_calls = ["", "/attempts/1"]
+          expected_calls += [f"/attempts/1/jobs?per_page=30&page={page}"
+                             for page in range(1, (expected_count + 29) // 30 + 1)]
+          expected_calls += [f"/artifacts?per_page=100&page={page}"
+                             for page in range(1, max(1, (artifact_count + 99) // 100) + 1)]
+          require(api_calls == expected_calls, "collector page acquisition contract changed")
+          require(set(api_calls) == set(frozen_responses), "unused or missing frozen REST response")
+          require(fingerprint(frozen_responses) == frozen_response_digest,
+                  "frozen REST response map changed")
+          target, = [row for row in raw_jobs if row["id"] == TARGET_JOB_ID]
+          require(len(target["steps"]) == 33, "frozen macOS step count changed")
+          require(target["created_at"] == "2027-01-02T10:25:06Z" and
+                  target["started_at"] == "2027-01-02T10:25:09Z" and
+                  target["completed_at"] == "2027-01-02T10:38:45Z" and
+                  target["steps"][0]["started_at"] == "2027-01-02T10:24:56Z",
+                  "frozen macOS clock discrepancy changed")
+          proof = {
+              "schema_version": 1,
+              "kind": "frozen-original-run-rest-inventory-replay",
+              "frozen_fixture": {"sha256": os.environ["FROZEN_FIXTURE_SHA256"],
+                                 "captured_at": fixture["captured_at"],
+                                 "helper_sha": os.environ["GITHUB_SHA"]},
+              "candidate": {"sha": os.environ["SOURCE_SHA"], "tree": os.environ["SOURCE_TREE"],
+                            "ledger_sha256": os.environ["LEDGER_HASH"]},
+              "proof_workflow": {"run_id": int(os.environ["GITHUB_RUN_ID"]),
+                                 "attempt": int(os.environ["GITHUB_RUN_ATTEMPT"]),
+                                 "sha": os.environ["GITHUB_SHA"]},
+              "original_run": run_rows[0],
+              "original_run_projection_sha256": fingerprint(run_rows[0]),
+              "raw_job_count": expected_count,
+              "raw_job_projection_sha256": fingerprint(raw_jobs),
+              "normalized_execution_count": len(normalized),
+              "alias_count": 0,
+              "artifact_metadata_count": artifact_count,
+              "collector_get_paths": api_calls,
+              "network_requests_during_replay": 0,
+              "job_attempts": inventory["job_attempts"],
+              "clock_discrepancy_job": target,
+              "checks": {"exact_frozen_raw_projection": True, "raw_timestamps_unchanged": True,
+                         "original_attempt_attribution": True, "exact_frozen_response_map": True,
+                         "games_executed": False, "artifact_downloads": False},
+          }
+          encoded = canonical(proof)
+          require(len(encoded) <= 64 * 1024, "proof exceeds bounded JSON budget")
+          Path("step-clock-current-replay-proof.json").write_bytes(encoded + b"\n")
+          print(json.dumps({"raw_job_count": expected_count, "normalized_execution_count": len(normalized),
+                            "aliases": 0, "projection_sha256": fingerprint(raw_jobs)}, sort_keys=True))
+          PY
+      - name: Retain the bounded REST metadata proof
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: step-clock-current-rest-replay-r${{ github.run_id }}-a${{ github.run_attempt }}
+          path: source/step-clock-current-replay-proof.json
+          if-no-files-found: error
+          retention-days: 7
