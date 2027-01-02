@@ -1,0 +1,62 @@
+name: PR61 CoD acquisition availability evidence
+on:
+  push:
+    branches: [codex/merge-verifier-20261230]
+    paths: [.github/workflows/pr61-cod-availability.yml]
+permissions:
+  contents: read
+jobs:
+  bounded-availability:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - name: Observe fixed-host DNS and fixed-archive transport outcomes
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, socket, subprocess, sys, urllib.error, urllib.request
+          from datetime import datetime, timezone
+          from pathlib import Path
+          hosts = ('0day.icculus.org', 'icculus.org', 'api.github.com')
+          archives = ('COD-lnxded-1.5-large.tar.bz2', 'coduo-lnxded-1.51-large.tar.bz2')
+          dns = []
+          script = "import json,socket,sys\ntry:\n socket.getaddrinfo(sys.argv[1],443,type=socket.SOCK_STREAM);d={'status':'resolved'}\nexcept socket.gaierror as e:d={'status':'gaierror','errno':e.errno}\nexcept OSError as e:d={'status':'oserror','errno':e.errno}\nprint(json.dumps(d))"
+          for host in hosts:
+              try:
+                  child = subprocess.run([sys.executable, '-c', script, host], capture_output=True, text=True, timeout=8, check=False)
+                  result = json.loads(child.stdout) if child.returncode == 0 else {'status':'probe_failed'}
+              except (subprocess.SubprocessError, ValueError, OSError):
+                  result = {'status':'probe_unavailable'}
+              dns.append(dict(host=host, **result))
+          probes = []
+          script = """import json,sys,urllib.request,urllib.error,socket
+          try:
+           with urllib.request.urlopen(urllib.request.Request(sys.argv[1],method='HEAD'),timeout=8) as response: d={'status':'http','http_status':response.status}
+          except urllib.error.HTTPError as e:d={'status':'http','http_status':e.code}
+          except urllib.error.URLError as e:d={'status':'urlerror','category':type(e.reason).__name__,'errno':getattr(e.reason,'errno',None)}
+          except OSError as e:d={'status':'oserror','category':type(e).__name__,'errno':e.errno}
+          print(json.dumps(d))
+          """
+          for archive in archives:
+              url = 'https://0day.icculus.org/cod/' + archive
+              try:
+                  child = subprocess.run([sys.executable, '-c', script, url], capture_output=True, text=True, timeout=12, check=False)
+                  result = json.loads(child.stdout) if child.returncode == 0 else {'status':'probe_failed'}
+              except (subprocess.SubprocessError, ValueError, OSError):
+                  result = {'status':'probe_unavailable'}
+              try:
+                  curl = subprocess.run(['curl','--head','--silent','--show-error','--location','--max-time','10','--connect-timeout','5','--output','/dev/null','--write-out','%{http_code}',url], capture_output=True, text=True, timeout=12, check=False)
+                  second = {'exit_code':curl.returncode, 'http_status':int(curl.stdout) if curl.stdout.isascii() and curl.stdout.isdigit() and len(curl.stdout)==3 else None}
+              except (OSError, subprocess.SubprocessError):
+                  second = {'status':'probe_unavailable'}
+              probes.append({'archive':archive,'urllib_head':result,'curl_head':second})
+          evidence = {'schema_version':1,'observed_at':datetime.now(timezone.utc).isoformat(),'dns':dns,'archives':probes,'scope':'availability only; no archive body or game execution'}
+          Path('cod-availability.json').write_text(json.dumps(evidence,sort_keys=True)+'\n')
+          print(json.dumps(evidence,sort_keys=True))
+          PY
+      - name: Retain bounded availability evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: cod-availability-${{ github.run_id }}-${{ github.run_attempt }}
+          path: cod-availability.json
+          if-no-files-found: error
