@@ -32,9 +32,9 @@ env:
     ROOT = Path.cwd().resolve()
     OUTPUT = ROOT / "proof-output"
     RUN = 53240298750
-    CODE_CANDIDATE = "c2478ea49ef1e5ef917f5d951ec33355d67004b1"
-    CODE_TREE = "7a4607040f67ae9fbf8e54524927504420d4258a"
-    CODE_SCRIPT_SHA256 = "b460a3fb95ad47f939cfef7cbe99c89c90661fc60716f5e0e91183a0da32e6a8"
+    CODE_CANDIDATE = "f69c7d1f2bef464b050d3e18a73c00a9d70b333e"
+    CODE_TREE = "1259f4c64d2ea46a97cdfe15aec5fdacfaf218e6"
+    CODE_SCRIPT_SHA256 = "acd44d4229077f58f5b7c0455b9ec548d85414c106f0a2ff5befca97984ccbed"
     HISTORICAL_HEAD = "ae68e608523859d6b852256db2930382553567e8"
     HISTORICAL_TESTED_CHECKOUT = "e60418a89923155561ca3ef3ac43f3f3ef3fbfe0"
     EXPECTED_ARTIFACTS = "e3184f149cffa99737bf85ababe9cab200870198ce8be9574c0cd27245c88fb2"
@@ -376,7 +376,7 @@ jobs:
       - name: Checkout exact fixed code candidate
         uses: actions/checkout@v7
         with:
-          ref: c2478ea49ef1e5ef917f5d951ec33355d67004b1
+          ref: f69c7d1f2bef464b050d3e18a73c00a9d70b333e
           persist-credentials: false
       - name: Set up Python 3.10
         uses: actions/setup-python@v7
