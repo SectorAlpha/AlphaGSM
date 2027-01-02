@@ -6,6 +6,9 @@ server support, CI, packaging, or workflow defaults.
 Historical detail lives in git history. Keep this file focused on release-facing notes and
  high-level milestones.
 
+2027-01-02
+- CI: include the final artifact page and retain per-attempt report folders for single and multiple downloads.
+
 2027-01-01
 - CI: stream large JUnit reports while retaining complete captured logs, original file hashes and strict recovery checks.
 - CI diagnostics: bind installed builds and post-readiness query boundaries to strict metadata artifacts, preserving detailed NS2 engine failures across bounded history.

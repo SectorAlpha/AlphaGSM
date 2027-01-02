@@ -62,9 +62,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/ci_execution_ledger.py inventory
       - name: Download game test results
-        # v5+ flatten a single pattern match; consumers require artifact-name directories.
-        # Retain v4's Node 20 declaration and warning-only digest baseline here.
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0 compatibility
+        uses: ./.github/actions/download-raw-artifacts
         with:
           run-id: ${{ env.SOURCE_RUN_ID }}
           github-token: ${{ github.token }}
