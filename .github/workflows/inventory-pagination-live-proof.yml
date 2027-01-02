@@ -1,0 +1,284 @@
+name: Inventory Pagination Metadata Proof
+
+on:
+  push:
+    branches:
+      - codex/merge-verifier-20261230
+    paths:
+      - .github/workflows/inventory-pagination-live-proof.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  PROOF_CANDIDATE_SHA: ae68e608523859d6b852256db2930382553567e8
+  PROOF_WORKFLOW_SHA: ${{ github.workflow_sha }}
+  SOURCE_RUN_ID: "53224567401"
+  PYTHONDONTWRITEBYTECODE: "1"
+  INVENTORY_PROOF_VALIDATOR: |
+    import hashlib
+    import json
+    import os
+    from pathlib import Path
+    import re
+    import stat
+    import subprocess
+    import sys
+
+    RUN = 53224567401
+    HEAD = "9589e5af8a61270fbceac50e6d5e0b49ab488d5d"
+    CANDIDATE = "ae68e608523859d6b852256db2930382553567e8"
+    CANDIDATE_TREE = "f88e8735bad10c675bc60162c244358a72709530"
+    SCRIPT_SHA256 = "aeb22bc2e316b04a7b53a4f153f2c9bdc878e8dc0f9d7d5db8b955dd0e5daa86"
+    SCRIPT_BLOB = "f2facb91d2c50c16804949b252026bec12cc262e"
+    EXPECTED_ARTIFACTS = "90b0ba765c432fd8c76e823e9973a65425738c2416995cad8a5a77f5cfcbcfe0"
+    EXPECTED_ORIGINALS = "8d83bd0bd75f6af28d5447c5cd3c5b13c9214afd8e5ad55a046d07934eb5b05b"
+    ADDED_ARTIFACT_IDS = {18440932374, 18440912662, 18440333885}
+    ACTUAL = {
+        164860495113: ("integration-test-standard (batch-20-of-40-docker)", "success"),
+        164867197911: ("collect-integration-rechecks", "failure"),
+        164867361290: ("summarize-tests", "failure"),
+    }
+    PLACEHOLDERS = {164860487280, 164867362782}
+    RUN_FIELDS = {"id", "head_sha", "run_attempt", "created_at", "run_started_at"}
+    STEP_FIELDS = {"name", "number", "status", "conclusion", "started_at", "completed_at"}
+    JOB_FIELDS = {"id", "run_id", "run_attempt", "head_sha", "name", "status", "conclusion",
+                  "created_at", "started_at", "completed_at", "runner_id", "steps"}
+    EXECUTION_FIELDS = {"run_id", "head_sha", "name", "status", "conclusion",
+                        "started_at", "completed_at", "runner_id", "steps"}
+    OUTPUT = Path("proof-output")
+    SOURCE = OUTPUT / "source.json"
+    INVENTORY = Path("ci-inventory.json")
+
+    def require(value, message):
+        if not value:
+            raise ValueError(message)
+
+    def unique(pairs):
+        result = dict(pairs)
+        require(len(result) == len(pairs), "duplicate JSON field")
+        return result
+
+    def invalid_constant(_value):
+        raise ValueError("invalid JSON number")
+
+    def read_json(path, limit):
+        require(stat.S_ISREG(path.lstat().st_mode), "linked or non-regular proof input")
+        with path.open("rb") as handle:
+            data = handle.read(limit + 1)
+        require(len(data) <= limit, "proof metadata budget exceeded")
+        return json.loads(data, object_pairs_hook=unique, parse_constant=invalid_constant), hashlib.sha256(data).hexdigest()
+
+    def write_json(path, document, limit):
+        data = (json.dumps(document, sort_keys=True, indent=2, allow_nan=False) + "\n").encode()
+        require(len(data) <= limit, "safe proof output budget exceeded")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("xb") as handle:
+            handle.write(data)
+
+    def source_identity():
+        candidate = os.environ["PROOF_CANDIDATE_SHA"]
+        require(candidate == CANDIDATE and candidate != HEAD, "candidate source pin changed")
+        require(os.environ["SOURCE_RUN_ID"] == str(RUN), "unexpected source run")
+        require(os.environ["GITHUB_REF"] == "refs/heads/codex/merge-verifier-20261230", "wrong helper branch")
+        require(os.environ["GITHUB_EVENT_NAME"] in ("push", "workflow_dispatch"), "unexpected trigger")
+        require(os.environ["GITHUB_RUN_ATTEMPT"] == "1", "start a new proof run instead of rerunning jobs")
+        head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+        tree = subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], text=True).strip()
+        require(head == candidate and tree == CANDIDATE_TREE, "candidate checkout changed")
+        script = Path("scripts/ci_execution_ledger.py")
+        require(stat.S_ISREG(script.lstat().st_mode), "inventory script is not a regular source file")
+        with script.open("rb") as handle:
+            code = handle.read(1024 * 1024 + 1)
+        require(len(code) <= 1024 * 1024, "unexpected inventory script size")
+        script_sha256 = hashlib.sha256(code).hexdigest()
+        script_blob = hashlib.sha1(b"blob " + str(len(code)).encode("ascii") + b"\0" + code).hexdigest()
+        require(script_sha256 == SCRIPT_SHA256 and script_blob == SCRIPT_BLOB, "inventory script bytes changed")
+        workflow = os.environ["PROOF_WORKFLOW_SHA"]
+        helper = os.environ["GITHUB_SHA"]
+        require(re.fullmatch(r"[a-f0-9]{40}", workflow) and re.fullmatch(r"[a-f0-9]{40}", helper),
+                "missing workflow provenance")
+        return {"candidate_sha": candidate, "candidate_tree": tree,
+                "inventory_script_sha256": script_sha256, "inventory_script_git_blob": script_blob,
+                "workflow_sha": workflow, "helper_trigger_sha": helper,
+                "proof_run_id": int(os.environ["GITHUB_RUN_ID"]), "proof_attempt": 1,
+                "historical_source_run_id": RUN, "historical_source_head": HEAD}
+
+    def fingerprint(artifacts):
+        rows = sorted((str(item["id"]), item["name"], item["digest"]) for item in artifacts)
+        return hashlib.sha256(json.dumps(rows, separators=(",", ":"), ensure_ascii=True).encode("utf-8")).hexdigest()
+
+    def main():
+        operation, = sys.argv[1:]
+        identity = source_identity()
+        if operation == "source":
+            require(not INVENTORY.exists() and not INVENTORY.is_symlink(), "refusing a stale local inventory")
+            write_json(SOURCE, {"schema_version": 1, "source_identity": identity,
+                                "scope": "candidate checkpoint only; acquisition not yet verified"}, 1024 * 1024)
+            return
+        require(operation == "validate", "unknown metadata proof operation")
+        checkpoint, _ = read_json(SOURCE, 1024 * 1024)
+        require(checkpoint["source_identity"] == identity, "source or script changed across acquisition")
+        document, inventory_sha = read_json(INVENTORY, 64 * 1024 * 1024)
+        require(isinstance(document, dict) and type(document.get("run_id")) is int and document["run_id"] == RUN
+                and type(document.get("attempt")) is int and document["attempt"] == 2
+                and document.get("run_head_sha") == HEAD, "historical source or attempt changed")
+        artifacts = document.get("artifacts")
+        require(isinstance(artifacts, list) and len(artifacts) == 597, "incomplete or changed artifact count")
+        artifact_ids, artifact_names, safe_artifacts = set(), set(), []
+        for item in artifacts:
+            require(isinstance(item, dict), "invalid artifact metadata")
+            number, name, digest = item.get("id"), item.get("name"), item.get("digest")
+            require(type(number) is int and number > 0 and number not in artifact_ids, "invalid or duplicate artifact ID")
+            require(isinstance(name, str) and 0 < len(name) <= 512 and name not in artifact_names,
+                    "invalid or duplicate physical artifact name")
+            require(isinstance(digest, str) and re.fullmatch(r"sha256:[a-f0-9]{64}", digest), "invalid artifact digest")
+            source = item.get("workflow_run")
+            require(isinstance(source, dict) and type(source.get("id")) is int and source["id"] == RUN
+                    and source.get("head_sha") == HEAD and item.get("expired") is False, "foreign or expired artifact")
+            require(type(item.get("size_in_bytes")) is int and item["size_in_bytes"] >= 0, "invalid artifact size")
+            artifact_ids.add(number)
+            artifact_names.add(name)
+            safe_artifacts.append({"id": number, "name": name, "digest": digest, "expired": False,
+                                   "size_in_bytes": item["size_in_bytes"], "workflow_run": {"id": RUN, "head_sha": HEAD}})
+        require(fingerprint(artifacts) == EXPECTED_ARTIFACTS, "historical artifact identity fingerprint changed")
+        require(ADDED_ARTIFACT_IDS <= artifact_ids, "known attempt-2 artifacts disappeared")
+        originals = [item for item in artifacts if item["id"] not in ADDED_ARTIFACT_IDS]
+        require(len(originals) == 594 and fingerprint(originals) == EXPECTED_ORIGINALS,
+                "original artifact identities or digests changed")
+        attempts, jobs, aliases = document.get("job_attempts"), document.get("jobs"), document.get("job_aliases")
+        require(isinstance(attempts, list) and len(attempts) == 2, "missing historical attempt metadata")
+        for number, item in enumerate(attempts, 1):
+            require(isinstance(item, dict) and set(item) == RUN_FIELDS | {"job_count"}
+                    and item["id"] == RUN and item["head_sha"] == HEAD and item["run_attempt"] == number
+                    and type(item["job_count"]) is int and item["job_count"] == 225, "changed raw attempt job count")
+        require(isinstance(jobs, list) and len(jobs) == 230, "changed normalized job-record count")
+        require(isinstance(aliases, list) and len(aliases) == 220, "changed inherited alias count")
+        normalized, observed, raw_ids, raw_slots = {}, [], set(), set()
+        for item in jobs:
+            require(isinstance(item, dict) and set(item) == {"job_id", "producer_attempt", "name", "conclusion", "run_id", "observed"},
+                    "unexpected normalized job fields")
+            require(type(item["job_id"]) is int and item["job_id"] > 0 and item["job_id"] not in normalized
+                    and type(item["producer_attempt"]) is int and item["producer_attempt"] in (1, 2)
+                    and item["run_id"] == RUN, "invalid normalized job identity")
+            row = item["observed"]
+            require(isinstance(row, dict) and row.get("id") == item["job_id"]
+                    and row.get("run_attempt") == item["producer_attempt"]
+                    and row.get("name") == item["name"] and row.get("conclusion") == item["conclusion"], "job audit binding changed")
+            normalized[item["job_id"]] = item
+            observed.append(row)
+        require(sum(item["producer_attempt"] == 1 for item in jobs) == 225, "original normalized jobs changed")
+        for item in aliases:
+            require(isinstance(item, dict) and set(item) == {"observed", "job_id", "producer_attempt"}
+                    and item["producer_attempt"] == 1 and item["job_id"] in normalized, "invalid alias target")
+            original, row = normalized[item["job_id"]], item["observed"]
+            require(original["producer_attempt"] == 1 and isinstance(row, dict) and row.get("run_attempt") == 2,
+                    "alias did not retain its original producer")
+            require(all(row.get(key) == original["observed"].get(key) for key in EXECUTION_FIELDS),
+                    "alias execution proof changed")
+            observed.append(row)
+        for row in observed:
+            require(set(row) == JOB_FIELDS and type(row["id"]) is int and row["id"] > 0
+                    and row["id"] not in raw_ids and row["run_id"] == RUN and row["head_sha"] == HEAD
+                    and row["status"] == "completed" and type(row["run_attempt"]) is int
+                    and row["run_attempt"] in (1, 2) and isinstance(row["name"], str), "invalid raw REST observation")
+            slot = (row["run_attempt"], row["name"])
+            require(slot not in raw_slots and isinstance(row["steps"], list), "duplicate raw job slot")
+            require(all(isinstance(step, dict) and set(step) == STEP_FIELDS for step in row["steps"]),
+                    "unexpected REST step fields")
+            raw_ids.add(row["id"])
+            raw_slots.add(slot)
+        require(len(observed) == 450 and all(sum(row["run_attempt"] == number for row in observed) == 225 for number in (1, 2)),
+                "incomplete raw historical job observations")
+        second = [item for item in jobs if item["producer_attempt"] == 2]
+        placeholders = [item for item in second if item["observed"]["conclusion"] == "skipped"
+                        and item["observed"]["runner_id"] is None and not item["observed"]["steps"]]
+        actual = [item for item in second if item not in placeholders]
+        require(len(second) == 5 and {item["job_id"] for item in placeholders} == PLACEHOLDERS,
+                "changed empty scheduler placeholders")
+        require(len(actual) == 3 and {item["job_id"] for item in actual} == set(ACTUAL), "unexpected actual attempt-2 job")
+        for item in actual:
+            row = item["observed"]
+            require((item["name"], item["conclusion"]) == ACTUAL[item["job_id"]]
+                    and type(row["runner_id"]) is int and row["runner_id"] > 0 and row["steps"], "actual job proof changed")
+        safe_inventory = {"metadata_projection_only": True, "original_cli_inventory_sha256": inventory_sha,
+                          "run_id": RUN, "attempt": 2, "run_head_sha": HEAD, "job_attempts": attempts,
+                          "jobs": jobs, "job_aliases": aliases, "artifacts": sorted(safe_artifacts, key=lambda item: item["id"])}
+        summary = {"schema_version": 1, "inventory_acquisition_verified": True, "source_identity": identity,
+                   "historical_source_run_id": RUN, "historical_source_head": HEAD, "historical_attempts": 2,
+                   "raw_job_observations_per_attempt": {"1": 225, "2": 225},
+                   "normalized_job_record_count": len(jobs), "alias_count": len(aliases),
+                   "actual_attempt2_jobs": [{"id": item["job_id"], "name": item["name"], "conclusion": item["conclusion"]}
+                                             for item in actual],
+                   "empty_attempt2_placeholders": [{"id": item["job_id"], "name": item["name"], "conclusion": "skipped"}
+                                                    for item in placeholders],
+                   "artifact_count": 597, "artifact_identity_fingerprint": EXPECTED_ARTIFACTS,
+                   "original_artifact_count": 594, "original_artifact_identity_fingerprint": EXPECTED_ORIGINALS,
+                   "original_cli_inventory_sha256": inventory_sha,
+                   "fingerprint_algorithm": "sort tuples(str(id),name,digest); compact ensure_ascii JSON; UTF-8 SHA-256",
+                   "historical_collector_and_summary_failures_retained": True,
+                   "proof_invoked_game_actions": False, "proof_downloaded_raw_artifacts": False,
+                   "game_execution_count_inferred_from_jobs_or_artifacts": False,
+                   "recovery_credit_granted": False, "empyrion_recovery_claimed": False,
+                   "scope": "actual inventory acquisition and historical API metadata retention only"}
+        write_json(OUTPUT / "ci-inventory.json", safe_inventory, 64 * 1024 * 1024)
+        write_json(OUTPUT / "summary.json", summary, 1024 * 1024)
+        print(json.dumps({"inventory_acquisition_verified": True, "artifacts": 597,
+                          "raw_observations": 450, "aliases": 220, "actual_attempt2_jobs": 3,
+                          "empty_attempt2_placeholders": 2}, sort_keys=True))
+
+    main()
+
+jobs:
+  actual-inventory:
+    name: Real historical inventory acquisition without games
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Reject changed source pins and unintended invocations
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$PROOF_CANDIDATE_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$PROOF_CANDIDATE_SHA" == ae68e608523859d6b852256db2930382553567e8 ]]
+          [[ "$GITHUB_REF" == refs/heads/codex/merge-verifier-20261230 ]]
+          [[ "$GITHUB_RUN_ATTEMPT" == 1 ]]
+      - name: Checkout exact reviewed new candidate
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ env.PROOF_CANDIDATE_SHA }}
+          persist-credentials: false
+      - name: Set up Python 3.10
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.10"
+      - name: Freeze actual candidate and inventory script identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -c "$INVENTORY_PROOF_VALIDATOR" source
+      - name: Acquire historical metadata once through the actual inventory CLI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test ! -e ci-inventory.json
+          python3 scripts/ci_execution_ledger.py inventory --collector
+      - name: Validate complete metadata identity and inherited execution audit
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -c "$INVENTORY_PROOF_VALIDATOR" validate
+      - name: Archive only safe bounded metadata proof JSON
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: inventory-pagination-proof-r${{ github.run_id }}-a${{ github.run_attempt }}
+          if-no-files-found: error
+          path: |
+            proof-output/source.json
+            proof-output/summary.json
+            proof-output/ci-inventory.json
