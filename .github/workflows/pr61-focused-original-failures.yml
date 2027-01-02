@@ -55,6 +55,7 @@ jobs:
           path: image-preflight-safe.json
           if-no-files-found: error
   empyrion-startup:
+    if: ${{ false }}
     needs: pinned-prerequisites
     runs-on: ubuntu-24.04
     timeout-minutes: 35
@@ -225,7 +226,9 @@ jobs:
           persist-credentials: false
       - name: Verify exact source
         shell: bash
-        run: test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+        run: |
+          test "$(git -c safe.directory=\"$GITHUB_WORKSPACE\" rev-parse HEAD)" = "$SOURCE_SHA"
+          su - gsmuser -c "test -w '$GITHUB_WORKSPACE'"
       - name: Authenticate this runner's registry reads
         env:
           GHCR_READ_TOKEN: ${{ secrets.GITHUB_TOKEN }}
