@@ -1,0 +1,169 @@
+# Draft only. Root publishes separately after review and observed controls GREEN.
+# Synthetic inventory bytes only; no campaign helper, game, source validator or Docker socket.
+name: Synthetic Task6 publication proof
+
+on:
+  push:
+    branches: [codex/task6-publication-proof-20270102]
+    paths: [.github/task6/synthetic-publication-trigger.json]
+
+permissions:
+  contents: read
+  packages: read
+
+env:
+  TASK6_PUBLICATION_SHA256: '4fae35e37a153262e2605df1144a47e3ddaae7d6ace5d59defe23139e3608d4a'
+
+jobs:
+  producer:
+    if: github.repository == 'SectorAlpha/AlphaGSM' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    container:
+      image: ghcr.io/sectoralpha/alphagsm-integration-test@sha256:18e82dbb07ef8eaa01130b1a3562025c71c6888eda7a39fda543b49fa0290ce8
+    outputs:
+      publication_manifest: ${{ steps.publication_manifest.outputs.manifest }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          path: controller
+          persist-credentials: false
+          fetch-depth: 1
+      - id: artifact_paths
+        name: Capture the same container-native publication path
+        shell: bash
+        run: |
+          artifact_dir="$RUNNER_TEMP/task6-output/artifact"
+          printf 'artifact_dir=%s\n' "$artifact_dir" >> "$GITHUB_OUTPUT"
+      - name: Generate seven explicitly synthetic files and excluded markers
+        env:
+          TASK6_ARTIFACT_DIR: ${{ steps.artifact_paths.outputs.artifact_dir }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          root = Path(os.environ['TASK6_ARTIFACT_DIR'])
+          root.mkdir(parents=True, exist_ok=False)
+          names = ('source-proof.json', 'invocation.json', 'prestart.json',
+                   'pytest-phases.json', 'outcome.json',
+                   'validated/one.campaign.jsonl', 'validated/two.protocol.jsonl')
+          for name in names:
+              path = root / name
+              path.parent.mkdir(parents=True, exist_ok=True)
+              path.write_bytes((json.dumps({'synthetic_publication_control': True, 'name': name},
+                                          sort_keys=True) + '\n').encode('ascii'))
+          for path in (root / 'doctor-private.json', root / 'raw-private.log',
+                       root.parent / 'private-metadata/private.json'):
+              path.parent.mkdir(parents=True, exist_ok=True)
+              path.write_text('SYNTHETIC_DO_NOT_UPLOAD\n', encoding='ascii')
+          PY
+      - id: publication_recheck
+        name: Check frozen publication code before inventory and upload
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import hashlib, os, re
+          from pathlib import Path
+          expected = os.environ['TASK6_PUBLICATION_SHA256']
+          path = Path(os.environ['GITHUB_WORKSPACE']) / 'controller/.github/task6/task6_publication.py'
+          try:
+              if path.is_symlink():
+                  raise SystemExit(2)
+              with path.open('rb') as source:
+                  data = source.read(65537)
+          except OSError:
+              raise SystemExit(2) from None
+          if (re.fullmatch('[a-f0-9]{64}', expected) is None or len(data) > 65536
+                  or hashlib.sha256(data).hexdigest() != expected):
+              raise SystemExit(2)
+          PY
+      - id: publication_manifest
+        name: Inventory synthetic bytes through the real bounded module
+        env:
+          TASK6_ARTIFACT_DIR: ${{ steps.artifact_paths.outputs.artifact_dir }}
+        shell: bash
+        run: |
+          python3 controller/.github/task6/task6_publication.py build "$TASK6_ARTIFACT_DIR" \
+            --mode execute --helper-outcome success --github-output "$GITHUB_OUTPUT"
+      - name: Publish exactly the repaired production suffix allowlist
+        if: always() && steps.publication_recheck.outcome == 'success' && steps.publication_manifest.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: task6-synthetic-publication-${{ github.run_id }}
+          overwrite: false
+          if-no-files-found: error
+          path: |
+            ${{ steps.artifact_paths.outputs.artifact_dir }}/source-proof.json
+            ${{ steps.artifact_paths.outputs.artifact_dir }}/invocation.json
+            ${{ steps.artifact_paths.outputs.artifact_dir }}/prestart.json
+            ${{ steps.artifact_paths.outputs.artifact_dir }}/pytest-phases.json
+            ${{ steps.artifact_paths.outputs.artifact_dir }}/outcome.json
+            ${{ steps.artifact_paths.outputs.artifact_dir }}/validated/*.jsonl
+
+  consumer:
+    needs: producer
+    if: always() && github.repository == 'SectorAlpha/AlphaGSM' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          path: controller
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/download-artifact@v8
+        with:
+          name: task6-synthetic-publication-${{ github.run_id }}
+          path: ${{ runner.temp }}/task6-publication-check
+      - id: publication_verify_guard
+        name: Check frozen publication code before independent verification
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import hashlib, os, re
+          from pathlib import Path
+          expected = os.environ['TASK6_PUBLICATION_SHA256']
+          path = Path(os.environ['GITHUB_WORKSPACE']) / 'controller/.github/task6/task6_publication.py'
+          try:
+              if path.is_symlink():
+                  raise SystemExit(2)
+              with path.open('rb') as source:
+                  data = source.read(65537)
+          except OSError:
+              raise SystemExit(2) from None
+          if (re.fullmatch('[a-f0-9]{64}', expected) is None or len(data) > 65536
+                  or hashlib.sha256(data).hexdigest() != expected):
+              raise SystemExit(2)
+          PY
+      - name: Verify exact downloaded inventory through the real module
+        env:
+          TASK6_PUBLICATION_MANIFEST: ${{ needs.producer.outputs.publication_manifest }}
+        shell: bash
+        run: |
+          python3 controller/.github/task6/task6_publication.py verify "$RUNNER_TEMP/task6-publication-check" \
+            --manifest-env TASK6_PUBLICATION_MANIFEST
+      - name: Independently require all seven known synthetic names and hashes
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+          root = Path(os.environ['RUNNER_TEMP']) / 'task6-publication-check'
+          names = ('source-proof.json', 'invocation.json', 'prestart.json',
+                   'pytest-phases.json', 'outcome.json',
+                   'validated/one.campaign.jsonl', 'validated/two.protocol.jsonl')
+          actual = sorted(path.relative_to(root).as_posix() for path in root.rglob('*') if path.is_file())
+          if actual != sorted(names):
+              raise SystemExit(2)
+          for name in names:
+              expected = (json.dumps({'synthetic_publication_control': True, 'name': name},
+                                     sort_keys=True) + '\n').encode('ascii')
+              with (root / name).open('rb') as source:
+                  data = source.read(65537)
+              if hashlib.sha256(data).digest() != hashlib.sha256(expected).digest():
+                  raise SystemExit(2)
+          print('Synthetic publication verified: seven files; exclusions preserved')
+          PY
