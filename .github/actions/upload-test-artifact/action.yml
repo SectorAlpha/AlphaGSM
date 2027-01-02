@@ -1,6 +1,13 @@
 name: Upload test artifact
 description: Retry one transient artifact service failure while keeping missing evidence fatal.
+outputs:
+  metadata:
+    description: Unique metadata artifact name for this producer.
+    value: ${{ steps.scope.outputs.metadata }}
 inputs:
+  immutable:
+    description: Bind evidence to this run, producer attempt and logical job.
+    default: "false"
   name:
     description: Unique artifact name for this job.
     required: true
@@ -13,19 +20,31 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Freeze producer identity and file digests
+      if: inputs.immutable == 'true'
+      id: scope
+      shell: bash
+      env:
+        LOGICAL_NAME: ${{ inputs.name }}
+        CI_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        CI_WORKFLOW_SHA: ${{ github.workflow_sha }}
+        CI_JOB_CONTAINER_ID: ${{ job.container.id }}
+      run: |
+        interpreter=python3
+        if [ "$RUNNER_OS" = Windows ]; then interpreter=python; fi
+        "$interpreter" scripts/ci_execution_ledger.py prepare --name "$LOGICAL_NAME"
     - name: Upload artifact
       id: first
       continue-on-error: true
       uses: actions/upload-artifact@v4
       with:
-        name: ${{ inputs.name }}
+        name: ${{ steps.scope.outputs.name || inputs.name }}
         path: ${{ inputs.path }}
         if-no-files-found: ${{ inputs.if-no-files-found }}
     - name: Retry artifact upload
       if: ${{ always() && steps.first.outcome == 'failure' }}
       uses: actions/upload-artifact@v4
       with:
-        name: ${{ inputs.name }}
+        name: ${{ steps.scope.outputs.name || inputs.name }}
         path: ${{ inputs.path }}
         if-no-files-found: ${{ inputs.if-no-files-found }}
-        overwrite: true

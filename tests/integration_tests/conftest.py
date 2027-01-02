@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
 
 import pytest
 from scripts import select_test_port
@@ -955,7 +956,34 @@ def _capture_doctor_json(env, server_name, stage):
     return payload
 
 
-def run_alphagsm(env, *args, timeout=DEFAULT_TIMEOUT, capture_diagnostics=True):
+def _failure_evidence(env, operation, phase, category, **metadata):
+    """Do not let optional metadata replace an active lifecycle failure."""
+    if not env.get("ALPHAGSM_DIAGNOSTICS_DIR"):
+        return
+    try:
+        from tests.integration_tests.runtime_diagnostics import capture_failure_evidence
+
+        capture_failure_evidence(env, operation, phase, category, **metadata)
+    except BaseException:
+        pass
+
+
+def _diagnostic_environment(env):
+    """Verify source in the harness before starting a command/poll deadline."""
+    if not env.get("ALPHAGSM_DIAGNOSTICS_DIR"):
+        return env
+    context = _SecretSafeEnvironment(env)
+    if "ALPHAGSM_DIAGNOSTIC_CHECKOUT_SHA" not in context:
+        from tests.integration_tests.runtime_diagnostics import verified_checkout
+
+        try:
+            context["ALPHAGSM_DIAGNOSTIC_CHECKOUT_SHA"] = verified_checkout(REPO_ROOT) or ""
+        except Exception:
+            context["ALPHAGSM_DIAGNOSTIC_CHECKOUT_SHA"] = ""
+    return context
+
+
+def run_alphagsm(env, *args, timeout=DEFAULT_TIMEOUT, capture_diagnostics=True, command_id=None):
     """Run the selected AlphaGSM CLI and return the CompletedProcess."""
     command = alphagsm_command(env) + list(args)
     working_dir = (
@@ -964,11 +992,24 @@ def run_alphagsm(env, *args, timeout=DEFAULT_TIMEOUT, capture_diagnostics=True):
     )
     completed_result = None
     sanitized_error = None
+    category = "exit_status"
+    enabled = bool(env.get("ALPHAGSM_DIAGNOSTICS_DIR"))
+    command_id = (command_id if isinstance(command_id, str) and re.fullmatch(r'[a-f0-9]{32}', command_id)
+                  else uuid.uuid4().hex) if enabled else None
+    # Suppressed readiness polls reuse context prepared by their wait helper.
+    # They must never add a Git probe or diagnostic collection to the poll budget.
+    prepare_source = capture_diagnostics and len(args) >= 2 and args[1] not in {"doctor", "logs"}
+    child_env = _diagnostic_environment(env) if prepare_source else env
+    started = time.monotonic() if enabled else None
+    if enabled:
+        child_env = _SecretSafeEnvironment(child_env)
+        child_env["ALPHAGSM_DIAGNOSTIC_COMMAND_ID"] = command_id
+        child_env["ALPHAGSM_DIAGNOSTIC_OPERATION"] = args[1] if len(args) >= 2 and args[1] in ("info", "query") else "unknown"
     try:
         try:
             completed_result = subprocess.run(
                 command,
-                env=env,
+                env=child_env,
                 cwd=str(working_dir),
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -977,15 +1018,30 @@ def run_alphagsm(env, *args, timeout=DEFAULT_TIMEOUT, capture_diagnostics=True):
                 check=False,
             )
         except (subprocess.SubprocessError, OSError) as exc:
+            category = "timeout" if isinstance(exc, subprocess.TimeoutExpired) else "os_error"
             sanitized_error = _sanitized_subprocess_exception(exc)
-        if capture_diagnostics and (sanitized_error is not None or completed_result.returncode != 0) and len(args) >= 2 and args[1] not in {"doctor", "logs"}:
-            _capture_doctor_json(env, args[0], args[1])
+        elapsed = max(0.0, time.monotonic() - started) if enabled else None
+        context = {"command_id": command_id, "operation": args[1] if len(args) >= 2 and args[1] in ("info", "query") else "unknown"}
+        if enabled:
+            if sanitized_error is not None:
+                sanitized_error._alphagsm_diagnostic_context = context
+            else:
+                completed_result._alphagsm_diagnostic_context = context
+        failed = sanitized_error is not None or completed_result.returncode != 0
+        if capture_diagnostics and failed and len(args) >= 2 and args[1] not in {"doctor", "logs"}:
+            if enabled:
+                _failure_evidence(child_env, args[1], "command", category, command_id=command_id,
+                                  elapsed=elapsed, remaining=max(0.0, timeout - elapsed),
+                                  failure_reason="command_failed")
+            if env.get('ALPHAGSM_CAMPAIGN_METADATA_ONLY') != '1':
+                _capture_doctor_json(child_env, args[0], args[1])
         if sanitized_error is not None:
             raise sanitized_error from None
         return completed_result
     finally:
         if sys.exc_info()[0] is not None:
             env = None
+            child_env = None
             args = _redact_command_args(args)
             command = list(_redact_command_args(command))
             completed_result = _redact_subprocess_diagnostic(completed_result)
@@ -1023,12 +1079,15 @@ def run_and_assert_ok(
     *args,
     timeout=DEFAULT_TIMEOUT,
     allow_known_steamcmd_skip=True,
+    command_id=None,
 ):
     """Run alphagsm and assert a zero return code."""
     result = None
     command_failure = None
     try:
-        result = run_alphagsm(env, *args, timeout=timeout)
+        # Keep legacy call sites and their injected adapters unchanged when no
+        # preallocated target ID was supplied.
+        result = run_alphagsm(env, *args, timeout=timeout, **({'command_id': command_id} if command_id is not None else {}))
         log_command_result("alphagsm", result, label="alphagsm")
         if result.returncode != 0:
             if allow_known_steamcmd_skip:
@@ -1037,7 +1096,7 @@ def run_and_assert_ok(
                 assert_alphagsm_result_ok(result)
             except BaseException as exc:
                 command_failure = exc
-            if len(args) >= 2 and args[1] in {
+            if env.get('ALPHAGSM_CAMPAIGN_METADATA_ONLY') != '1' and len(args) >= 2 and args[1] in {
                 "start",
                 "status",
                 "query",
@@ -1069,6 +1128,7 @@ class _ReadinessRuntimeState:
         self.previous = None
         self.confirmations = 0
         self.last_diagnostic = ""
+        self.metadata_only = False
 
     @staticmethod
     def _stopped_identity(payload, server_name):
@@ -1095,15 +1155,16 @@ class _ReadinessRuntimeState:
     def poll(self, env, server_name, remaining_seconds):
         """Return true after two stopped snapshots; unknown evidence resets it."""
         identity = None
+        self.metadata_only = env.get('ALPHAGSM_CAMPAIGN_METADATA_ONLY') == '1'
         try:
             result = run_alphagsm(env, server_name, "doctor", "--json",
                                   timeout=min(10, remaining_seconds))
-            self.last_diagnostic = _redact_logged_text(
+            self.last_diagnostic = '' if self.metadata_only else _redact_logged_text(
                 f"returncode: {result.returncode}\n{result.stdout}\n{result.stderr}")
             if result.returncode == 0:
                 identity = self._stopped_identity(json.loads(result.stdout), server_name)
         except (OSError, subprocess.SubprocessError, ValueError) as exc:
-            self.last_diagnostic = _redact_logged_text(str(exc))
+            self.last_diagnostic = '' if self.metadata_only else _redact_logged_text(str(exc))
         if identity is None:
             self.confirmations = 0
         else:
@@ -1113,7 +1174,7 @@ class _ReadinessRuntimeState:
 
     def dump(self):
         """Keep the last sanitized liveness evidence alongside readiness logs."""
-        if self.last_diagnostic:
+        if self.last_diagnostic and not self.metadata_only:
             print("[diagnostic] Last readiness doctor --json poll:")
             print(self.last_diagnostic)
 
@@ -1129,7 +1190,9 @@ def wait_for_info_protocol(
 
     if expected_port is not None:
         expected_port = int(expected_port)
+    env = _diagnostic_environment(env)
     deadline = time.monotonic() + timeout_seconds
+    timeline = []
     last_result = None
     last_data = None
     runtime_state = _ReadinessRuntimeState()
@@ -1157,9 +1220,19 @@ def wait_for_info_protocol(
                     ):
                         return data
         remaining_seconds = deadline - time.monotonic()
+        if env.get("ALPHAGSM_DIAGNOSTICS_DIR"):
+            outcome = "timeout" if isinstance(last_result, subprocess.TimeoutExpired) else (
+                "succeeded" if last_result.returncode == 0 else "failed")
+            timeline.append({"operation": "info", "outcome": outcome,
+                             "elapsed_seconds": max(0.0, timeout_seconds - remaining_seconds)})
+            timeline = timeline[-64:]
         if remaining_seconds <= 0:
             break
         exited = runtime_state.poll(env, server_name, remaining_seconds)
+        if env.get("ALPHAGSM_DIAGNOSTICS_DIR"):
+            timeline.append({"operation": "doctor", "outcome": "stopped" if runtime_state.confirmations else "unavailable",
+                             "elapsed_seconds": max(0.0, timeout_seconds - (deadline - time.monotonic()))})
+            timeline = timeline[-64:]
         if exited:
             break
         remaining_seconds = deadline - time.monotonic()
@@ -1173,16 +1246,30 @@ def wait_for_info_protocol(
     )
     if exited:
         failure_message = f"Server {server_name} exited before readiness (confirmed by two doctor --json polls)"
+    elif env.get('ALPHAGSM_CAMPAIGN_METADATA_ONLY') == '1':
+        failure_message = 'info readiness deadline expired'
+    last_context = getattr(last_result, "_alphagsm_diagnostic_context", {})
     diagnostic_result = _redact_subprocess_diagnostic(last_result)
     result = None
     last_result = None
     data = None
     last_data = None
     try:
+        metadata = None
+        if env.get("ALPHAGSM_DIAGNOSTICS_DIR"):
+            remaining_seconds = deadline - time.monotonic()
+            metadata = {"readiness_timeline": timeline,
+                        "command_id": last_context.get("command_id"),
+                        "protocol_operation": last_context.get("operation"),
+                        "category": "exit_status" if exited else "timeout",
+                        "failure_reason": "runtime_stopped" if exited else "deadline_expired",
+                        "elapsed": max(0.0, timeout_seconds - remaining_seconds),
+                        "remaining": max(0.0, remaining_seconds)}
         fail_readiness_timeout(
             env,
             server_name,
             failure_message,
+            failure_metadata=metadata,
             diagnostics=(
                 (
                     "info --json",
@@ -1338,14 +1425,21 @@ def fail_readiness_timeout(
     message,
     *,
     diagnostics=(),
+    failure_metadata=None,
 ):
     """Run best-effort diagnostics, then fail readiness with a redacted message."""
 
     message = _redact_logged_text(message)
+    if env is not None:
+        metadata = dict(failure_metadata or {})
+        category = metadata.pop("category", "timeout")
+        metadata.setdefault("failure_reason", "deadline_expired")
+        _failure_evidence(env, "readiness", "readiness", category, **metadata)
     try:
-        for label, diagnostic in diagnostics:
+        metadata_only = env is not None and env.get('ALPHAGSM_CAMPAIGN_METADATA_ONLY') == '1'
+        for label, diagnostic in (() if metadata_only else diagnostics):
             _run_readiness_diagnostic(label, diagnostic)
-        if env is not None and server_name is not None:
+        if env is not None and server_name is not None and not metadata_only:
             _run_readiness_diagnostic(
                 "Runtime",
                 lambda: _dump_alphagsm_runtime_logs(env, server_name),
@@ -1394,6 +1488,9 @@ def capture_alphagsm_stop(
 
     stop_result = None
     standalone_error = None
+    if lifecycle_exception is not None:
+        category = "assertion" if isinstance(lifecycle_exception, AssertionError) else "unknown"
+        _failure_evidence(env, "stop", "before_cleanup", category, failure_reason="lifecycle_assertion" if category == "assertion" else None)
     try:
         try:
             stop_result = run_alphagsm(env, server_name, "stop", timeout=timeout)

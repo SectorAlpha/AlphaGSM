@@ -4,6 +4,8 @@ import argparse
 import json
 import subprocess
 import sys
+import time
+import uuid
 from urllib.parse import urlencode
 from urllib.request import (Request, HTTPPasswordMgrWithDefaultRealm,
                             HTTPDigestAuthHandler, HTTPBasicAuthHandler, build_opener)
@@ -58,43 +60,126 @@ def managed_container_name(env, server_name):
     return name
 
 
-def _request_container_engine(container_name, port, user, password, actions):
+def _probe_context(observation):
+    """Build a call-local safe identity; never pass the recorder or credentials."""
+    if not isinstance(observation, dict):
+        return None
+    recorder = observation.get('recorder')
+    if not getattr(recorder, 'enabled', False):
+        return None
+    phase, attempt, remaining = (observation.get(key) for key in ('phase', 'attempt', 'remaining'))
+    import math
+
+    if (phase not in ('maplist', 'change_map', 'finalorigin') or type(attempt) is not int or attempt < 1
+            or type(remaining) not in (int, float) or not math.isfinite(remaining) or remaining < 0):
+        return None
+    return dict(recorder.expected(), stream='ns2-engine-http', probe_id=uuid.uuid4().hex,
+                phase=phase, attempt=attempt, remaining_seconds=remaining)
+
+
+def _consume_child_metadata(stderr, observation, context, docker_exit):
+    """No arbitrary child text, mixed output, or unexpected field survives."""
+    if context is None or not isinstance(stderr, str) or len(stderr.encode()) > 16384:
+        return
+    prefix = 'NS2_ENGINE_HTTP_META '
+    if len(stderr.splitlines()) != 1 or not stderr.startswith(prefix):
+        return
+    try:
+        from tests.integration_tests.runtime_diagnostics import validate_ns2_child_record, _parse_safe_json
+
+        row = _parse_safe_json(stderr[len(prefix):])
+        recorder = observation['recorder']
+        row = validate_ns2_child_record(row, expected=recorder.expected())
+        if (row is None or row['docker_exit'] != docker_exit
+                or any(row[key] != context[key] for key in ('probe_id', 'phase', 'attempt'))):
+            return
+        return recorder.record(row['phase'], row['outcome'], probe_id=row['probe_id'], attempt=row['attempt'],
+                               elapsed=row['elapsed_seconds'], remaining=row['remaining_seconds'],
+                               http_status=row['http_status'], docker_exit=docker_exit,
+                               exception_category=row['exception_category'], map_matches=row['map_matches'],
+                               item_matches=row['item_matches'])
+    except (ValueError, TypeError, KeyError, ImportError):
+        return
+
+
+def _request_container_engine(container_name, port, user, password, actions, *, observation=None):
     """Use the image's Python for authenticated native loopback HTTP, without publishing admin."""
-    code = '''import json, sys
+    code = '''import json, sys, time
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import (Request, HTTPPasswordMgrWithDefaultRealm,
     HTTPDigestAuthHandler, HTTPBasicAuthHandler, ProxyHandler, build_opener)
-port, user, password, actions = json.load(sys.stdin)
+parameters = json.load(sys.stdin)
+port, user, password, actions = parameters[:4]
+context = parameters[4] if len(parameters) == 5 else None
 base = f'http://127.0.0.1:{int(port)}/'
 credentials = HTTPPasswordMgrWithDefaultRealm()
 credentials.add_password(None, base, user, password)
 opener = build_opener(ProxyHandler({}), HTTPDigestAuthHandler(credentials), HTTPBasicAuthHandler(credentials))
 request = Request(f'{base}?{urlencode(actions)}', headers={'Cache-Control': 'no-cache'})
-with opener.open(request, timeout=10) as response:
-    raw = response.read(1024 * 1024 + 1)
-if len(raw) > 1024 * 1024:
-    raise ValueError('NS2 native map API exceeded size limit')
-print(json.dumps(json.loads(raw)))
+started = time.monotonic()
+status, category, outcome, result = None, None, 'succeeded', None
+try:
+    with opener.open(request, timeout=10) as response:
+        status = response.status
+        raw = response.read(1024 * 1024 + 1)
+    if len(raw) > 1024 * 1024:
+        raise ValueError('NS2 native map API exceeded size limit')
+    result = json.loads(raw)
+except HTTPError as exc:
+    if context is None: raise
+    status, category, outcome = exc.code, 'http', 'failed'
+except (OSError, URLError):
+    if context is None: raise
+    category, outcome = 'transport', 'failed'
+except (ValueError, UnicodeError):
+    if context is None: raise
+    category, outcome = 'decode', 'failed'
+if context is not None:
+    elapsed = max(0.0, time.monotonic() - started)
+    row = dict(context, outcome=outcome, exception_category=category, http_status=status,
+               docker_exit=0 if outcome=='succeeded' else 1, elapsed_seconds=elapsed,
+               remaining_seconds=max(0.0, context['remaining_seconds'] - elapsed),
+               map_matches=None, item_matches=None)
+    sys.stderr.write('NS2_ENGINE_HTTP_META ' + json.dumps(row, allow_nan=False) + '\\n')
+    if outcome != 'succeeded': sys.exit(1)
+print(json.dumps(result))
 '''
-    result = subprocess.run(['docker', 'exec', '-i', container_name, 'python3', '-c', code],
-                            input=json.dumps([port, user, password, actions]),
-                            check=True, capture_output=True, text=True, timeout=20)
+    context = _probe_context(observation)
+    inputs = [port, user, password, actions]
+    if context is not None:
+        inputs.append(context)
+    try:
+        result = subprocess.run(['docker', 'exec', '-i', container_name, 'python3', '-c', code],
+                                input=json.dumps(inputs),
+                                check=True, capture_output=True, text=True, timeout=20)
+    except subprocess.CalledProcessError as exc:
+        accepted = _consume_child_metadata(exc.stderr, observation, context, exc.returncode)
+        if accepted is not None:
+            # The marker belongs to this exception/call, not a phase-wide last
+            # event. A later malformed child still needs its own fallback.
+            exc._alphagsm_ns2_probe = (observation['recorder'], accepted['phase'], accepted['attempt'], accepted['probe_id'])
+        raise
+    if context is not None:
+        _consume_child_metadata(result.stderr, observation, context, result.returncode)
     return json.loads(result.stdout)
 
 
-def read_map_origins(host, port, user, password, *, container_name=None):
+def read_map_origins(host, port, user, password, *, container_name=None, observation=None):
     actions = {'request': 'getmaplist'}
     if container_name is not None:
-        return _request_container_engine(container_name, port, user, password, actions)
+        return _request_container_engine(container_name, port, user, password, actions,
+                                         **({'observation': observation} if observation is not None else {}))
     return _request_engine(host, port, user, password, actions)
 
 
-def change_map(host, port, user, password, map_name, *, container_name=None):
+def change_map(host, port, user, password, map_name, *, container_name=None, observation=None):
     if not map_name or not all(char.isalnum() or char in '_-' for char in map_name):
         raise ValueError('Unsafe NS2 map name')
     actions = {'command': '1', 'rcon': f'sv_changemap {map_name}'}
     if container_name is not None:
-        return _request_container_engine(container_name, port, user, password, actions)
+        return _request_container_engine(container_name, port, user, password, actions,
+                                         **({'observation': observation} if observation is not None else {}))
     return _request_engine(host, port, user, password, actions)
 
 

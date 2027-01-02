@@ -22,7 +22,7 @@ require_cmd() {
 run_alphagsm() {
   echo
   echo "=== alphagsm $* ==="
-  ALPHAGSM_CONFIG_LOCATION="$CONFIG_PATH" PYTHONPATH="$REPO_ROOT/src" "$PYTHON_BIN" "$ALPHAGSM_SCRIPT" "$@"
+  run_observed_alphagsm "$@"
 }
 
 # shellcheck source=smoke_tests/steamcmd_helpers.sh

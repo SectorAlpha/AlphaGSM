@@ -5,8 +5,13 @@ from __future__ import annotations
 
 import argparse
 import json
-import xml.etree.ElementTree as ET
+import sys
 from pathlib import Path
+
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from ci_execution_ledger import histories  # noqa: E402
+from ci_recovery_evidence import eligible_rechecks, failed_rows, outcome, read_bytes, read_junit, read_manifest, selected_sources  # noqa: E402
 
 
 def parse_args() -> argparse.Namespace:
@@ -18,83 +23,26 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def pytest_nodeid_from_testcase(testcase: ET.Element) -> str:
-    """Return the pytest node id represented by one JUnit testcase element."""
-
-    classname = testcase.attrib.get("classname", "")
-    name = testcase.attrib.get("name", "")
-    if not classname:
-        return name.replace(".", "/") + ".py" if name.startswith("tests.") else name
-
-    parts = classname.split(".")
-    module_index = next(
-        (index for index, part in enumerate(parts) if part.startswith("test_")),
-        None,
-    )
-    if module_index is None:
-        module_parts, class_parts = parts, []
-    else:
-        module_parts, class_parts = parts[: module_index + 1], parts[module_index + 1 :]
-
-    segments = ["/".join(module_parts) + ".py"] if module_parts else []
-    segments.extend(class_parts)
-    if name:
-        segments.append(name)
-    return "::".join(segments)
-
-
-def runtime_backend_from_artifact(artifact_name: str) -> str:
-    """Return the runtime setting that produced an integration artifact."""
-
-    if artifact_name.endswith("-docker"):
-        return "docker"
-    if artifact_name.endswith("-process"):
-        return "process"
-    return "auto"
-
-
 def collect_failed_rechecks(artifacts_dir: Path, routing: dict | None = None) -> list[dict[str, str]]:
-    """Return failed integration cases with their original runtime selection."""
-
-    sources = {}
-    if routing is not None:
-        for runner_class in ("standard", "heavy"):
-            matrix = json.loads(routing[f"integration_{runner_class}_matrix"])
-            for entry in matrix["include"]:
-                artifact = f"integration-results-{runner_class}-{entry['label']}"
-                sources[artifact] = {
-                    "runner_class": runner_class,
-                    "runtime_backend": entry.get("runtime_backend", "auto"),
-                }
-    collected: list[dict[str, str]] = []
-    seen: set[tuple[str, str, str]] = set()
-    for report_path in sorted(artifacts_dir.glob("integration-results-*/*.xml")):
-        try:
-            root = ET.parse(report_path).getroot()
-        except ET.ParseError as exc:
-            raise ValueError(f"Malformed JUnit report: {report_path}") from exc
-        artifact_name = report_path.parent.name
-        if routing is not None and artifact_name not in sources:
-            raise ValueError(f"Unexpected integration artifact: {artifact_name}")
-        runtime_backend = runtime_backend_from_artifact(artifact_name)
-        metadata = sources.get(artifact_name, {})
-        for testcase in root.iter("testcase"):
-            if testcase.find("failure") is None and testcase.find("error") is None:
-                continue
-            nodeid = pytest_nodeid_from_testcase(testcase)
-            key = (nodeid, runtime_backend, artifact_name)
-            if not nodeid or key in seen:
-                continue
-            seen.add(key)
-            collected.append(
-                {
-                    "nodeid": nodeid,
-                    "runtime_backend": runtime_backend,
-                    "source_artifact": artifact_name,
-                    **metadata,
-                }
-            )
-    return collected
+    """Select only call failures from the original matrix reports."""
+    sources = selected_sources(routing) if routing is not None else None
+    folders = sorted(artifacts_dir.glob("integration-results-*"))
+    reports = [folder / "results.xml" for folder in folders]
+    if sources is not None and {path.parent.name for path in reports} != set(sources):
+        raise ValueError("missing or unexpected integration artifacts")
+    rows = []
+    for path in reports:
+        source = path.parent.name
+        allowed = {"results.xml", "exit-code.txt"}
+        if any(child.name not in allowed for child in path.parent.iterdir()):
+            raise ValueError("unexpected file in original integration evidence")
+        cases, report_sha256 = read_junit(path)
+        if sources is not None:
+            expected = b"1" if any(outcome(case) in ("failed", "error") for case in cases) else b"0"
+            if read_bytes(path.parent / "exit-code.txt", 32).strip() != expected:
+                raise ValueError("original integration exit status disagrees with report")
+        rows.extend(failed_rows(source, report_sha256, cases, sources[source] if sources is not None else None))
+    return rows
 
 
 def partition_integration_failures(
@@ -114,26 +62,25 @@ def partition_integration_failures(
     return recovered, unrecovered
 
 
-def read_manifest(path: Path) -> dict:
-    """Read versioned CI metadata directly from disk, never from an environment entry."""
-    manifest = json.loads(path.read_text(encoding="utf-8"))
-    if (not isinstance(manifest, dict) or manifest.get("schema_version") != 1
-            or not isinstance(manifest.get("outputs"), dict)):
-        raise ValueError(f"Invalid CI manifest: {path}")
-    return manifest["outputs"]
-
-
 def main() -> int:
     args = parse_args()
-    matrix = {"include": collect_failed_rechecks(
-        args.artifacts_dir, read_manifest(args.routing_manifest)
-    )}
+    routing = read_manifest(args.routing_manifest)
+    originals = collect_failed_rechecks(args.artifacts_dir, routing)
+    history = histories(args.artifacts_dir, routing, args.routing_manifest)
+    matrix = {"include": eligible_rechecks(originals, history)}
     payload = json.dumps(matrix, separators=(",", ":"))
     args.manifest.write_text(json.dumps({"schema_version": 1, "outputs": {
         "matrix": payload, "has_rechecks": str(bool(matrix["include"])).lower(),
     }}) + "\n", encoding="utf-8")
     print(f"Collected {len(matrix['include'])} integration rechecks")
     if args.github_output:
+        # The raw manifest stays in Task 1's exact format. Only the Actions
+        # dispatch matrix carries the immutable original ID to the fresh job.
+        for row in matrix["include"]:
+            original = history[row["source_artifact"], row["nodeid"]]["executions"][-1]
+            row.update(original_execution_id=original["execution_id"],
+                       original_producer_attempt=original["producer_attempt"])
+        payload = json.dumps(matrix, separators=(",", ":"))
         with args.github_output.open("a", encoding="utf-8") as output:
             output.write("matrix=" + payload + "\n")
             output.write("has_rechecks=" + str(bool(matrix["include"])).lower() + "\n")

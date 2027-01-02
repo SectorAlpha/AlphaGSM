@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run a CI test command with every anonymous Workshop case required."""
 
+import hashlib
 import os
 from pathlib import Path
 import subprocess
@@ -52,13 +53,42 @@ def _required_workshop_smoke(command):
     script = command[0]
     if Path(script).name in {"bash", "sh"}:
         if len(command) < 2:
-            return False
+            return None
         script = command[1]
     try:
         relative = Path(script).resolve().relative_to(REPO_ROOT).as_posix()
     except ValueError:
-        return False
-    return relative in WORKSHOP_SMOKE_FILES
+        return None
+    return relative if relative in WORKSHOP_SMOKE_FILES else None
+
+
+def _record_smoke_exit(script, child_exit):
+    """Record the child status before the required-skip conversion, only for CI."""
+    directory = os.environ.get("ALPHAGSM_CI_OBSERVATIONS")
+    if (not directory or os.environ.get("GITHUB_ACTIONS") != "true"
+            or os.environ.get("ALPHAGSM_CI_SCRIPT") != script):
+        return
+    try:
+        path = Path(directory) / (hashlib.sha256(script.encode()).hexdigest() + ".workshop-exit")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="ascii") as target:
+            target.write(f"{child_exit}\n")
+    except (OSError, ValueError):
+        # A missing observation disables recovery but must not change the wrapper exit.
+        return
+
+
+def _prepare_smoke_observation(command, environment):
+    """A case can only inherit observations from this exact script invocation."""
+    case, directory = environment.get("ALPHAGSM_CI_SCRIPT"), environment.get("ALPHAGSM_CI_OBSERVATIONS")
+    if environment.get("GITHUB_ACTIONS") != "true" or not case or not directory:
+        return
+    script = command[1] if Path(command[0]).name in ("bash", "sh") and len(command) > 1 else command[0]
+    if Path(script).resolve() != (REPO_ROOT / case).resolve() or not case.startswith("tests/smoke_tests/run_") or not case.endswith(".sh"):
+        raise ValueError("smoke command does not match the selected logical script")
+    key = hashlib.sha256(case.encode()).hexdigest()
+    for suffix in (".smoke-failure", ".workshop-exit"):
+        (Path(directory) / (key + suffix)).unlink(missing_ok=True)
 
 
 def main(argv=None):
@@ -70,7 +100,8 @@ def main(argv=None):
     environment = os.environ.copy()
     environment.update({flag: "1" for flag in WORKSHOP_FLAGS})
     environment["ALPHAGSM_CI_WORKSHOP"] = "1"
-    if _required_workshop_smoke(command):
+    required_script = _required_workshop_smoke(command)
+    if required_script:
         # These smoke runners accept explicit fixtures rather than opt-in flags.
         # A successful stock lifecycle must not stand in for their Workshop path.
         for prefix, (kind, identifier) in SMOKE_FIXTURES.items():
@@ -81,11 +112,14 @@ def main(argv=None):
         part for part in (existing_options, f"-p {PYTEST_PLUGIN}") if part
     )
     try:
+        _prepare_smoke_observation(command, environment)
         result = subprocess.run(command, env=environment, check=False)
-    except OSError:
+    except (OSError, ValueError):
         print("Unable to execute CI Workshop command", file=sys.stderr)
         return 127
-    if result.returncode == 77 and _required_workshop_smoke(command):
+    if required_script:
+        _record_smoke_exit(required_script, result.returncode)
+    if result.returncode == 77 and required_script:
         print("Required anonymous Workshop smoke skipped; prerequisites must be satisfied in CI",
               file=sys.stderr)
         return 1

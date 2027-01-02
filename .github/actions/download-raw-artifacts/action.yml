@@ -1,0 +1,51 @@
+name: Download raw test artifacts
+description: Preserve one directory per immutable artifact across all producer attempts.
+inputs:
+  github-token:
+    description: Token with Actions read permission for the source run.
+    required: true
+  run-id:
+    description: Source run recorded by the inventory step.
+    required: true
+  pattern:
+    description: Raw report pattern or exact physical artifact name.
+    required: true
+  path:
+    description: Destination for the complete raw report tree.
+    required: true
+  merge-multiple:
+    description: Must be false to keep each producer separate.
+    required: true
+  inventory:
+    description: Frozen REST inventory from the execution ledger.
+    default: ci-inventory.json
+runs:
+  using: composite
+  steps:
+    - name: Prepare a fresh download directory
+      id: prepare
+      shell: bash
+      env:
+        RAW_INVENTORY: ${{ inputs.inventory }}
+        RAW_PATTERN: ${{ inputs.pattern }}
+        RAW_RUN_ID: ${{ inputs.run-id }}
+        RAW_DESTINATION: ${{ inputs.path }}
+        RAW_MERGE: ${{ inputs.merge-multiple }}
+      run: python3 -I "$GITHUB_ACTION_PATH/../../../scripts/ci_raw_download.py" prepare
+    - name: Download matching artifacts from all pages
+      id: download
+      if: steps.prepare.outputs.count != '0'
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      with:
+        github-token: ${{ inputs.github-token }}
+        run-id: ${{ inputs.run-id }}
+        pattern: ${{ inputs.pattern }}
+        path: ${{ steps.prepare.outputs.stage }}
+        merge-multiple: false
+        digest-mismatch: error
+    - name: Restore singleton layout and publish the complete directory tree
+      if: success() && (steps.prepare.outputs.count == '0' || steps.download.outcome == 'success')
+      shell: bash
+      env:
+        RAW_PLAN: ${{ steps.prepare.outputs.plan }}
+      run: python3 -I "$GITHUB_ACTION_PATH/../../../scripts/ci_raw_download.py" promote

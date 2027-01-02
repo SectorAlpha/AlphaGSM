@@ -6,7 +6,22 @@ server support, CI, packaging, or workflow defaults.
 Historical detail lives in git history. Keep this file focused on release-facing notes and
  high-level milestones.
 
+2027-01-02
+- CI: accept runner step starts before REST job scheduling timestamps while retaining attempt boundaries, complete execution proof and exact inherited producer identities.
+- CI diagnostics: retain bounded Empyrion failure metadata before lifecycle stop and temporary-install cleanup.
+- CI: preserve verified rerun results when an earlier collector failed before dispatching any rechecks.
+- CI: fetch GitHub Actions jobs in pages of 30 and reject incomplete or changing inventories.
+- CI: include the final artifact page and retain per-attempt report folders for single and multiple downloads.
+
 2027-01-01
+- CI: stream large JUnit reports while retaining complete captured logs, original file hashes and strict recovery checks.
+- CI diagnostics: bind installed builds and post-readiness query boundaries to strict metadata artifacts, preserving detailed NS2 engine failures across bounded history.
+- CI: recheck each proven live smoke failure once on a fresh matching runner, retain original exits and execution history, and keep setup, prerequisite and artifact failures blocking.
+- CI diagnostics: retain opt-in failure metadata before cleanup, add safe RCON stage evidence and NS2 crash metadata, and exclude command arguments and configuration dumps from smoke diagnostics.
+- CI: distinguish inherited GitHub job aliases from actual rerun executions and retain their exact original producer references and audit evidence.
+- Downloads: bound Minecraft binary fixture acquisition to 120 seconds and Vintage Story release lookup to 30 seconds, retrying only transient failures.
+- CI: retain reports across workflow reruns, show actual execution counts and require matching source and runtime evidence for game recoveries and weekly issue closure.
+- CI: keep integration fixture errors blocking and require matching original reports, recheck manifests and successful isolated test exits before crediting a recovery or closing weekly issues.
 - CI: recognize Wreckfest's native prompt redraw before track display names while still requiring the exact Workshop event.
 - CI: preserve artifact-name directories for single result downloads with narrow v4.3.0 compatibility pins in rechecks, summaries and weekly failure reporting; named and merged downloads retain v8.
 - CI: update GitHub Actions versions and align workflow contract assertions while retaining required validation gates.

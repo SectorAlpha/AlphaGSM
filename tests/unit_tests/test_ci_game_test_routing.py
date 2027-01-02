@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import json
+import re
 
 import pytest
 
@@ -3231,7 +3232,19 @@ def test_unittest_workflow_removes_volatile_runner_apt_sources():
         "dl\\.google\\.com|google-chrome"
     )
 
-    assert text.count(cleanup_pattern) == 4
+    parts = re.split(r"(?m)^  ([a-z][a-z0-9-]*):\n", text.split("jobs:\n", 1)[1])
+    sections = dict(zip(parts[1::2], parts[2::2]))
+    original_owners = ("smoke-test-standard", "smoke-test-heavy", "backend-smoke-test", "backend-integration-test")
+    owners = {*original_owners, "smoke-flake-recheck"}
+    assert {name for name, section in sections.items() if cleanup_pattern in section} == owners
+    assert sum(sections[name].count(cleanup_pattern) for name in original_owners) == 4
+    for name in owners:
+        section = sections[name]
+        assert section.count(cleanup_pattern) == 1
+        assert 'for apt_source in /etc/apt/sources.list.d/*; do' in section
+        assert 'sudo rm -f "$apt_source"' in section
+        assert section.index(cleanup_pattern) < section.index("sudo apt-get update")
+    assert text.count(cleanup_pattern) == 5
 
 
 def test_unittest_workflow_frees_runner_disk_before_linux_smoke_batches():

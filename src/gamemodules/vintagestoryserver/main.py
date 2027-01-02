@@ -3,10 +3,10 @@
 import json
 import os
 import re
-import urllib.request
 
 from server import ServerError
 from utils.archive_install import detect_compression, install_archive
+from utils.https_acquisition import Acquisition, AcquisitionError
 from utils.interaction import require_setup_input
 from utils.backups import backups as backup_utils
 from utils.cmdparse.cmdspec import ArgSpec, CmdSpec, OptSpec
@@ -17,6 +17,7 @@ from utils.gamemodules import common as gamemodule_common
 VINTAGE_STORY_DOWNLOAD_TEMPLATE = (
     "https://cdn.vintagestory.at/gamefiles/stable/vs_server_linux-x64_%s.tar.gz"
 )
+METADATA_TIMEOUT = 30
 VINTAGE_STORY_STABLE_API = "https://api.vintagestory.at/stable.json"
 VINTAGE_STORY_USER_AGENT = "AlphaGSM/1.0 (+https://github.com/SectorAlpha/AlphaGSM)"
 
@@ -30,10 +31,30 @@ command_functions = {}
 max_stop_wait = 1
 
 
+def _has_linux_download(metadata):
+    server = metadata.get("linuxserver") if isinstance(metadata, dict) else None
+    urls = server.get("urls") if isinstance(server, dict) else None
+    cdn = urls.get("cdn") if isinstance(urls, dict) else None
+    return isinstance(cdn, str) and bool(cdn.strip())
+
+
 def _read_json(url):
-    request = urllib.request.Request(url, headers={"User-Agent": VINTAGE_STORY_USER_AGENT})
-    with urllib.request.urlopen(request) as response:
-        return json.loads(response.read().decode("utf-8"))
+    acquisition = Acquisition("metadata", METADATA_TIMEOUT)
+    try:
+        payload = acquisition.fetch(url, headers={"User-Agent": VINTAGE_STORY_USER_AGENT})
+        data = json.loads(payload.decode("utf-8"))
+        releases = {
+            version: metadata for version, metadata in data.items()
+            if version.strip() and _has_linux_download(metadata)
+        } if isinstance(data, dict) else {}
+        if not releases:
+            raise acquisition.error("schema")
+        acquisition.check_deadline()
+        return releases
+    except (ValueError, RecursionError):
+        raise ServerError(f"Vintage Story: {acquisition.error('content')}") from None
+    except AcquisitionError as exc:
+        raise ServerError(f"Vintage Story: {exc}") from None
 
 
 def _version_sort_key(version):

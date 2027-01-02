@@ -148,6 +148,7 @@ jobs:
   classify-changes:
     runs-on: ubuntu-24.04
     outputs:
+      producer_attempt: ${{ github.run_attempt }}
       game_test_mode: ${{ steps.classify.outputs.game_test_mode }}
       has_smoke_standard_tests: ${{ steps.classify.outputs.has_smoke_standard_tests }}
       has_smoke_heavy_tests: ${{ steps.classify.outputs.has_smoke_heavy_tests }}
@@ -178,15 +179,25 @@ jobs:
             --head-sha "${{ github.event.pull_request.head.sha }}"
 
       - name: Upload routing manifest
+        id: evidence
         uses: ./.github/actions/upload-test-artifact
         with:
+          immutable: "true"
           name: ci-routing-manifest
           path: ci-routing.json
+      - name: Upload immutable producer metadata
+        if: ${{ always() && steps.evidence.outputs.metadata != '' }}
+        uses: ./.github/actions/upload-test-artifact
+        with:
+          immutable: "true"
+          name: ${{ steps.evidence.outputs.metadata }}
+          path: ${{ steps.evidence.outputs.metadata }}.json
 
   discover-smoke-tests:
     runs-on: ubuntu-24.04
     needs: [unit-test, lint, coverage, classify-changes]
     outputs:
+      routing_attempt: ${{ needs.classify-changes.outputs.producer_attempt }}
       standard_matrix: ${{ needs.classify-changes.outputs.smoke_standard_matrix }}
       heavy_matrix: ${{ needs.classify-changes.outputs.smoke_heavy_matrix }}
       has_standard_tests: ${{ needs.classify-changes.outputs.has_smoke_standard_tests }}
@@ -207,13 +218,21 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJson(needs.discover-smoke-tests.outputs.standard_matrix) }}
     env:
+      ALPHAGSM_DIAGNOSTICS_DIR: ${{ github.workspace }}/diagnostics
+      ALPHAGSM_PROTOCOL_DIAGNOSTICS_DIR: ${{ github.workspace }}/diagnostics
+      CI_BACKEND: script
+      CI_REF_CLASSIFY_CHANGES: ${{ needs.discover-smoke-tests.outputs.routing_attempt }}
+      CI_REF_BUILD_QUAKE_LINUX_RUNTIME: ${{ needs.build-quake-linux-runtime.outputs.producer_attempt }}
+      CI_REF_BUILD_SIMPLE_TCP_RUNTIME: ${{ needs.build-simple-tcp-runtime.outputs.producer_attempt }}
+      CI_REF_BUILD_STEAMCMD_LINUX_RUNTIME: ${{ needs.build-steamcmd-linux-runtime.outputs.producer_attempt }}
+      CI_REF_BUILD_WINE_PROTON_RUNTIME: ${{ needs.build-wine-proton-runtime.outputs.producer_attempt }}
       ALPHAGSM_BACKEND_DOCKER_IMAGE_QUAKE_LINUX: ${{ needs.build-quake-linux-runtime.outputs.image }}
       ALPHAGSM_BACKEND_DOCKER_IMAGE_SIMPLE_TCP: ${{ needs.build-simple-tcp-runtime.outputs.image }}
       ALPHAGSM_BACKEND_DOCKER_IMAGE_STEAMCMD_LINUX: ${{ needs.build-steamcmd-linux-runtime.outputs.image }}
       ALPHAGSM_BACKEND_DOCKER_IMAGE_WINE_PROTON: ${{ needs.build-wine-proton-runtime.outputs.image }}
       ALPHAGSM_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       PYTHONPATH: .:src
-    name: smoke-test (${{ matrix.label }})
+    name: smoke-test-standard (${{ matrix.label }})
     steps:
       - name: Checkout AlphaGSM code
         uses: actions/checkout@v7
@@ -286,11 +305,15 @@ jobs:
             echo "========================================"
             echo "Running: $script"
             echo "========================================"
+            export ALPHAGSM_CI_SCRIPT="$script"
+            export ALPHAGSM_CI_OBSERVATIONS="$GITHUB_WORKSPACE/ci-observations"
             if python3 scripts/run_ci_workshop_tests.py bash "./$script"; then
+              python3 scripts/ci_execution_ledger.py smoke-exit --name "$script" --exit 0
               echo "PASSED: $script" | tee -a smoke-results.txt
               passed=$((passed + 1))
             else
               rc=$?
+              python3 scripts/ci_execution_ledger.py smoke-exit --name "$script" --exit "$rc"
               if [ "$rc" -eq 77 ]; then
                 echo "SKIPPED: $script" | tee -a smoke-results.txt
                 skipped=$((skipped + 1))
@@ -304,7 +327,9 @@ jobs:
             echo "$skipped smoke test(s) skipped"
           fi
           if [ "$failed" -gt 0 ]; then
-            echo "$failed smoke test(s) failed"
+            echo "$failed smoke test(s) failed; retained for the required recovery gate"
+          fi
+          if ! python3 scripts/ci_execution_ledger.py smoke-complete --scripts "${{ matrix.scripts }}"; then
             exit 1
           fi
       - name: Summarize smoke results
@@ -316,12 +341,31 @@ jobs:
             echo "Smoke results were not produced; inspect the setup and test steps." >> "$GITHUB_STEP_SUMMARY"
           fi
       - name: Upload smoke test results
+        id: evidence
         if: always()
         uses: ./.github/actions/upload-test-artifact
         with:
+          immutable: "true"
           name: smoke-results-standard-${{ matrix.label }}
           path: smoke-results.txt
           if-no-files-found: error
+      - name: Upload immutable producer metadata
+        if: ${{ always() && steps.evidence.outputs.metadata != '' }}
+        uses: ./.github/actions/upload-test-artifact
+        with:
+          immutable: "true"
+          name: ${{ steps.evidence.outputs.metadata }}
+          path: ${{ steps.evidence.outputs.metadata }}.json
+      - name: Upload structured failure diagnostics
+        if: always()
+        uses: ./.github/actions/upload-test-artifact
+        with:
+          immutable: "true"
+          name: smoke-diagnostics-smoke-test-standard-${{ matrix.label }}
+          path: |
+            diagnostics/*.json
+            diagnostics/*.jsonl
+          if-no-files-found: ignore
 
   smoke-test-heavy:
     runs-on: ${{ fromJson(vars.ALPHAGSM_HEAVY_RUNNER_LABELS_JSON || '["ubuntu-24.04"]') }}
@@ -331,6 +375,14 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJson(needs.discover-smoke-tests.outputs.heavy_matrix) }}
     env:
+      ALPHAGSM_DIAGNOSTICS_DIR: ${{ github.workspace }}/diagnostics
+      ALPHAGSM_PROTOCOL_DIAGNOSTICS_DIR: ${{ github.workspace }}/diagnostics
+      CI_BACKEND: script
+      CI_REF_CLASSIFY_CHANGES: ${{ needs.discover-smoke-tests.outputs.routing_attempt }}
+      CI_REF_BUILD_QUAKE_LINUX_RUNTIME: ${{ needs.build-quake-linux-runtime.outputs.producer_attempt }}
+      CI_REF_BUILD_SIMPLE_TCP_RUNTIME: ${{ needs.build-simple-tcp-runtime.outputs.producer_attempt }}
+      CI_REF_BUILD_STEAMCMD_LINUX_RUNTIME: ${{ needs.build-steamcmd-linux-runtime.outputs.producer_attempt }}
+      CI_REF_BUILD_WINE_PROTON_RUNTIME: ${{ needs.build-wine-proton-runtime.outputs.producer_attempt }}
       ALPHAGSM_BACKEND_DOCKER_IMAGE_QUAKE_LINUX: ${{ needs.build-quake-linux-runtime.outputs.image }}
       ALPHAGSM_BACKEND_DOCKER_IMAGE_SIMPLE_TCP: ${{ needs.build-simple-tcp-runtime.outputs.image }}
       ALPHAGSM_BACKEND_DOCKER_IMAGE_STEAMCMD_LINUX: ${{ needs.build-steamcmd-linux-runtime.outputs.image }}
@@ -338,7 +390,7 @@ jobs:
       ALPHAGSM_ASTRONEER_REGISTRATION_PUBLICIP: ${{ vars.ALPHAGSM_ASTRONEER_REGISTRATION_PUBLICIP }}
       ALPHAGSM_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       PYTHONPATH: .:src
-    name: smoke-test (${{ matrix.label }})
+    name: smoke-test-heavy (${{ matrix.label }})
     steps:
       - name: Checkout AlphaGSM code
         uses: actions/checkout@v7
@@ -407,11 +459,15 @@ jobs:
             echo "========================================"
             echo "Running: $script"
             echo "========================================"
+            export ALPHAGSM_CI_SCRIPT="$script"
+            export ALPHAGSM_CI_OBSERVATIONS="$GITHUB_WORKSPACE/ci-observations"
             if python3 scripts/run_ci_workshop_tests.py bash "./$script"; then
+              python3 scripts/ci_execution_ledger.py smoke-exit --name "$script" --exit 0
               echo "PASSED: $script" | tee -a smoke-results.txt
               passed=$((passed + 1))
             else
               rc=$?
+              python3 scripts/ci_execution_ledger.py smoke-exit --name "$script" --exit "$rc"
               if [ "$rc" -eq 77 ]; then
                 echo "SKIPPED: $script" | tee -a smoke-results.txt
                 skipped=$((skipped + 1))
@@ -425,7 +481,9 @@ jobs:
             echo "$skipped smoke test(s) skipped"
           fi
           if [ "$failed" -gt 0 ]; then
-            echo "$failed smoke test(s) failed"
+            echo "$failed smoke test(s) failed; retained for the required recovery gate"
+          fi
+          if ! python3 scripts/ci_execution_ledger.py smoke-complete --scripts "${{ matrix.scripts }}"; then
             exit 1
           fi
       - name: Summarize smoke results
@@ -437,17 +495,37 @@ jobs:
             echo "Smoke results were not produced; inspect the setup and test steps." >> "$GITHUB_STEP_SUMMARY"
           fi
       - name: Upload smoke test results
+        id: evidence
         if: always()
         uses: ./.github/actions/upload-test-artifact
         with:
+          immutable: "true"
           name: smoke-results-heavy-${{ matrix.label }}
           path: smoke-results.txt
           if-no-files-found: error
+      - name: Upload immutable producer metadata
+        if: ${{ always() && steps.evidence.outputs.metadata != '' }}
+        uses: ./.github/actions/upload-test-artifact
+        with:
+          immutable: "true"
+          name: ${{ steps.evidence.outputs.metadata }}
+          path: ${{ steps.evidence.outputs.metadata }}.json
+      - name: Upload structured failure diagnostics
+        if: always()
+        uses: ./.github/actions/upload-test-artifact
+        with:
+          immutable: "true"
+          name: smoke-diagnostics-smoke-test-heavy-${{ matrix.label }}
+          path: |
+            diagnostics/*.json
+            diagnostics/*.jsonl
+          if-no-files-found: ignore
 
   discover-integration-tests:
     runs-on: ubuntu-24.04
     needs: [unit-test, lint, coverage, classify-changes]
     outputs:
+      routing_attempt: ${{ needs.classify-changes.outputs.producer_attempt }}
       standard_matrix: ${{ needs.classify-changes.outputs.integration_standard_matrix }}
       heavy_matrix: ${{ needs.classify-changes.outputs.integration_heavy_matrix }}
       has_standard_tests: ${{ needs.classify-changes.outputs.has_integration_standard_tests }}
@@ -468,6 +546,7 @@ jobs:
       packages: write
       actions: read
     outputs:
+      producer_attempt: ${{ github.run_attempt }}
       image: ${{ steps.meta.outputs.image }}
     steps:
       - name: Checkout AlphaGSM code
@@ -518,6 +597,7 @@ jobs:
       packages: write
       actions: read
     outputs:
+      producer_attempt: ${{ github.run_attempt }}
       image: ${{ steps.meta.outputs.image }}
     steps:
       - name: Checkout AlphaGSM code
@@ -560,6 +640,7 @@ jobs:
       packages: write
       actions: read
     outputs:
+      producer_attempt: ${{ github.run_attempt }}
       image: ${{ steps.meta.outputs.image }}
     steps:
       - name: Checkout AlphaGSM code
@@ -602,6 +683,7 @@ jobs:
       packages: write
       actions: read
     outputs:
+      producer_attempt: ${{ github.run_attempt }}
       image: ${{ steps.meta.outputs.image }}
     steps:
       - name: Checkout AlphaGSM code
@@ -644,6 +726,7 @@ jobs:
       packages: write
       actions: read
     outputs:
+      producer_attempt: ${{ github.run_attempt }}
       image: ${{ steps.meta.outputs.image }}
     steps:
       - name: Checkout AlphaGSM code
@@ -691,6 +774,7 @@ jobs:
       packages: write
       actions: read
     outputs:
+      producer_attempt: ${{ github.run_attempt }}
       image: ${{ steps.meta.outputs.image }}
     steps:
       - name: Checkout AlphaGSM code
@@ -748,7 +832,16 @@ jobs:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
     env:
+      CI_BACKEND: ${{ matrix.runtime_backend || 'auto' }}
+      CI_REF_CLASSIFY_CHANGES: ${{ needs.discover-integration-tests.outputs.routing_attempt }}
+      CI_REF_BUILD_QUAKE_LINUX_RUNTIME: ${{ needs.build-quake-linux-runtime.outputs.producer_attempt }}
+      CI_REF_BUILD_SIMPLE_TCP_RUNTIME: ${{ needs.build-simple-tcp-runtime.outputs.producer_attempt }}
+      CI_REF_BUILD_STEAMCMD_LINUX_RUNTIME: ${{ needs.build-steamcmd-linux-runtime.outputs.producer_attempt }}
+      CI_REF_BUILD_WINE_PROTON_RUNTIME: ${{ needs.build-wine-proton-runtime.outputs.producer_attempt }}
+      CI_REF_BUILD_JAVA_RUNTIME: ${{ needs.build-java-runtime.outputs.producer_attempt }}
+      CI_REF_BUILD_INTEGRATION_IMAGE: ${{ needs.build-integration-image.outputs.producer_attempt }}
       ALPHAGSM_DIAGNOSTICS_DIR: ${{ github.workspace }}/diagnostics
+      ALPHAGSM_PROTOCOL_DIAGNOSTICS_DIR: ${{ github.workspace }}/diagnostics
       ALPHAGSM_DIAGNOSTIC_IMAGE: ${{ needs.build-integration-image.outputs.image }}
       ALPHAGSM_BACKEND_DOCKER_IMAGE_JAVA: ${{ needs.build-java-runtime.outputs.image }}
       ALPHAGSM_BACKEND_DOCKER_IMAGE_QUAKE_LINUX: ${{ needs.build-quake-linux-runtime.outputs.image }}
@@ -758,7 +851,7 @@ jobs:
       ALPHAGSM_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       PYTHONPATH: .:src
       WINEPREFIX: /opt/wine
-    name: integration-test (${{ matrix.label }})
+    name: integration-test-standard (${{ matrix.label }})
     steps:
       - name: Checkout AlphaGSM code
         uses: actions/checkout@v7
@@ -791,11 +884,17 @@ jobs:
             set -e
             cd '$GITHUB_WORKSPACE'
             export ALPHAGSM_DIAGNOSTICS_DIR='${ALPHAGSM_DIAGNOSTICS_DIR}'
+            export ALPHAGSM_PROTOCOL_DIAGNOSTICS_DIR='${ALPHAGSM_PROTOCOL_DIAGNOSTICS_DIR}'
             export ALPHAGSM_DIAGNOSTIC_IMAGE='${ALPHAGSM_DIAGNOSTIC_IMAGE}'
             export PYTHONPATH=.:src
+            export ALPHAGSM_CI_OBSERVATIONS='$GITHUB_WORKSPACE/ci-observations'
             export ALPHAGSM_RUN_INTEGRATION=1
             export ALPHAGSM_RUN_STEAMCMD=1
             export GITHUB_ACTIONS='${GITHUB_ACTIONS}'
+            export GITHUB_SHA='${GITHUB_SHA}'
+            export GITHUB_RUN_ID='${GITHUB_RUN_ID}'
+            export GITHUB_RUN_ATTEMPT='${GITHUB_RUN_ATTEMPT}'
+            export GITHUB_JOB='${GITHUB_JOB}'
             export ALPHAGSM_GITHUB_TOKEN='${ALPHAGSM_GITHUB_TOKEN}'
             export ALPHAGSM_TEST_RUNTIME_BACKEND='${{ matrix.runtime_backend || 'auto' }}'
             export ALPHAGSM_WORK_DIR='${RUNNER_TEMP}/alphagsm-work'
@@ -819,20 +918,32 @@ jobs:
           printf '%s\n' "$test_exit" > exit-code.txt
           exit "$test_exit"
       - name: Upload integration test results
+        id: evidence
         if: always()
         uses: ./.github/actions/upload-test-artifact
         with:
+          immutable: "true"
           name: integration-results-standard-${{ matrix.label }}
           if-no-files-found: error
           path: |
             results.xml
             exit-code.txt
+      - name: Upload immutable producer metadata
+        if: ${{ always() && steps.evidence.outputs.metadata != '' }}
+        uses: ./.github/actions/upload-test-artifact
+        with:
+          immutable: "true"
+          name: ${{ steps.evidence.outputs.metadata }}
+          path: ${{ steps.evidence.outputs.metadata }}.json
       - name: Upload structured failure diagnostics
         if: always()
         uses: ./.github/actions/upload-test-artifact
         with:
+          immutable: "true"
           name: integration-diagnostics-integration-test-standard-${{ matrix.label }}
-          path: diagnostics/*.json
+          path: |
+            diagnostics/*.json
+            diagnostics/*.jsonl
           if-no-files-found: ignore
 
   integration-test-heavy:
@@ -848,7 +959,16 @@ jobs:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
     env:
+      CI_BACKEND: ${{ matrix.runtime_backend || 'auto' }}
+      CI_REF_CLASSIFY_CHANGES: ${{ needs.discover-integration-tests.outputs.routing_attempt }}
+      CI_REF_BUILD_QUAKE_LINUX_RUNTIME: ${{ needs.build-quake-linux-runtime.outputs.producer_attempt }}
+      CI_REF_BUILD_SIMPLE_TCP_RUNTIME: ${{ needs.build-simple-tcp-runtime.outputs.producer_attempt }}
+      CI_REF_BUILD_STEAMCMD_LINUX_RUNTIME: ${{ needs.build-steamcmd-linux-runtime.outputs.producer_attempt }}
+      CI_REF_BUILD_WINE_PROTON_RUNTIME: ${{ needs.build-wine-proton-runtime.outputs.producer_attempt }}
+      CI_REF_BUILD_JAVA_RUNTIME: ${{ needs.build-java-runtime.outputs.producer_attempt }}
+      CI_REF_BUILD_INTEGRATION_IMAGE: ${{ needs.build-integration-image.outputs.producer_attempt }}
       ALPHAGSM_DIAGNOSTICS_DIR: ${{ github.workspace }}/diagnostics
+      ALPHAGSM_PROTOCOL_DIAGNOSTICS_DIR: ${{ github.workspace }}/diagnostics
       ALPHAGSM_DIAGNOSTIC_IMAGE: ${{ needs.build-integration-image.outputs.image }}
       ALPHAGSM_BACKEND_DOCKER_IMAGE_JAVA: ${{ needs.build-java-runtime.outputs.image }}
       ALPHAGSM_BACKEND_DOCKER_IMAGE_QUAKE_LINUX: ${{ needs.build-quake-linux-runtime.outputs.image }}
@@ -859,7 +979,7 @@ jobs:
       ALPHAGSM_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       PYTHONPATH: .:src
       WINEPREFIX: /opt/wine
-    name: integration-test (${{ matrix.label }})
+    name: integration-test-heavy (${{ matrix.label }})
     steps:
       - name: Checkout AlphaGSM code
         uses: actions/checkout@v7
@@ -885,11 +1005,17 @@ jobs:
             set -e
             cd '$GITHUB_WORKSPACE'
             export ALPHAGSM_DIAGNOSTICS_DIR='${ALPHAGSM_DIAGNOSTICS_DIR}'
+            export ALPHAGSM_PROTOCOL_DIAGNOSTICS_DIR='${ALPHAGSM_PROTOCOL_DIAGNOSTICS_DIR}'
             export ALPHAGSM_DIAGNOSTIC_IMAGE='${ALPHAGSM_DIAGNOSTIC_IMAGE}'
             export PYTHONPATH=.:src
+            export ALPHAGSM_CI_OBSERVATIONS='$GITHUB_WORKSPACE/ci-observations'
             export ALPHAGSM_RUN_INTEGRATION=1
             export ALPHAGSM_RUN_STEAMCMD=1
             export GITHUB_ACTIONS='${GITHUB_ACTIONS}'
+            export GITHUB_SHA='${GITHUB_SHA}'
+            export GITHUB_RUN_ID='${GITHUB_RUN_ID}'
+            export GITHUB_RUN_ATTEMPT='${GITHUB_RUN_ATTEMPT}'
+            export GITHUB_JOB='${GITHUB_JOB}'
             export ALPHAGSM_GITHUB_TOKEN='${ALPHAGSM_GITHUB_TOKEN}'
             export ALPHAGSM_TEST_RUNTIME_BACKEND='${{ matrix.runtime_backend || 'auto' }}'
             export ALPHAGSM_WORK_DIR='${RUNNER_TEMP}/alphagsm-work'
@@ -914,20 +1040,32 @@ jobs:
           printf '%s\n' "$test_exit" > exit-code.txt
           exit "$test_exit"
       - name: Upload integration test results
+        id: evidence
         if: always()
         uses: ./.github/actions/upload-test-artifact
         with:
+          immutable: "true"
           name: integration-results-heavy-${{ matrix.label }}
           if-no-files-found: error
           path: |
             results.xml
             exit-code.txt
+      - name: Upload immutable producer metadata
+        if: ${{ always() && steps.evidence.outputs.metadata != '' }}
+        uses: ./.github/actions/upload-test-artifact
+        with:
+          immutable: "true"
+          name: ${{ steps.evidence.outputs.metadata }}
+          path: ${{ steps.evidence.outputs.metadata }}.json
       - name: Upload structured failure diagnostics
         if: always()
         uses: ./.github/actions/upload-test-artifact
         with:
+          immutable: "true"
           name: integration-diagnostics-integration-test-heavy-${{ matrix.label }}
-          path: diagnostics/*.json
+          path: |
+            diagnostics/*.json
+            diagnostics/*.jsonl
           if-no-files-found: ignore
 
   backend-smoke-test:
@@ -990,6 +1128,12 @@ jobs:
     runs-on: ubuntu-24.04
     needs: [unit-test, lint, coverage, build-integration-image, build-java-runtime, build-quake-linux-runtime, build-simple-tcp-runtime, build-steamcmd-linux-runtime, build-wine-proton-runtime]
     env:
+      CI_REF_BUILD_INTEGRATION_IMAGE: ${{ needs.build-integration-image.outputs.producer_attempt }}
+      CI_REF_BUILD_JAVA_RUNTIME: ${{ needs.build-java-runtime.outputs.producer_attempt }}
+      CI_REF_BUILD_QUAKE_LINUX_RUNTIME: ${{ needs.build-quake-linux-runtime.outputs.producer_attempt }}
+      CI_REF_BUILD_SIMPLE_TCP_RUNTIME: ${{ needs.build-simple-tcp-runtime.outputs.producer_attempt }}
+      CI_REF_BUILD_STEAMCMD_LINUX_RUNTIME: ${{ needs.build-steamcmd-linux-runtime.outputs.producer_attempt }}
+      CI_REF_BUILD_WINE_PROTON_RUNTIME: ${{ needs.build-wine-proton-runtime.outputs.producer_attempt }}
       ALPHAGSM_DIAGNOSTICS_DIR: ${{ github.workspace }}/diagnostics
       ALPHAGSM_BACKEND_DOCKER_IMAGE_JAVA: ${{ needs.build-java-runtime.outputs.image }}
       ALPHAGSM_BACKEND_DOCKER_IMAGE_QUAKE_LINUX: ${{ needs.build-quake-linux-runtime.outputs.image }}
@@ -1133,17 +1277,27 @@ jobs:
               raise SystemExit("Combined backend report must retain every original case and the real TeamSpeak proof")
           PY
       - name: Upload backend integration test results
+        id: evidence
         if: always()
         uses: ./.github/actions/upload-test-artifact
         with:
+          immutable: "true"
           name: backend-integration-results-linux
           path: |
             backend-process-results.xml
             backend-docker-results.xml
+      - name: Upload immutable producer metadata
+        if: ${{ always() && steps.evidence.outputs.metadata != '' }}
+        uses: ./.github/actions/upload-test-artifact
+        with:
+          immutable: "true"
+          name: ${{ steps.evidence.outputs.metadata }}
+          path: ${{ steps.evidence.outputs.metadata }}.json
       - name: Upload structured failure diagnostics
         if: always()
         uses: ./.github/actions/upload-test-artifact
         with:
+          immutable: "true"
           name: integration-diagnostics-backend
           path: diagnostics/*.json
           if-no-files-found: ignore
@@ -1201,38 +1355,134 @@ jobs:
         run: pytest tests/backend_integration_tests/test_minecraft_macos.py -v
 
   collect-integration-rechecks:
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-24.04
     needs: [classify-changes, smoke-test-standard, smoke-test-heavy, integration-test-standard, integration-test-heavy, backend-integration-test]
     if: ${{ !cancelled() }}
     outputs:
+      producer_attempt: ${{ github.run_attempt }}
       matrix: ${{ steps.collect.outputs.matrix }}
       has_rechecks: ${{ steps.collect.outputs.has_rechecks }}
     steps:
       - name: Checkout AlphaGSM code
         uses: actions/checkout@v7
+      - name: Inventory producer attempts and immutable artifacts
+        id: inventory
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci_execution_ledger.py inventory --collector
       - name: Download integration test results
-        # v5+ flatten a single pattern match; consumers require artifact-name directories.
-        # Retain v4's Node 20 declaration and warning-only digest baseline here.
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0 compatibility
+        uses: ./.github/actions/download-raw-artifacts
         with:
+          run-id: ${{ github.run_id }}
+          github-token: ${{ github.token }}
           pattern: "integration-results-*"
-          path: artifacts
+          path: raw-artifacts
           merge-multiple: false
       - name: Download routing manifest
         uses: actions/download-artifact@v8
         with:
-          name: ci-routing-manifest
+          run-id: ${{ github.run_id }}
+          github-token: ${{ github.token }}
+          name: ${{ steps.inventory.outputs.routing }}
           path: ci-metadata
+      - name: Download separate execution documents
+        uses: actions/download-artifact@v8
+        with:
+          run-id: ${{ github.run_id }}
+          github-token: ${{ github.token }}
+          pattern: "ci-meta-*"
+          path: ci-producers
+          merge-multiple: false
+      - name: Verify producer history and restore canonical report directories
+        if: always()
+        run: python3 scripts/ci_execution_ledger.py materialize --collector
       - name: Collect failed integration cases
         id: collect
         run: >-
           python3 scripts/collect_integration_rechecks.py artifacts --github-output "$GITHUB_OUTPUT"
           --routing-manifest ci-metadata/ci-routing.json --manifest ci-rechecks.json
       - name: Upload recheck manifest
+        id: evidence
         uses: ./.github/actions/upload-test-artifact
         with:
+          immutable: "true"
           name: ci-rechecks-manifest
           path: ci-rechecks.json
+      - name: Upload immutable producer metadata
+        if: ${{ always() && steps.evidence.outputs.metadata != '' }}
+        uses: ./.github/actions/upload-test-artifact
+        with:
+          immutable: "true"
+          name: ${{ steps.evidence.outputs.metadata }}
+          path: ${{ steps.evidence.outputs.metadata }}.json
+
+  collect-smoke-rechecks:
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-24.04
+    needs: [classify-changes, smoke-test-standard, smoke-test-heavy]
+    if: ${{ !cancelled() }}
+    outputs:
+      producer_attempt: ${{ github.run_attempt }}
+      matrix: ${{ steps.collect.outputs.matrix }}
+      has_rechecks: ${{ steps.collect.outputs.has_rechecks }}
+    steps:
+      - name: Checkout AlphaGSM code
+        uses: actions/checkout@v7
+      - name: Inventory producer attempts and immutable artifacts
+        id: inventory
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci_execution_ledger.py inventory --collector --smoke
+      - name: Download smoke test results
+        uses: ./.github/actions/download-raw-artifacts
+        with:
+          run-id: ${{ github.run_id }}
+          github-token: ${{ github.token }}
+          pattern: "smoke-results-*"
+          path: raw-artifacts
+          merge-multiple: false
+      - name: Download routing manifest
+        uses: actions/download-artifact@v8
+        with:
+          run-id: ${{ github.run_id }}
+          github-token: ${{ github.token }}
+          name: ${{ steps.inventory.outputs.routing }}
+          path: ci-metadata
+      - name: Download separate execution documents
+        uses: actions/download-artifact@v8
+        with:
+          run-id: ${{ github.run_id }}
+          github-token: ${{ github.token }}
+          pattern: "ci-meta-*"
+          path: ci-producers
+          merge-multiple: false
+      - name: Verify producer history and restore canonical report directories
+        if: always()
+        run: python3 scripts/ci_execution_ledger.py materialize --collector --smoke
+      - name: Collect failed smoke scripts
+        id: collect
+        run: >-
+          python3 scripts/collect_smoke_rechecks.py artifacts --github-output "$GITHUB_OUTPUT"
+          --routing-manifest ci-metadata/ci-routing.json --manifest ci-smoke-rechecks.json
+      - name: Upload recheck manifest
+        id: evidence
+        uses: ./.github/actions/upload-test-artifact
+        with:
+          immutable: "true"
+          name: ci-smoke-rechecks-manifest
+          path: ci-smoke-rechecks.json
+      - name: Upload immutable producer metadata
+        if: ${{ always() && steps.evidence.outputs.metadata != '' }}
+        uses: ./.github/actions/upload-test-artifact
+        with:
+          immutable: "true"
+          name: ${{ steps.evidence.outputs.metadata }}
+          path: ${{ steps.evidence.outputs.metadata }}.json
 
   integration-flake-recheck:
     runs-on: ${{ fromJson(matrix.runner_class == 'heavy' && (vars.ALPHAGSM_HEAVY_RUNNER_LABELS_JSON || '["ubuntu-24.04"]') || '["ubuntu-24.04"]') }}
@@ -1247,7 +1497,20 @@ jobs:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
     env:
+      CI_BACKEND: ${{ matrix.runtime_backend || 'auto' }}
+      CI_CASE: ${{ matrix.nodeid }}
+      CI_ORIGINAL_ID: ${{ matrix.original_execution_id }}
+      CI_ORIGINAL_ATTEMPT: ${{ matrix.original_producer_attempt }}
+      CI_ORIGINAL_DIGEST: ${{ matrix.original_report_sha256 }}
+      CI_REF_BUILD_QUAKE_LINUX_RUNTIME: ${{ needs.build-quake-linux-runtime.outputs.producer_attempt }}
+      CI_REF_BUILD_SIMPLE_TCP_RUNTIME: ${{ needs.build-simple-tcp-runtime.outputs.producer_attempt }}
+      CI_REF_BUILD_STEAMCMD_LINUX_RUNTIME: ${{ needs.build-steamcmd-linux-runtime.outputs.producer_attempt }}
+      CI_REF_BUILD_WINE_PROTON_RUNTIME: ${{ needs.build-wine-proton-runtime.outputs.producer_attempt }}
+      CI_REF_BUILD_JAVA_RUNTIME: ${{ needs.build-java-runtime.outputs.producer_attempt }}
+      CI_REF_BUILD_INTEGRATION_IMAGE: ${{ needs.build-integration-image.outputs.producer_attempt }}
+      CI_REF_COLLECT_INTEGRATION_RECHECKS: ${{ needs.collect-integration-rechecks.outputs.producer_attempt }}
       ALPHAGSM_DIAGNOSTICS_DIR: ${{ github.workspace }}/diagnostics
+      ALPHAGSM_PROTOCOL_DIAGNOSTICS_DIR: ${{ github.workspace }}/diagnostics
       ALPHAGSM_DIAGNOSTIC_IMAGE: ${{ needs.build-integration-image.outputs.image }}
       ALPHAGSM_BACKEND_DOCKER_IMAGE_JAVA: ${{ needs.build-java-runtime.outputs.image }}
       ALPHAGSM_BACKEND_DOCKER_IMAGE_QUAKE_LINUX: ${{ needs.build-quake-linux-runtime.outputs.image }}
@@ -1279,15 +1542,22 @@ jobs:
             groupadd -g "$sock_gid" dockerhost
           fi
           usermod -aG "$sock_gid" gsmuser
+          set +e
           su --whitelist-environment=ALPHAGSM_RECHECK_NODEID,ALPHAGSM_MINECRAFT_RELEASE_ID,ALPHAGSM_MINECRAFT_SERVER_URL - gsmuser -c "
             set -e
             cd '$GITHUB_WORKSPACE'
             export ALPHAGSM_DIAGNOSTICS_DIR='${ALPHAGSM_DIAGNOSTICS_DIR}'
+            export ALPHAGSM_PROTOCOL_DIAGNOSTICS_DIR='${ALPHAGSM_PROTOCOL_DIAGNOSTICS_DIR}'
             export ALPHAGSM_DIAGNOSTIC_IMAGE='${ALPHAGSM_DIAGNOSTIC_IMAGE}'
             export PYTHONPATH=.:src
+            export ALPHAGSM_CI_OBSERVATIONS='$GITHUB_WORKSPACE/ci-observations'
             export ALPHAGSM_RUN_INTEGRATION=1
             export ALPHAGSM_RUN_STEAMCMD=1
             export GITHUB_ACTIONS='${GITHUB_ACTIONS}'
+            export GITHUB_SHA='${GITHUB_SHA}'
+            export GITHUB_RUN_ID='${GITHUB_RUN_ID}'
+            export GITHUB_RUN_ATTEMPT='${GITHUB_RUN_ATTEMPT}'
+            export GITHUB_JOB='${GITHUB_JOB}'
             export ALPHAGSM_GITHUB_TOKEN='${ALPHAGSM_GITHUB_TOKEN}'
             export ALPHAGSM_TEST_RUNTIME_BACKEND='${{ matrix.runtime_backend }}'
             export ALPHAGSM_WORK_DIR='${RUNNER_TEMP}/alphagsm-work'
@@ -1307,49 +1577,234 @@ jobs:
               --junit-xml=recheck-results.xml \
               \"\$ALPHAGSM_RECHECK_NODEID\"
           "
+          recheck_exit=$?
+          set -e
+          printf '%s\n' "$recheck_exit" > exit-code.txt
+          exit "$recheck_exit"
       - name: Upload isolated recheck result
+        id: evidence
         if: always()
         uses: ./.github/actions/upload-test-artifact
         with:
+          immutable: "true"
           name: integration-recheck-results-${{ matrix.source_artifact }}-${{ strategy.job-index }}
           if-no-files-found: error
-          path: recheck-results.xml
+          path: |
+            recheck-results.xml
+            exit-code.txt
+      - name: Upload immutable producer metadata
+        if: ${{ always() && steps.evidence.outputs.metadata != '' }}
+        uses: ./.github/actions/upload-test-artifact
+        with:
+          immutable: "true"
+          name: ${{ steps.evidence.outputs.metadata }}
+          path: ${{ steps.evidence.outputs.metadata }}.json
       - name: Upload structured failure diagnostics
         if: always()
         uses: ./.github/actions/upload-test-artifact
         with:
+          immutable: "true"
           name: integration-diagnostics-recheck-${{ strategy.job-index }}
-          path: diagnostics/*.json
+          path: |
+            diagnostics/*.json
+            diagnostics/*.jsonl
+          if-no-files-found: ignore
+
+  smoke-flake-recheck:
+    runs-on: ${{ fromJson(matrix.runner_class == 'heavy' && (vars.ALPHAGSM_HEAVY_RUNNER_LABELS_JSON || '["ubuntu-24.04"]') || '["ubuntu-24.04"]') }}
+    if: ${{ !cancelled() && needs.collect-smoke-rechecks.outputs.has_rechecks == 'true' }}
+    needs: [collect-smoke-rechecks, build-quake-linux-runtime, build-simple-tcp-runtime, build-steamcmd-linux-runtime, build-wine-proton-runtime]
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.collect-smoke-rechecks.outputs.matrix) }}
+    env:
+      ALPHAGSM_DIAGNOSTICS_DIR: ${{ github.workspace }}/diagnostics
+      ALPHAGSM_PROTOCOL_DIAGNOSTICS_DIR: ${{ github.workspace }}/diagnostics
+      CI_BACKEND: script
+      CI_CASE: ${{ matrix.script }}
+      CI_ORIGINAL_ID: ${{ matrix.original_execution_id }}
+      CI_ORIGINAL_ATTEMPT: ${{ matrix.original_producer_attempt }}
+      CI_ORIGINAL_DIGEST: ${{ matrix.original_report_sha256 }}
+      CI_REF_COLLECT_SMOKE_RECHECKS: ${{ needs.collect-smoke-rechecks.outputs.producer_attempt }}
+      ALPHAGSM_RECHECK_SCRIPT: ${{ matrix.script }}
+      CI_REF_BUILD_QUAKE_LINUX_RUNTIME: ${{ needs.build-quake-linux-runtime.outputs.producer_attempt }}
+      CI_REF_BUILD_SIMPLE_TCP_RUNTIME: ${{ needs.build-simple-tcp-runtime.outputs.producer_attempt }}
+      CI_REF_BUILD_STEAMCMD_LINUX_RUNTIME: ${{ needs.build-steamcmd-linux-runtime.outputs.producer_attempt }}
+      CI_REF_BUILD_WINE_PROTON_RUNTIME: ${{ needs.build-wine-proton-runtime.outputs.producer_attempt }}
+      ALPHAGSM_BACKEND_DOCKER_IMAGE_QUAKE_LINUX: ${{ needs.build-quake-linux-runtime.outputs.image }}
+      ALPHAGSM_BACKEND_DOCKER_IMAGE_SIMPLE_TCP: ${{ needs.build-simple-tcp-runtime.outputs.image }}
+      ALPHAGSM_BACKEND_DOCKER_IMAGE_STEAMCMD_LINUX: ${{ needs.build-steamcmd-linux-runtime.outputs.image }}
+      ALPHAGSM_BACKEND_DOCKER_IMAGE_WINE_PROTON: ${{ needs.build-wine-proton-runtime.outputs.image }}
+      ALPHAGSM_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      PYTHONPATH: .:src
+    name: "smoke-recheck (${{ matrix.runner_class }}: ${{ matrix.script }})"
+    steps:
+      - name: Checkout AlphaGSM code
+        uses: actions/checkout@v7
+      - name: Free runner disk space for large Docker smoke coverage
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/share/swift
+          sudo docker system prune -af || true
+          df -h /
+      - name: Set up Python 3.10
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.10"
+          cache: "pip"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Install system dependencies
+        run: |
+          for apt_source in /etc/apt/sources.list.d/*; do
+            if sudo test -f "$apt_source" && sudo grep -qE 'packages\.microsoft\.com|azure-cli|microsoft-prod|dl\.google\.com|google-chrome' "$apt_source"; then
+              sudo rm -f "$apt_source"
+            fi
+          done
+          sudo dpkg --add-architecture i386
+          sudo apt-get update
+          # screen   — required by all smoke tests (AlphaGSM uses GNU screen as
+          #            the process supervisor; smoke runners call require_cmd screen)
+          # lib32*   — 32-bit Steam runtime (Source engine servers: TF2, CS:GO, …)
+          # p7zip    — server archives distributed as .7z
+          sudo apt-get install -y screen lib32gcc-s1 lib32stdc++6 p7zip-full
+      - name: Install legacy OpenSSL for Onset smoke coverage
+        if: contains(matrix.script, 'tests/smoke_tests/run_onsetserver.sh')
+        run: |
+          wget -q https://archive.ubuntu.com/ubuntu/pool/main/o/openssl/libssl1.1_1.1.1f-1ubuntu2_amd64.deb \
+            -O /tmp/alphagsm-libssl1.1.deb
+          sudo dpkg -i /tmp/alphagsm-libssl1.1.deb
+          rm -f /tmp/alphagsm-libssl1.1.deb
+      - name: Install .NET 10 runtime for SS14 smoke coverage
+        if: contains(matrix.script, 'tests/smoke_tests/run_ss14server.sh')
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: "10.0.x"
+          dotnet-quality: ga
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/alphagsm-dotnet10
+      - name: Verify .NET 10 runtime for SS14
+        if: contains(matrix.script, 'tests/smoke_tests/run_ss14server.sh')
+        run: dotnet --list-runtimes | grep -E '^Microsoft\.NETCore\.App 10\.0\.'
+      - name: Install Proton-GE for Sons Of The Forest smoke coverage
+        if: contains(matrix.script, 'tests/smoke_tests/run_sonsoftheforestserver.sh')
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          bash scripts/install_proton.sh proton
+      - name: Set up Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "25"
+      - name: Recheck failed smoke script on a fresh runner
+        run: |
+          export ALPHAGSM_CI_SCRIPT="$ALPHAGSM_RECHECK_SCRIPT"
+          export ALPHAGSM_CI_OBSERVATIONS="$GITHUB_WORKSPACE/ci-observations"
+          set +e
+          python3 scripts/run_ci_workshop_tests.py bash "./$ALPHAGSM_RECHECK_SCRIPT"
+          recheck_exit=$?
+          set -e
+          python3 scripts/ci_execution_ledger.py smoke-exit --name "$ALPHAGSM_RECHECK_SCRIPT" --exit "$recheck_exit"
+          if [ "$recheck_exit" -eq 0 ]; then
+            echo "PASSED: $ALPHAGSM_RECHECK_SCRIPT" > smoke-results.txt
+          elif [ "$recheck_exit" -eq 77 ]; then
+            echo "SKIPPED: $ALPHAGSM_RECHECK_SCRIPT" > smoke-results.txt
+          else
+            echo "FAILED: $ALPHAGSM_RECHECK_SCRIPT" > smoke-results.txt
+          fi
+          printf '%s\n' "$recheck_exit" > exit-code.txt
+          exit "$recheck_exit"
+      - name: Upload isolated smoke recheck result
+        id: evidence
+        if: always()
+        uses: ./.github/actions/upload-test-artifact
+        with:
+          immutable: "true"
+          name: smoke-recheck-results-${{ matrix.source_artifact }}-${{ strategy.job-index }}
+          if-no-files-found: error
+          path: |
+            smoke-results.txt
+            exit-code.txt
+      - name: Upload immutable producer metadata
+        if: ${{ always() && steps.evidence.outputs.metadata != '' }}
+        uses: ./.github/actions/upload-test-artifact
+        with:
+          immutable: "true"
+          name: ${{ steps.evidence.outputs.metadata }}
+          path: ${{ steps.evidence.outputs.metadata }}.json
+      - name: Upload structured failure diagnostics
+        if: always()
+        uses: ./.github/actions/upload-test-artifact
+        with:
+          immutable: "true"
+          name: smoke-diagnostics-recheck-${{ strategy.job-index }}
+          path: |
+            diagnostics/*.json
+            diagnostics/*.jsonl
           if-no-files-found: ignore
 
   summarize-tests:
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-24.04
-    needs: [build, lint, unit-test, windows-native-unit, coverage, system-install-test, binary-build-smoke, classify-changes, discover-smoke-tests, discover-integration-tests, build-integration-image, build-java-runtime, build-quake-linux-runtime, build-simple-tcp-runtime, build-steamcmd-linux-runtime, build-wine-proton-runtime, smoke-test-standard, smoke-test-heavy, integration-test-standard, integration-test-heavy, backend-smoke-test, backend-integration-test, windows-minecraft-integration, macos-minecraft-integration, collect-integration-rechecks, integration-flake-recheck]
+    needs: [build, lint, unit-test, windows-native-unit, coverage, system-install-test, binary-build-smoke, classify-changes, discover-smoke-tests, discover-integration-tests, build-integration-image, build-java-runtime, build-quake-linux-runtime, build-simple-tcp-runtime, build-steamcmd-linux-runtime, build-wine-proton-runtime, smoke-test-standard, smoke-test-heavy, integration-test-standard, integration-test-heavy, backend-smoke-test, backend-integration-test, windows-minecraft-integration, macos-minecraft-integration, collect-integration-rechecks, integration-flake-recheck, collect-smoke-rechecks, smoke-flake-recheck]
     if: always()
     steps:
       - name: Checkout AlphaGSM code
         uses: actions/checkout@v7
+      - name: Inventory producer attempts and immutable artifacts
+        id: inventory
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci_execution_ledger.py inventory
       - name: Download all test results
-        # v5+ flatten a single pattern match; consumers require artifact-name directories.
-        # Retain v4's Node 20 declaration and warning-only digest baseline here.
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0 compatibility
+        uses: ./.github/actions/download-raw-artifacts
         with:
+          run-id: ${{ github.run_id }}
+          github-token: ${{ github.token }}
           pattern: "*-results-*"
-          path: artifacts
+          path: raw-artifacts
           merge-multiple: false
       - name: Download routing manifest
         uses: actions/download-artifact@v8
         with:
-          name: ci-routing-manifest
+          run-id: ${{ github.run_id }}
+          github-token: ${{ github.token }}
+          name: ${{ steps.inventory.outputs.routing }}
           path: ci-metadata
       - name: Download recheck manifest
         uses: actions/download-artifact@v8
         with:
-          name: ci-rechecks-manifest
+          run-id: ${{ github.run_id }}
+          github-token: ${{ github.token }}
+          name: ${{ steps.inventory.outputs.rechecks }}
           path: ci-metadata
+      - name: Download smoke recheck manifest
+        uses: actions/download-artifact@v8
+        with:
+          run-id: ${{ github.run_id }}
+          github-token: ${{ github.token }}
+          name: ${{ steps.inventory.outputs.smoke_rechecks }}
+          path: ci-metadata
+      - name: Download separate execution documents
+        uses: actions/download-artifact@v8
+        with:
+          run-id: ${{ github.run_id }}
+          github-token: ${{ github.token }}
+          pattern: "ci-meta-*"
+          path: ci-producers
+          merge-multiple: false
+      - name: Verify producer history and restore canonical report directories
+        if: always()
+        run: python3 scripts/ci_execution_ledger.py materialize
       - name: Validate required jobs and summarize test results
         if: always()
         env:
+          CI_EXPECTED_RUN_ID: ${{ github.run_id }}
           CI_JOB_RESULTS_JSON: >-
             {
               "build": "${{ needs.build.result }}",
@@ -1377,9 +1832,26 @@ jobs:
               "windows-minecraft-integration": "${{ needs.windows-minecraft-integration.result }}",
               "macos-minecraft-integration": "${{ needs.macos-minecraft-integration.result }}",
               "collect-integration-rechecks": "${{ needs.collect-integration-rechecks.result }}",
-              "integration-flake-recheck": "${{ needs.integration-flake-recheck.result }}"
+              "integration-flake-recheck": "${{ needs.integration-flake-recheck.result }}",
+              "collect-smoke-rechecks": "${{ needs.collect-smoke-rechecks.result }}",
+              "smoke-flake-recheck": "${{ needs.smoke-flake-recheck.result }}"
             }
         run: >-
           python3 scripts/summarize_tests.py artifacts
           --routing-manifest ci-metadata/ci-routing.json
           --recheck-manifest ci-metadata/ci-rechecks.json
+          --smoke-recheck-manifest ci-metadata/ci-smoke-rechecks.json
+      - name: Preserve native job outcomes even if execution evidence is incomplete
+        if: always()
+        uses: ./.github/actions/upload-test-artifact
+        with:
+          immutable: "true"
+          name: ci-job-outcomes
+          path: ci-job-outcomes.json
+      - name: Preserve verified execution index
+        if: always()
+        uses: ./.github/actions/upload-test-artifact
+        with:
+          immutable: "true"
+          name: ci-index
+          path: artifacts/ci-index.json
