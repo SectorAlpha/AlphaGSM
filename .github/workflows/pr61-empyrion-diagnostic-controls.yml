@@ -1,0 +1,17 @@
+name: PR61 bounded Empyrion diagnostic controls
+on:
+  push:
+    branches: [codex/merge-verifier-20261230]
+    paths: [.github/workflows/pr61-empyrion-diagnostic-controls.yml, .ci-proof/empyrion/**]
+permissions:
+  contents: read
+jobs:
+  safe-metadata-controls:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Test only synthetic safe-metadata controls
+        run: python3 -m unittest discover -s .ci-proof/empyrion -v
