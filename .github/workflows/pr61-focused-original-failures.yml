@@ -5,15 +5,69 @@ on:
     paths: [.github/workflows/pr61-focused-original-failures.yml]
 permissions:
   contents: read
+  packages: read
 jobs:
+  pinned-prerequisites:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    outputs:
+      integration_image: ${{ steps.images.outputs.integration_image }}
+      wine_image: ${{ steps.images.outputs.wine_image }}
+      steam_image: ${{ steps.images.outputs.steam_image }}
+    steps:
+      - name: Authenticate registry reads
+        env:
+          GHCR_READ_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: printf '%s' "$GHCR_READ_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      - name: Resolve current manifests only when image content is unchanged
+        id: images
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json,os,subprocess
+          from pathlib import Path
+          images=[
+            ('integration','ghcr.io/sectoralpha/alphagsm-integration-test:32c328e983a0','sha256:0a4ccf156bbe709ca5ea09e65ab237eb1ad1b61000c85b2ec118c4f3aa01540b'),
+            ('wine','ghcr.io/sectoralpha/alphagsm-wine-proton-runtime:25d2ff143ffc','sha256:a0e08d1ac302f75a4dd67638d4b5a6d09985ba0d34407f5476a915a2c94fba7f'),
+            ('steam','ghcr.io/sectoralpha/alphagsm-steamcmd-linux-runtime:0a590d8a3598','sha256:9cfca2c0f986b1bed1d06ec0cfd8f2dfd9d31d9b71058482879c5ac55206c160')]
+          evidence=[]
+          for key,tag,expected in images:
+              subprocess.run(['docker','pull','--platform','linux/amd64',tag],stdout=subprocess.DEVNULL,check=True,timeout=180)
+              p=subprocess.run(['docker','image','inspect',tag],capture_output=True,text=True,check=True,timeout=15)
+              row=json.loads(p.stdout)[0]
+              if row['Id']!=expected:
+                  raise SystemExit('Frozen image content changed: '+key)
+              repository=tag.rsplit(':',1)[0]
+              digests=[d for d in row['RepoDigests'] if d.startswith(repository+'@sha256:')]
+              if len(digests)!=1:
+                  raise SystemExit('Ambiguous manifest identity: '+key)
+              evidence.append({'image':key,'config_id':row['Id'],'manifest':digests[0]})
+              with open(os.environ['GITHUB_OUTPUT'],'a') as h:
+                  h.write(key+'_image='+digests[0]+'\n')
+          body=json.dumps({'schema_version':1,'images':evidence,'scope':'current manifest reference, exact original config IDs required'},sort_keys=True)
+          Path('image-preflight-safe.json').write_text(body+'\n')
+          print(body)
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: original-image-identity-${{ github.run_id }}
+          path: image-preflight-safe.json
+          if-no-files-found: error
   empyrion-startup:
+    needs: pinned-prerequisites
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     container:
-      image: ghcr.io/sectoralpha/alphagsm-integration-test@sha256:73cfce143d72eb8d66cef4905e918e22d1b2d269a5b226d46f9c3781af7dec14
+      image: ${{ needs.pinned-prerequisites.outputs.integration_image }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+      volumes:
+        - /var/run/docker.sock:/var/run/docker.sock
     env:
       SOURCE_SHA: c2478ea49ef1e5ef917f5d951ec33355d67004b1
-      WINE_IMAGE: ghcr.io/sectoralpha/alphagsm-wine-proton-runtime@sha256:1d067271623e3fa4b9b414edc6359c30d6c41f32b53068a91af43c624aa879f8
+      WINE_IMAGE: ${{ needs.pinned-prerequisites.outputs.wine_image }}
       PYTHONPATH: .:src
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -26,6 +80,11 @@ jobs:
           ref: c2478ea49ef1e5ef917f5d951ec33355d67004b1
           path: source
           persist-credentials: false
+      - name: Authenticate this runner's registry reads
+        env:
+          GHCR_READ_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: printf '%s' "$GHCR_READ_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
       - name: Bind source and frozen runtime image
         shell: bash
         run: |
@@ -141,6 +200,7 @@ jobs:
           test -f source/focused-exit.txt
           exit "$(cat source/focused-exit.txt)"
   cod-acquisition:
+    needs: pinned-prerequisites
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -148,11 +208,16 @@ jobs:
       matrix:
         module: [codserver, coduoserver]
     container:
-      image: ghcr.io/sectoralpha/alphagsm-integration-test@sha256:73cfce143d72eb8d66cef4905e918e22d1b2d269a5b226d46f9c3781af7dec14
+      image: ${{ needs.pinned-prerequisites.outputs.integration_image }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+      volumes:
+        - /var/run/docker.sock:/var/run/docker.sock
     env:
       SOURCE_SHA: c2478ea49ef1e5ef917f5d951ec33355d67004b1
       TARGET_MODULE: ${{ matrix.module }}
-      STEAM_IMAGE: ghcr.io/sectoralpha/alphagsm-steamcmd-linux-runtime@sha256:04ead67d4732c5a30c9474155c64912ecc5d0f9a2af1c464eef52ddfd293131c
+      STEAM_IMAGE: ${{ needs.pinned-prerequisites.outputs.steam_image }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -161,6 +226,16 @@ jobs:
       - name: Verify exact source
         shell: bash
         run: test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+      - name: Authenticate this runner's registry reads
+        env:
+          GHCR_READ_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: printf '%s' "$GHCR_READ_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      - name: Prepare unchanged Steam runtime image
+        shell: bash
+        run: |
+          docker pull "$STEAM_IMAGE"
+          test "$(docker image inspect --format '{{.Id}}' "$STEAM_IMAGE")" = 'sha256:9cfca2c0f986b1bed1d06ec0cfd8f2dfd9d31d9b71058482879c5ac55206c160'
       - name: Run canonical acquisition and lifecycle once
         continue-on-error: true
         shell: bash
