@@ -424,7 +424,8 @@ def _canonical_lifecycle(monkeypatch, root, destination, failure_stage, original
     def stop(_env, _name, operation):
         assert operation == "stop"
         events.append("stop")
-        assert len(_records(destination)) == 1, "native failure evidence must exist before stop"
+        assert len(_records(destination)) == int(failure_stage is not None), (
+            "capture failed lifecycle evidence before stop; successful lifecycle must capture nothing")
         (root / "Logs/alphagsm-dedicated.log").unlink()
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
@@ -477,3 +478,17 @@ def test_actual_canonical_lifecycle_captures_before_stop_and_temp_cleanup(tmp_pa
     assert record["game"]["build_id"] == "27413867"
     assert record["log"]["status"] == "observed"
     _safe(record, root)
+
+
+def test_actual_canonical_success_does_not_capture_failure_metadata(tmp_path, monkeypatch):
+    _helpers()
+    root = _install(tmp_path)
+    destination = tmp_path / "diagnostics"
+    events = []
+    lifecycle = _canonical_lifecycle(monkeypatch, root, destination, None, None, events)
+    lifecycle(tmp_path)
+    assert "capture" not in events
+    assert _records(destination) == []
+    assert events.count("start") == events.count("readiness") == events.count("query") == 1
+    assert events.count("info") == 2, "execute canonical text and JSON info assertions"
+    assert events[-2:] == ["stop", "closed"], "preserve canonical shutdown verification"
