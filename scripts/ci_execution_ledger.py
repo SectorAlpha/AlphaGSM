@@ -44,6 +44,10 @@ ROUTING = "ci-routing-manifest"
 COLLECTOR = "ci-rechecks-manifest"
 SMOKE_COLLECTOR = "ci-smoke-rechecks-manifest"
 RECHECK_JOBS = ("integration-flake-recheck", "smoke-flake-recheck")
+RECHECK_PLACEHOLDERS = {
+    COLLECTOR: "integration-recheck (${{ matrix.runtime_backend }}: ${{ matrix.nodeid }})",
+    SMOKE_COLLECTOR: "smoke-recheck (${{ matrix.runner_class }}: ${{ matrix.script }})",
+}
 SMOKE_BUILDS = {"build-quake-linux-runtime", "build-simple-tcp-runtime",
                 "build-steamcmd-linux-runtime", "build-wine-proton-runtime"}
 BUILDS = SMOKE_BUILDS | {"build-integration-image", "build-java-runtime"}
@@ -448,7 +452,7 @@ def normalize_jobs(run_id, head, attempt, attempts, observations):
         completed = rest_timestamp(row["completed_at"]) if row["completed_at"] is not None else None
         # Empty skipped matrix placeholders have no runner execution. GitHub may
         # reset their start while retaining an older completion time. Keep each
-        # scheduler record; validate_manifest_history still proves an empty route.
+        # scheduler record for validation against its route or collector audit.
         empty_skip = (row["status"] == "completed" and row["conclusion"] == "skipped"
                       and row["runner_id"] is None and not row["steps"])
         if not empty_skip:
@@ -804,9 +808,7 @@ def validate_manifest_history(index, collecting, upstream_ids, collector_kind="i
         elif name in (COLLECTOR, SMOKE_COLLECTOR):
             jobs = collector_dispatch(index, doc, routes)
             if not jobs:
-                empty_jobs[doc["job_id"]] = ({"smoke-recheck (${{ matrix.runner_class }}: ${{ matrix.script }})"}
-                                               if name == SMOKE_COLLECTOR else
-                                               {"integration-recheck (${{ matrix.runtime_backend }}: ${{ matrix.nodeid }})"})
+                empty_jobs[doc["job_id"]] = {RECHECK_PLACEHOLDERS[name]}
             if doc["job_id"] in successful:
                 dispatched.update({(doc["job_id"], key): row for key, row in jobs.items()})
     for route_id, sources in routes.items():
@@ -826,13 +828,37 @@ def validate_manifest_history(index, collecting, upstream_ids, collector_kind="i
     return empty_jobs
 
 
-def unused_matrix_placeholder(label, index, through, empty_jobs):
-    """Only a successful producer visible to that attempt can justify a skipped matrix."""
+def unused_matrix_placeholder(label, index, skipped, empty_jobs, bound_jobs):
+    """Distinguish an empty selection from a collector that never reached dispatch."""
     name = (SMOKE_COLLECTOR if label.startswith("smoke-recheck (") else
             COLLECTOR if label.startswith("integration-recheck (") else ROUTING)
     job = FIXED[name][0]
+    through = skipped["producer_attempt"]
     producer = checked_job(index, job, latest_attempt(index, job, through), through)
-    return producer["conclusion"] == "success" and label in empty_jobs.get(producer["job_id"], set())
+    if producer["conclusion"] == "success":
+        return label in empty_jobs.get(producer["job_id"], set())
+
+    # validate_graph has already verified the selected collector's success,
+    # inputs, manifest and every dispatched execution (including zero).
+    later = index["selected"].get(name)
+    observed = skipped.get("observed")
+    if (skipped["name"] != RECHECK_PLACEHOLDERS.get(name) or not later or later["producer_attempt"] <= through
+            or producer["producer_attempt"] != through or producer["conclusion"] != "failure"
+            or producer["job_id"] in bound_jobs or not observed or observed["status"] != "completed"
+            or observed["runner_id"] is not None or observed["steps"]):
+        return False
+
+    # The normalized REST audit proves terminal job and step states. Require
+    # exactly one skipped step for each dispatch stage, in workflow order.
+    steps = producer["observed"]["steps"]
+    collect = "Collect failed smoke scripts" if name == SMOKE_COLLECTOR else "Collect failed integration cases"
+    stages = [collect, "Upload recheck manifest", "Upload immutable producer metadata"]
+    dispatch = [step for step in steps if step["name"] in stages]
+    numbers = [step["number"] for step in steps]
+    return (numbers == sorted(set(numbers)) and [step["name"] for step in dispatch] == stages
+            and all(step["conclusion"] == "skipped" for step in dispatch)
+            and any(step["conclusion"] == "failure" and step["number"] < dispatch[0]["number"]
+                    for step in steps))
 
 
 def validate_graph(index, manifests, collector_kind="integration"):
@@ -929,7 +955,7 @@ def validate_graph(index, manifests, collector_kind="integration"):
         if label.startswith(prefixes):
             require(job["job_id"] in bound_jobs
                     or job["conclusion"] == "skipped"
-                    and unused_matrix_placeholder(label, index, job["producer_attempt"], empty_jobs),
+                    and unused_matrix_placeholder(label, index, job, empty_jobs, bound_jobs),
                     "missing historical producer")
     for doc in docs:
         if doc["canonical"].startswith(("smoke-results-", "smoke-recheck-results-")):
