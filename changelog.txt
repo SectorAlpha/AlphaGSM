@@ -7,6 +7,7 @@ Historical detail lives in git history. Keep this file focused on release-facing
  high-level milestones.
 
 2027-01-02
+- CI: accept runner step starts before REST job scheduling timestamps while retaining attempt boundaries, complete execution proof and exact inherited producer identities.
 - CI diagnostics: retain bounded Empyrion failure metadata before lifecycle stop and temporary-install cleanup.
 - CI: preserve verified rerun results when an earlier collector failed before dispatching any rechecks.
 - CI: fetch GitHub Actions jobs in pages of 30 and reject incomplete or changing inventories.

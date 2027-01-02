@@ -463,9 +463,8 @@ def normalize_jobs(run_id, head, attempt, attempts, observations):
                         and all(step["status"] == "completed" and step["conclusion"] is not None
                                 and step["started_at"] is not None and step["completed_at"] is not None
                                 for step in row["steps"]), "incomplete REST execution proof")
-                require(all(started <= rest_timestamp(step["started_at"])
-                            <= rest_timestamp(step["completed_at"]) <= completed for step in row["steps"]),
-                        "step interval outside REST execution")
+                require(all(rest_timestamp(step["started_at"]) <= rest_timestamp(step["completed_at"])
+                            <= completed for step in row["steps"]), "step interval outside REST execution")
             matches = [job for job in jobs if job["producer_attempt"] < number
                        and all(job["observed"][key] == row[key] for key in EXECUTION_OBSERVATION)]
             if started is not None and started < boundary:
@@ -480,6 +479,12 @@ def normalize_jobs(run_id, head, attempt, attempts, observations):
                                 "producer_attempt": prior["producer_attempt"]})
                 continue
             require(started != boundary or not matches, "ambiguous execution at attempt boundary")
+            # Runner step clocks can precede REST job scheduling timestamps.
+            # Exact aliases already inherit a previously validated producer;
+            # fresh execution steps must begin within their own attempt.
+            if row["conclusion"] in ("success", "failure"):
+                require(all(boundary <= rest_timestamp(step["started_at"]) for step in row["steps"]),
+                        "step interval outside REST execution")
             require(started is None or started >= created, "execution predates its creation")
             require(completed is None or started is not None and completed >= started,
                     "invalid REST execution interval")
