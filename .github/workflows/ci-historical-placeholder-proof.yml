@@ -6,30 +6,34 @@ on:
 permissions:
   contents: read
 jobs:
-  placeholder-contract:
+  recovery-contract:
     runs-on: ubuntu-22.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     env:
       PYTHONPATH: .:src
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: ce6d77b6445a452a7b86d837ab1e3b83a00802e7
+          ref: c2478ea49ef1e5ef917f5d951ec33355d67004b1
           persist-credentials: false
-      - name: Assert exact tests-only source
+      - name: Assert exact source
         shell: bash
-        run: test "$(git rev-parse HEAD)" = "ce6d77b6445a452a7b86d837ab1e3b83a00802e7"
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        run: test "$(git rev-parse HEAD)" = "c2478ea49ef1e5ef917f5d951ec33355d67004b1"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: "3.10"
-      - name: Install declared dependencies
+      - name: Install declared project dependencies
         run: python -m pip install -r requirements.txt
-      - name: Exercise undispatched matrix history regressions
-        run: python -m pytest -q tests/unit_tests/test_ci_pre_dispatch_placeholder.py --junitxml=historical-placeholder-proof.xml
-      - name: Preserve synthetic contract result
+      - name: Exercise recovery contract regressions
+        run: python -m pytest -q tests/unit_tests/test_ci_pre_dispatch_placeholder.py tests/unit_tests/test_ci_inventory_pagination.py tests/unit_tests/test_ci_raw_download.py tests/unit_tests/test_ci_large_junit.py tests/unit_tests/test_campaign_build_metadata.py tests/unit_tests/test_campaign_query_boundary.py tests/unit_tests/test_campaign_workshop_revision.py tests/unit_tests/test_ns2_campaign_probe_metadata.py tests/unit_tests/test_ns2_campaign_wiring.py tests/unit_tests/test_campaign_target_artifact_publication.py tests/unit_tests/test_ns2_campaign_failure_retention.py tests/unit_tests/test_campaign_native_identity_rejection.py tests/unit_tests/test_campaign_docker_producer_contract.py tests/unit_tests/test_smoke_recheck_collection.py tests/unit_tests/test_smoke_recheck_evidence.py tests/unit_tests/test_smoke_recheck_consumers.py tests/unit_tests/test_smoke_recheck_workflow.py tests/unit_tests/test_smoke_failure_propagation.py tests/unit_tests/test_smoke_observed_callers.py tests/unit_tests/test_ci_execution_provenance.py tests/unit_tests/test_ci_execution_ledger.py tests/unit_tests/test_ci_recovery_evidence.py tests/unit_tests/test_ci_summary.py tests/unit_tests/test_ci_game_failure_issues.py tests/unit_tests/test_integration_recheck_collection.py tests/unit_tests/test_ci_artifact_upload.py tests/unit_tests/test_ci_workshop_workflow.py tests/unit_tests/test_ci_workshop_runner.py tests/unit_tests/test_smoke_scripts_static.py tests/unit_tests/test_smoke_steamcmd_helpers.py tests/unit_tests/test_ci_inherited_job_identity.py tests/unit_tests/test_ci_inherited_job_audit.py tests/unit_tests/test_ci_job_execution_proof.py tests/unit_tests/test_ci_job_execution_windows.py tests/unit_tests/test_ci_game_test_routing.py tests/unit_tests/test_ss14_dotnet_ci.py --junitxml=recovery-proof.xml
+      - name: Full source unit suite
+        run: python -m pytest tests/unit_tests -n auto -m 'not native_windows' -q
+      - name: Source lint
+        run: bash lint.sh
+      - name: Preserve synthetic proof
         if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: historical-placeholder-contract-${{ github.run_id }}-${{ github.run_attempt }}
-          path: historical-placeholder-proof.xml
+          name: ci-recovery-proof-${{ github.run_id }}-${{ github.run_attempt }}
+          path: recovery-proof.xml
           if-no-files-found: error
