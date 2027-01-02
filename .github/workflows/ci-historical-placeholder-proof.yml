@@ -14,11 +14,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 116e7578e0243b1816fb07da99b38495de213a54
+          ref: ce6d77b6445a452a7b86d837ab1e3b83a00802e7
           persist-credentials: false
       - name: Assert exact tests-only source
         shell: bash
-        run: test "$(git rev-parse HEAD)" = "116e7578e0243b1816fb07da99b38495de213a54"
+        run: test "$(git rev-parse HEAD)" = "ce6d77b6445a452a7b86d837ab1e3b83a00802e7"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: "3.10"
