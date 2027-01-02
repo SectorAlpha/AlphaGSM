@@ -150,6 +150,10 @@ class PublicationWorkflowContract(unittest.TestCase):
         manifest = next(step for step in campaign if step.get('id') == 'publication_manifest')
         self.assertIn("steps.publication_recheck.outcome == 'success'", str(manifest.get('if', '')))
         self.assertIn("steps.publication_recheck.outcome == 'success'", str(self.upload(document).get('if', '')))
+        self.assertEqual(str(self.upload(document).get('if', '')).strip(),
+                         "always() && steps.publication_recheck.outcome == 'success' "
+                         "&& steps.publication_manifest.outcome == 'success'",
+                         'manifest rejection must block upload, including rejected oversized fixed files')
 
 
 class PublicationInventoryContract(unittest.TestCase):
@@ -190,6 +194,28 @@ class PublicationInventoryContract(unittest.TestCase):
             expected = inventory(root, [FIXED[0]], mode='proof')
             self.assertEqual(subject.build_manifest(root, mode='proof', helper_outcome='success'), expected)
             self.assertIs(subject.verify_publication(root, expected), True)
+            # These paths are outside all six upload patterns and must remain ignored.
+            synthetic_file(root, 'doctor-private.json')
+            synthetic_file(root, 'private-metadata/private.json')
+            self.assertEqual(subject.build_manifest(root, mode='proof', helper_outcome='success'), expected)
+
+    def test_proof_mode_rejects_execute_only_fixed_file_selected_by_upload(self):
+        subject = self.subject()
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            synthetic_file(root, 'source-proof.json')
+            synthetic_file(root, 'outcome.json')
+            with self.assertRaises(ValueError):
+                subject.build_manifest(root, mode='proof', helper_outcome='success')
+
+    def test_proof_mode_rejects_validated_jsonl_selected_by_upload(self):
+        subject = self.subject()
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            synthetic_file(root, 'source-proof.json')
+            synthetic_file(root, 'validated/one.campaign.jsonl')
+            with self.assertRaises(ValueError):
+                subject.build_manifest(root, mode='proof', helper_outcome='success')
 
     def test_successful_execute_cannot_build_manifest_from_source_proof_only(self):
         subject = self.subject()
