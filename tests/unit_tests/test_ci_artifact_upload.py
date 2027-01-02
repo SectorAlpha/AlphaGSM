@@ -111,8 +111,12 @@ def test_history_downloads_are_separate_from_raw_reports_and_keep_pattern_layout
             if key != "report":
                 assert "issues" not in job["permissions"]
             downloads = [step for step in job["steps"] if step.get("uses", "").startswith("actions/download-artifact@")]
-            raw, = [step for step in downloads if "-results-" in step["with"].get("pattern", "")]
-            assert raw["uses"].endswith("@d3f86a106a0bac45b974a628896c90dbdf5c8093")
+            raw, = [step for step in job["steps"] if "-results-" in step.get("with", {}).get("pattern", "")]
+            assert raw["uses"] == "./.github/actions/download-raw-artifacts"
+            action = yaml.load(Path(raw["uses"], "action.yml").read_text(), Loader=yaml.BaseLoader)
+            sdk, = [step for step in action["runs"]["steps"] if "uses" in step]
+            assert sdk["uses"] == "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333"
+            assert sdk["with"]["merge-multiple"] == "false"
             assert raw["with"]["merge-multiple"] == "false"
             assert raw["with"]["path"] != "artifacts"
             metadata = [step for step in downloads if step["with"].get("pattern", "").startswith("ci-meta-")]

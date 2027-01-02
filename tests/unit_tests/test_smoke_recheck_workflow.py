@@ -138,7 +138,7 @@ def test_existing_native_platform_and_required_coverage_remain_independent(jobs)
 
 
 def test_existing_three_raw_download_exceptions_and_one_new_smoke_consumer_remain_pinned(jobs):
-    pinned = "actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093"
+    pinned = "./.github/actions/download-raw-artifacts"
     assert "collect-smoke-rechecks" in jobs, "new smoke collector needs one reviewed raw-layout exception"
     expected = {"collect-integration-rechecks": "integration-results-*",
                 "collect-smoke-rechecks": "smoke-results-*", "summarize-tests": "*-results-*"}
@@ -151,6 +151,10 @@ def test_existing_three_raw_download_exceptions_and_one_new_smoke_consumer_remai
     unit = (REPO_ROOT / ".github/workflows/unittest.yaml").read_text()
     reporter = (REPO_ROOT / ".github/workflows/game-failure-issues.yml").read_text()
     assert unit.count(pinned) == 3 and reporter.count(pinned) == 1
+    action = yaml.load((REPO_ROOT / pinned / "action.yml").read_text(), Loader=yaml.BaseLoader)
+    sdk, = [step for step in action["runs"]["steps"] if "uses" in step]
+    assert sdk["uses"] == "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333"
+    assert sdk["with"]["merge-multiple"] == "false"
 
 
 def test_reporter_workflow_reads_smoke_manifest_from_same_source_run():
