@@ -133,6 +133,9 @@ def build_manifest(root, *, mode, helper_outcome):
     if mode not in ('proof', 'execute') or helper_outcome not in OUTCOMES:
         _reject()
     root = _root(root)
+    if mode == 'proof' and (any(os.path.lexists(root / name) for name in FIXED[1:])
+                            or next(root.glob('validated/*.jsonl'), None) is not None):
+        _reject()
     names = []
     for name in (FIXED if mode == 'execute' else FIXED[:1]):
         try:

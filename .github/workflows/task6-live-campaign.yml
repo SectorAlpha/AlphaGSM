@@ -10,7 +10,7 @@ permissions:
   packages: read
 
 env:
-  TASK6_PUBLICATION_SHA256: '440d50c4316e45640490459172e1f9e40cab43a1335c63355e8393eddc600931'
+  TASK6_PUBLICATION_SHA256: '4fae35e37a153262e2605df1144a47e3ddaae7d6ace5d59defe23139e3608d4a'
 
 jobs:
   prepare:
@@ -195,7 +195,7 @@ jobs:
             --mode "$TASK6_MODE" --helper-outcome '${{ steps.case.outcome }}' \
             --github-output "$GITHUB_OUTPUT"
       - name: Upload only controller-fixed and source-validated metadata
-        if: always() && steps.publication_recheck.outcome == 'success'
+        if: always() && steps.publication_recheck.outcome == 'success' && steps.publication_manifest.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: task6-metadata-${{ github.run_id }}-attempt1-${{ needs.prepare.outputs.game }}
