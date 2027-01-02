@@ -49,11 +49,11 @@ def inventory(ledger, evidence):
         match = re.fullmatch(r"/attempts/([0-9]+)", path)
         if match:
             return deepcopy(evidence["attempts"][match[1]]["run"])
-        match = re.fullmatch(r"/attempts/([0-9]+)/jobs\?per_page=100&page=([0-9]+)", path)
+        match = re.fullmatch(r"/attempts/([0-9]+)/jobs\?per_page=30&page=([0-9]+)", path)
         if match:
             rows = evidence["attempts"][match[1]]["jobs"]
-            start = (int(match[2]) - 1) * 100
-            return {"total_count": len(rows), "jobs": deepcopy(rows[start:start + 100])}
+            start = (int(match[2]) - 1) * 30
+            return {"total_count": len(rows), "jobs": deepcopy(rows[start:start + 30])}
         assert path == "/artifacts?per_page=100&page=1", path
         return {"total_count": len(evidence["artifacts"]), "artifacts": deepcopy(evidence["artifacts"])}
 
