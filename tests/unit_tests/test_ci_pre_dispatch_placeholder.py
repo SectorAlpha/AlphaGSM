@@ -31,12 +31,39 @@ def integration_graph(root, dispatch):
     return routing, (root / "ci-routing.json", root / "ci-rechecks.json"), index
 
 
+def empty_manifest(index, path, *, flag="false"):
+    doc = integration.by_name(index, path.stem + "-manifest")
+    smoke.write_manifest(path, dict(smoke.outputs(), has_rechecks=flag))
+    doc["manifest_text"] = path.read_text()
+    doc["files"] = {path.name: ledger.digest(path.read_bytes())}
+
+
+def remove_retry(root, index):
+    retry, = [doc for doc in index["producers"] if ledger.RETRY.fullmatch(doc["canonical"])]
+    index["producers"].remove(retry)
+    index["jobs"] = [job for job in index["jobs"] if job["job_id"] != retry["job_id"]]
+    folder = root / retry["canonical"]
+    for name in retry["files"]:
+        (folder / name).unlink()
+    folder.rmdir()
+
+
 def recovery(root, kind, *, placeholder=True, dispatch=True):
     if kind == "smoke":
         routing, _, paths, index = smoke.indexed_recovery(root)
+        if not dispatch:
+            remove_retry(root, index)
+            empty_manifest(index, paths[-1])
+            original = integration.by_name(index, smoke.SOURCE)
+            report = smoke.report(root, text=f"PASSED: {smoke.SCRIPT}\n") / "smoke-results.txt"
+            checksum = ledger.digest(report.read_bytes())
+            original["files"][report.name] = checksum
+            row, = original["executions"]
+            row.update(raw_exit=0, outcome="passed", smoke_failure=None,
+                       report_sha256=checksum, original_report_sha256=checksum)
     else:
         routing, paths, index = integration_graph(root, dispatch)
-    # The second collector sees the original failed shard and inherited builds.
+    # The second collector sees the original shard and inherited builds.
     # The workflow dispatches automatically, but a cross-attempt retry has role manual.
     index["attempt"] = 2
     collector = f"collect-{kind}-rechecks"
@@ -165,7 +192,49 @@ def test_unproven_nonexecution_cannot_authorize_recovery(tmp_path, kind, damage)
         histories(index, args)
 
 
-def test_later_empty_selection_does_not_explain_failed_collector(tmp_path):
-    index, args = recovery(tmp_path, "integration", dispatch=False)
-    with pytest.raises(ValueError, match="missing historical producer"):
+@pytest.mark.parametrize("kind", ["smoke", "integration"])
+@pytest.mark.parametrize("placeholder", [False, True], ids=["control", "scheduler-record"])
+def test_verified_empty_selection_adds_no_retry_or_recovery(tmp_path, kind, placeholder):
+    index, args = recovery(tmp_path, kind, placeholder=placeholder, dispatch=False)
+    records = histories(index, args)
+    key = (smoke.SOURCE, smoke.SCRIPT) if kind == "smoke" else (integration.SOURCE, integration.CASE)
+    assert key in records
+    assert all(record["classification"] == "first-pass" and record["execution_count"] == 1
+               and record["executions"][0]["role"] == "initial" for record in records.values())
+    if placeholder:
+        control = deepcopy(index)
+        control["jobs"] = [job for job in control["jobs"] if job["job_id"] != 8001]
+        control["job_attempts"][0]["job_count"] -= 1
+        assert histories(control, args) == records
+
+
+@pytest.mark.parametrize("kind", ["smoke", "integration"])
+@pytest.mark.parametrize(("damage", "reason"), [
+    ("forged-empty", "Recheck matrix does not match original failures"),
+    ("inconsistent-flag", "Recheck matrix and selection flag disagree"),
+    ("missing-later-collector", "missing, duplicate or superseded producer"),
+    ("failed-later-collector", "required producer failed"),
+    ("missing-later-manifest", "missing required fixed producer"),
+])
+def test_pre_dispatch_skip_still_requires_verified_later_selection(tmp_path, kind, damage, reason):
+    index, args = recovery(tmp_path, kind, dispatch=damage == "forged-empty")
+    later = next(job for job in index["jobs"] if job["producer_attempt"] == 2
+                 and job["name"] == f"collect-{kind}-rechecks")
+    if damage == "forged-empty":
+        # Remove every trace of a retry, retaining the original eligible failure.
+        remove_retry(tmp_path, index)
+        index["job_attempts"][1]["job_count"] -= 1
+        empty_manifest(index, args[-1])
+    elif damage == "inconsistent-flag":
+        empty_manifest(index, args[-1], flag="true")
+    elif damage == "missing-later-collector":
+        index["jobs"].remove(later)
+        index["job_attempts"][1]["job_count"] -= 1
+    elif damage == "failed-later-collector":
+        later["conclusion"] = later["observed"]["conclusion"] = "failure"
+        later["observed"]["steps"][0]["conclusion"] = "failure"
+    else:
+        index["producers"] = [doc for doc in index["producers"] if doc["job_id"] != later["job_id"]]
+    index["selected"] = ledger.producer_references(index["producers"])
+    with pytest.raises(ValueError, match=reason):
         histories(index, args)
