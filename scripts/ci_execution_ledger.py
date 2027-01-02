@@ -519,12 +519,24 @@ def fetch_inventory(run_id, get):
     require(run["id"] == run_id and SHA.fullmatch(run["head_sha"]), "wrong source run")
 
     def pages(endpoint, field):
+        # Job responses include every step. Smaller pages avoid gateway errors
+        # on large reruns without shrinking the 10,000-record endpoint budget.
+        size = 30 if field == "jobs" else 100
+        limit = 10_000
+        max_pages = (limit + size - 1) // size
+        expected = None
         result = []
-        for page in range(1, 101):
-            data = get(f"/{endpoint}?per_page=100&page={page}")
+        for page in range(1, max_pages + 1):
+            data = get(f"/{endpoint}?per_page={size}&page={page}")
+            require(isinstance(data, dict) and isinstance(data.get(field), list)
+                    and len(data[field]) <= size, "invalid REST page")
+            total = data.get("total_count")
+            require(type(total) is int and 0 <= total <= limit, "invalid REST inventory count")
+            if expected is None:
+                expected = total
+            require(total == expected and len(result) + len(data[field]) <= expected, "changing REST inventory")
             result.extend(data[field])
-            if len(result) >= data["total_count"]:
-                require(len(result) == data["total_count"], "changing REST inventory")
+            if len(result) == expected:
                 return result
             require(data[field], "incomplete REST inventory")
         raise ValueError("REST page budget exceeded")
