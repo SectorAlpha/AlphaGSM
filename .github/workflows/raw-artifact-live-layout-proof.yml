@@ -1,0 +1,384 @@
+name: Raw Artifact Live Layout Proof
+
+on:
+  push:
+    branches:
+      - codex/merge-verifier-20261230
+    paths:
+      - .github/workflows/raw-artifact-live-layout-proof.yml
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  PROOF_CANDIDATE: 9589e5af8a61270fbceac50e6d5e0b49ab488d5d
+  PROOF_CANDIDATE_TREE: 2daec193690d61987a9c2caafb9631daaf812cca
+  PROOF_WORKFLOW_SHA: ${{ github.workflow_sha }}
+  PYTHONDONTWRITEBYTECODE: "1"
+  RAW_LAYOUT_PROOF_VALIDATOR: |
+    import fnmatch
+    import hashlib
+    import json
+    import os
+    from pathlib import Path
+    import re
+    import stat
+    import subprocess
+    import sys
+
+    CANDIDATE = "9589e5af8a61270fbceac50e6d5e0b49ab488d5d"
+    TREE = "2daec193690d61987a9c2caafb9631daaf812cca"
+    INVENTORY = Path("ci-inventory.json")
+    PLAN = Path(".raw-layout-proof-plan.json")
+    OUTPUT = Path("proof-output")
+    RAW = Path("raw-artifacts")
+    COMPONENT = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,254}")
+    PHYSICAL = re.compile(r"(?P<canonical>.+)-r(?P<run>[0-9]+)-a(?P<attempt>[0-9]+)-[a-f0-9]{32}")
+    MISSING_IDS = {18428954033, 18428594918, 18428794941, 18428514200, 18428838608, 18429138860}
+
+    def require(condition, message):
+        if not condition:
+            raise ValueError(message)
+
+    def unique(pairs):
+        value = dict(pairs)
+        require(len(value) == len(pairs), "duplicate JSON key")
+        return value
+
+    def invalid_constant(_value):
+        raise ValueError("invalid JSON number")
+
+    def metadata(path, limit):
+        require(stat.S_ISREG(path.lstat().st_mode), "metadata is not a normal file")
+        with path.open("rb") as handle:
+            data = handle.read(limit + 1)
+        require(len(data) <= limit, "metadata exceeds its existing budget")
+        value = json.loads(data, object_pairs_hook=unique, parse_constant=invalid_constant)
+        return value, hashlib.sha256(data).hexdigest()
+
+    def write_json(path, value):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("x", encoding="utf-8") as handle:
+            json.dump(value, handle, sort_keys=True, indent=2, allow_nan=False)
+            handle.write("\n")
+
+    def checkout_identity():
+        require(os.environ.get("GITHUB_EVENT_NAME") == "push", "proof is push-only")
+        require(os.environ.get("GITHUB_REF") == "refs/heads/codex/merge-verifier-20261230", "wrong proof branch")
+        require(os.environ.get("GITHUB_RUN_ATTEMPT") == "1", "proof must use attempt 1")
+        head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+        tree = subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], text=True).strip()
+        require(head == CANDIDATE and tree == TREE, "candidate checkout identity changed")
+        require(os.environ["PROOF_CANDIDATE"] == CANDIDATE and os.environ["PROOF_CANDIDATE_TREE"] == TREE,
+                "candidate environment identity changed")
+        workflow = os.environ["PROOF_WORKFLOW_SHA"]
+        trigger = os.environ["GITHUB_SHA"]
+        require(re.fullmatch(r"[a-f0-9]{40}", workflow) and re.fullmatch(r"[a-f0-9]{40}", trigger),
+                "missing workflow source identity")
+        return {"candidate_sha": head, "candidate_tree": tree, "workflow_sha": workflow,
+                "triggering_helper_sha": trigger, "proof_run_id": int(os.environ["GITHUB_RUN_ID"]),
+                "proof_attempt": 1, "proof_job": os.environ["GITHUB_JOB"]}
+
+    def inventory_selection():
+        mode = os.environ["PROOF_MODE"]
+        require(mode in ("bulk", "singleton", "history"), "unknown proof mode")
+        run_id = 53159768359 if mode == "history" else 53209106452
+        require(os.environ["SOURCE_RUN_ID"] == str(run_id), "wrong source run input")
+        document, checksum = metadata(INVENTORY, 64 * 1024 * 1024)
+        require(type(document.get("run_id")) is int and document["run_id"] == run_id,
+                "wrong frozen source run")
+        expected_attempt = 4 if mode == "history" else 1
+        require(type(document.get("attempt")) is int and document["attempt"] == expected_attempt,
+                "source attempt changed")
+        require(isinstance(document.get("run_head_sha"), str)
+                and re.fullmatch(r"[a-f0-9]{40}", document["run_head_sha"]), "invalid source head")
+        artifacts = document.get("artifacts")
+        require(isinstance(artifacts, list) and all(isinstance(item, dict) for item in artifacts),
+                "invalid frozen artifact inventory")
+        if mode != "history":
+            require(len(artifacts) == 591, "terminal source inventory count changed")
+        if mode == "singleton":
+            chosen = [item for item in artifacts if item.get("id") == 18428954033]
+            require(len(chosen) == 1 and isinstance(chosen[0].get("name"), str), "singleton ID is ambiguous or missing")
+            pattern = chosen[0]["name"]
+            require(COMPONENT.fullmatch(pattern) and pattern.startswith("smoke-results-"), "unsafe singleton name")
+        else:
+            pattern = "*-results-*" if mode == "history" else "smoke-results-*"
+        selected, names, ids = [], set(), set()
+        for item in artifacts:
+            name = item.get("name")
+            require(isinstance(name, str), "invalid artifact name")
+            if not fnmatch.fnmatchcase(name, pattern):
+                continue
+            number, source, digest = item.get("id"), item.get("workflow_run"), item.get("digest")
+            require(COMPONENT.fullmatch(name) and name not in names, "unsafe or duplicate selected name")
+            require(type(number) is int and number > 0 and number not in ids, "invalid or duplicate selected ID")
+            require(item.get("expired") is False and isinstance(source, dict)
+                    and type(source.get("id")) is int and source["id"] == run_id
+                    and source.get("head_sha") == document["run_head_sha"], "expired or foreign selected artifact")
+            require(isinstance(digest, str) and re.fullmatch(r"sha256:[a-f0-9]{64}", digest), "invalid archive digest")
+            match = PHYSICAL.fullmatch(name)
+            require(match is not None and int(match["run"]) == run_id
+                    and 1 <= int(match["attempt"]) <= expected_attempt
+                    and "-results-" in match["canonical"], "invalid physical result namespace")
+            names.add(name)
+            ids.add(number)
+            selected.append({"id": number, "name": name, "archive_digest": digest, "source_run_id": run_id,
+                             "expired": False, "canonical": match["canonical"],
+                             "producer_attempt": int(match["attempt"])})
+        selected.sort(key=lambda item: item["name"])
+        require(selected, "no physical reports selected")
+        if mode == "bulk":
+            require(len(selected) == 56 and MISSING_IDS <= ids, "bulk proof lost an original smoke artifact")
+            expected_batches = {(lane, number) for lane, count in (("standard", 40), ("heavy", 16))
+                                for number in range(1, count + 1)}
+            observed_batches = set()
+            for item in selected:
+                match = re.fullmatch(r"smoke-results-(standard|heavy)-batch-([0-9]+)-of-([0-9]+)", item["canonical"])
+                require(match is not None and item["producer_attempt"] == 1
+                        and int(match[3]) == (40 if match[1] == "standard" else 16), "unexpected bulk shard")
+                observed_batches.add((match[1], int(match[2])))
+            require(observed_batches == expected_batches, "bulk shard inventory changed")
+        if mode == "singleton":
+            require(len(selected) == 1 and ids == {18428954033}, "singleton proof selected more than its exact ID")
+        groups = {}
+        for item in selected:
+            groups.setdefault(item["canonical"], []).append({"id": item["id"], "name": item["name"],
+                                                            "producer_attempt": item["producer_attempt"]})
+        if mode == "history":
+            require(any({1, 3} <= {version["producer_attempt"] for version in versions} for versions in groups.values()),
+                    "historical inventory lacks attempt-1 and attempt-3 versions of the same canonical report")
+        return {"mode": mode, "source_run_id": run_id, "source_attempt": expected_attempt,
+                "source_head_sha": document["run_head_sha"], "source_artifact_record_count": len(artifacts),
+                "inventory_sha256": checksum, "pattern": pattern, "selected": selected, "physical_versions": groups}
+
+    def hash_file(path):
+        before = path.lstat()
+        require(stat.S_ISREG(before.st_mode), "raw payload contains a link or non-regular file")
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+        checksum, length = hashlib.sha256(), 0
+        with os.fdopen(os.open(path, flags), "rb") as handle:
+            opened = os.fstat(handle.fileno())
+            require((opened.st_dev, opened.st_ino) == (before.st_dev, before.st_ino), "raw file changed before hashing")
+            remaining = opened.st_size
+            while remaining:
+                block = handle.read(min(1024 * 1024, remaining))
+                require(block, "raw file was shortened while hashing")
+                checksum.update(block)
+                length += len(block)
+                remaining -= len(block)
+            require(not handle.read(1), "raw file grew while hashing")
+            after = os.fstat(handle.fileno())
+            require((opened.st_dev, opened.st_ino, opened.st_size, opened.st_mtime_ns)
+                    == (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns), "raw file changed while hashing")
+        return {"name": path.name, "bytes": length, "sha256": checksum.hexdigest()}
+
+    def main():
+        operation, = sys.argv[1:]
+        identity = checkout_identity()
+        if operation == "checkout":
+            write_json(OUTPUT / "checkout.json", {"schema_version": 1, "checkout_verified": True, **identity,
+                                                  "scope": "checkout metadata only; no download or game outcome claim"})
+            return
+        if operation == "select":
+            selection = inventory_selection()
+            plan = {"schema_version": 1, "identity": identity, "selection": selection}
+            write_json(PLAN, plan)
+            with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as target:
+                target.write("pattern=" + selection["pattern"] + "\n")
+                target.write("count=" + str(len(selection["selected"])) + "\n")
+                target.write("plan_sha256=" + hashlib.sha256(PLAN.read_bytes()).hexdigest() + "\n")
+            return
+        require(operation == "verify", "unknown proof operation")
+        plan, checksum = metadata(PLAN, 4 * 1024 * 1024)
+        require(checksum == os.environ["EXPECTED_PLAN_SHA256"], "proof selection plan changed")
+        require(plan["identity"] == identity, "proof checkout or workflow identity changed")
+        selection = inventory_selection()
+        require(selection == plan["selection"], "frozen source inventory changed after selection")
+        require(stat.S_ISDIR(RAW.lstat().st_mode), "raw root is not a normal directory")
+        expected_names = {item["name"] for item in selection["selected"]}
+        require({path.name for path in RAW.iterdir()} == expected_names, "downloaded raw directory set is incomplete or extra")
+        downloaded, total_files, total_bytes = [], 0, 0
+        for item in selection["selected"]:
+            folder = RAW / item["name"]
+            require(stat.S_ISDIR(folder.lstat().st_mode), "raw artifact is not a normal directory")
+            paths = sorted(folder.iterdir(), key=lambda path: path.name)
+            require(paths and all(COMPONENT.fullmatch(path.name) for path in paths), "empty or unsafe raw payload")
+            files = [hash_file(path) for path in paths]
+            total_files += len(files)
+            total_bytes += sum(row["bytes"] for row in files)
+            downloaded.append(dict(item, files=files))
+        report = {"schema_version": 1, **identity, "layout_verified": True,
+                  "scope": "raw artifact transport/layout only; no game or recovery verdict",
+                  "source_run_id": selection["source_run_id"], "source_attempt": selection["source_attempt"],
+                  "source_head_sha": selection["source_head_sha"], "mode": selection["mode"],
+                  "source_artifact_record_count": selection["source_artifact_record_count"],
+                  "inventory_sha256": selection["inventory_sha256"], "selection_plan_sha256": checksum,
+                  "pattern": selection["pattern"], "downloaded_artifact_count": len(downloaded),
+                  "file_count": total_files, "total_file_bytes": total_bytes, "artifacts": downloaded,
+                  "physical_versions": selection["physical_versions"],
+                  "archive_digest_gate": "real candidate action with official SDK digest-mismatch:error succeeded",
+                  "file_hash_scope": "complete decompressed file bytes, hashed in at-most-1MiB reads",
+                  "raw_payloads_reuploaded": False, "game_executions_invoked": False,
+                  "game_outcomes_validated": False, "artifact_counts_are_game_execution_counts": False,
+                  "production_materialization_invoked": False, "recovery_credit_granted": False}
+        write_json(OUTPUT / "layout.json", report)
+        print(json.dumps({"mode": report["mode"], "layout_verified": True,
+                          "artifacts": len(downloaded), "files": total_files}, sort_keys=True))
+
+    main()
+
+jobs:
+  bulk-smoke:
+    name: Bulk smoke layout from terminal source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      SOURCE_RUN_ID: "53209106452"
+      PROOF_MODE: bulk
+    steps:
+      - name: Checkout exact approved candidate
+        uses: actions/checkout@v7
+        with:
+          ref: 9589e5af8a61270fbceac50e6d5e0b49ab488d5d
+          persist-credentials: false
+      - name: Set up Python 3.10
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.10"
+      - name: Assert candidate and workflow identities
+        shell: bash
+        run: python3 -c "$RAW_LAYOUT_PROOF_VALIDATOR" checkout
+      - name: Freeze complete source inventory with the real ledger
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: python3 scripts/ci_execution_ledger.py inventory --collector --smoke
+      - name: Freeze all 56 physical smoke names and IDs
+        id: select
+        shell: bash
+        run: python3 -c "$RAW_LAYOUT_PROOF_VALIDATOR" select
+      - name: Download through the real candidate action
+        uses: ./.github/actions/download-raw-artifacts
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.SOURCE_RUN_ID }}
+          inventory: ci-inventory.json
+          pattern: ${{ steps.select.outputs.pattern }}
+          path: raw-artifacts
+          merge-multiple: false
+      - name: Verify exact directories and hash complete files
+        env:
+          EXPECTED_PLAN_SHA256: ${{ steps.select.outputs.plan_sha256 }}
+        shell: bash
+        run: python3 -c "$RAW_LAYOUT_PROOF_VALIDATOR" verify
+      - name: Archive only safe proof JSON
+        if: always()
+        uses: ./.github/actions/upload-test-artifact
+        with:
+          name: raw-layout-proof-r${{ github.run_id }}-a${{ github.run_attempt }}-bulk
+          path: proof-output/*.json
+          if-no-files-found: error
+
+  singleton-smoke:
+    name: Actual singleton physical artifact layout
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      SOURCE_RUN_ID: "53209106452"
+      PROOF_MODE: singleton
+    steps:
+      - name: Checkout exact approved candidate
+        uses: actions/checkout@v7
+        with:
+          ref: 9589e5af8a61270fbceac50e6d5e0b49ab488d5d
+          persist-credentials: false
+      - name: Set up Python 3.10
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.10"
+      - name: Assert candidate and workflow identities
+        shell: bash
+        run: python3 -c "$RAW_LAYOUT_PROOF_VALIDATOR" checkout
+      - name: Freeze complete source inventory with the real ledger
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: python3 scripts/ci_execution_ledger.py inventory --collector --smoke
+      - name: Select the exact physical name by frozen artifact ID
+        id: select
+        shell: bash
+        run: python3 -c "$RAW_LAYOUT_PROOF_VALIDATOR" select
+      - name: Download through the real candidate action
+        uses: ./.github/actions/download-raw-artifacts
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.SOURCE_RUN_ID }}
+          inventory: ci-inventory.json
+          pattern: ${{ steps.select.outputs.pattern }}
+          path: raw-artifacts
+          merge-multiple: false
+      - name: Verify one exact folder and hash complete files
+        env:
+          EXPECTED_PLAN_SHA256: ${{ steps.select.outputs.plan_sha256 }}
+        shell: bash
+        run: python3 -c "$RAW_LAYOUT_PROOF_VALIDATOR" verify
+      - name: Archive only safe proof JSON
+        if: always()
+        uses: ./.github/actions/upload-test-artifact
+        with:
+          name: raw-layout-proof-r${{ github.run_id }}-a${{ github.run_attempt }}-singleton
+          path: proof-output/*.json
+          if-no-files-found: error
+
+  historical-versions:
+    name: All physical versions from partial-rerun source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      SOURCE_RUN_ID: "53159768359"
+      PROOF_MODE: history
+    steps:
+      - name: Checkout exact approved candidate
+        uses: actions/checkout@v7
+        with:
+          ref: 9589e5af8a61270fbceac50e6d5e0b49ab488d5d
+          persist-credentials: false
+      - name: Set up Python 3.10
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.10"
+      - name: Assert candidate and workflow identities
+        shell: bash
+        run: python3 -c "$RAW_LAYOUT_PROOF_VALIDATOR" checkout
+      - name: Freeze complete source inventory with the real ledger
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: python3 scripts/ci_execution_ledger.py inventory --collector --smoke
+      - name: Freeze every physical raw version across source attempts
+        id: select
+        shell: bash
+        run: python3 -c "$RAW_LAYOUT_PROOF_VALIDATOR" select
+      - name: Download through the real candidate action
+        uses: ./.github/actions/download-raw-artifacts
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.SOURCE_RUN_ID }}
+          inventory: ci-inventory.json
+          pattern: ${{ steps.select.outputs.pattern }}
+          path: raw-artifacts
+          merge-multiple: false
+      - name: Verify all versions and hash complete files
+        env:
+          EXPECTED_PLAN_SHA256: ${{ steps.select.outputs.plan_sha256 }}
+        shell: bash
+        run: python3 -c "$RAW_LAYOUT_PROOF_VALIDATOR" verify
+      - name: Archive only safe proof JSON
+        if: always()
+        uses: ./.github/actions/upload-test-artifact
+        with:
+          name: raw-layout-proof-r${{ github.run_id }}-a${{ github.run_attempt }}-history
+          path: proof-output/*.json
+          if-no-files-found: error
