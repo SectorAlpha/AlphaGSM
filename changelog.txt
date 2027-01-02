@@ -7,6 +7,7 @@ Historical detail lives in git history. Keep this file focused on release-facing
  high-level milestones.
 
 2027-01-02
+- CI diagnostics: retain bounded Empyrion failure metadata before lifecycle stop and temporary-install cleanup.
 - CI: preserve verified rerun results when an earlier collector failed before dispatching any rechecks.
 - CI: fetch GitHub Actions jobs in pages of 30 and reject incomplete or changing inventories.
 - CI: include the final artifact page and retain per-attempt report folders for single and multiple downloads.
