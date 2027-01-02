@@ -1,0 +1,455 @@
+name: Historical Recovery Metadata Replay
+
+on:
+  push:
+    branches:
+      - codex/merge-verifier-20261230
+    paths:
+      - .github/workflows/historical-recovery-replay-proof.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  SOURCE_RUN_ID: "53240298750"
+  CI_EXPECTED_RUN_ID: "53240298750"
+  PROOF_WORKFLOW_SHA: ${{ github.workflow_sha }}
+  PYTHONDONTWRITEBYTECODE: "1"
+  HISTORICAL_REPLAY_VALIDATOR: |
+    import ast
+    import contextlib
+    import hashlib
+    import json
+    import os
+    from pathlib import Path
+    import re
+    import stat
+    import subprocess
+    import sys
+
+    ROOT = Path.cwd().resolve()
+    OUTPUT = ROOT / "proof-output"
+    RUN = 53240298750
+    CODE_CANDIDATE = "c2478ea49ef1e5ef917f5d951ec33355d67004b1"
+    CODE_TREE = "7a4607040f67ae9fbf8e54524927504420d4258a"
+    CODE_SCRIPT_SHA256 = "b460a3fb95ad47f939cfef7cbe99c89c90661fc60716f5e0e91183a0da32e6a8"
+    HISTORICAL_HEAD = "ae68e608523859d6b852256db2930382553567e8"
+    HISTORICAL_TESTED_CHECKOUT = "e60418a89923155561ca3ef3ac43f3f3ef3fbfe0"
+    EXPECTED_ARTIFACTS = "e3184f149cffa99737bf85ababe9cab200870198ce8be9574c0cd27245c88fb2"
+    MODULES = ("ci_execution_ledger.py", "ci_recovery_evidence.py", "collect_integration_rechecks.py",
+               "collect_smoke_rechecks.py", "run_ci_workshop_tests.py")
+    ACTUAL_SECOND = {164914221555, 164914550729, 164916926177}
+
+    def require(value, message):
+        if not value:
+            raise ValueError(message)
+
+    def unique(pairs):
+        result = dict(pairs)
+        require(len(result) == len(pairs), "duplicate proof JSON field")
+        return result
+
+    def invalid_constant(_value):
+        raise ValueError("invalid JSON number")
+
+    def read_json(path, limit):
+        require(stat.S_ISREG(path.lstat().st_mode), "non-regular metadata input")
+        with path.open("rb") as handle:
+            data = handle.read(limit + 1)
+        require(len(data) <= limit, "metadata budget exceeded")
+        return json.loads(data, object_pairs_hook=unique, parse_constant=invalid_constant), hashlib.sha256(data).hexdigest()
+
+    def write_json(path, value, limit=1024 * 1024):
+        data = (json.dumps(value, sort_keys=True, indent=2, allow_nan=False) + "\n").encode()
+        require(len(data) <= limit, "safe output budget exceeded")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("xb") as handle:
+            handle.write(data)
+
+    def source_identity():
+        require(os.environ["SOURCE_RUN_ID"] == str(RUN) and os.environ["CI_EXPECTED_RUN_ID"] == str(RUN), "wrong historical run")
+        require(os.environ["GITHUB_REF"] == "refs/heads/codex/merge-verifier-20261230", "wrong helper branch")
+        require(os.environ["GITHUB_EVENT_NAME"] in ("push", "workflow_dispatch")
+                and os.environ["GITHUB_RUN_ATTEMPT"] == "1", "unintended proof invocation")
+        head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+        tree = subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], text=True).strip()
+        require(head == CODE_CANDIDATE and tree == CODE_TREE and head != HISTORICAL_HEAD, "candidate checkout changed")
+        hashes, labels = {}, set()
+        for name in MODULES:
+            relative = "scripts/" + name
+            path = ROOT / relative
+            require(stat.S_ISREG(path.lstat().st_mode), "linked source module")
+            with path.open("rb") as handle:
+                code = handle.read(2 * 1024 * 1024 + 1)
+            require(len(code) <= 2 * 1024 * 1024, "source module budget exceeded")
+            blob = hashlib.sha1(b"blob " + str(len(code)).encode() + b"\0" + code).hexdigest()
+            expected = subprocess.check_output(["git", "rev-parse", "HEAD:" + relative], text=True).strip()
+            require(blob == expected, "tracked source module bytes changed")
+            hashes[relative] = hashlib.sha256(code).hexdigest()
+            for node in ast.walk(ast.parse(code)):
+                if not isinstance(node, ast.Call):
+                    continue
+                name = node.func.id if isinstance(node.func, ast.Name) else None
+                argument = node.args[1] if name == "require" and len(node.args) >= 2 else (
+                    node.args[0] if name in ("ValueError", "TypeError", "RuntimeError") and node.args else None)
+                if isinstance(argument, ast.Constant) and isinstance(argument.value, str) and 0 < len(argument.value) <= 512:
+                    labels.add(argument.value)
+        require(hashes["scripts/ci_execution_ledger.py"] == CODE_SCRIPT_SHA256, "inventory script hash changed")
+        workflow, helper = os.environ["PROOF_WORKFLOW_SHA"], os.environ["GITHUB_SHA"]
+        require(re.fullmatch(r"[a-f0-9]{40}", workflow) and re.fullmatch(r"[a-f0-9]{40}", helper), "invalid workflow provenance")
+        identity = {"code_candidate_sha": head, "code_candidate_tree": tree,
+                    "historical_run_head_sha": HISTORICAL_HEAD, "historical_tested_checkout_sha": HISTORICAL_TESTED_CHECKOUT, "source_sha256": hashes,
+                    "workflow_sha": workflow, "helper_trigger_sha": helper,
+                    "proof_run_id": int(os.environ["GITHUB_RUN_ID"]), "proof_attempt": 1,
+                    "literal_guard_registry_sha256": hashlib.sha256(json.dumps(sorted(labels)).encode()).hexdigest()}
+        return identity, labels
+
+    def frozen_inputs():
+        document, checksum = read_json(ROOT / "ci-inventory.json", 64 * 1024 * 1024)
+        require(document.get("run_id") == RUN and document.get("run_head_sha") == HISTORICAL_HEAD
+                and type(document.get("attempt")) is int and document["attempt"] == 2, "historical source changed")
+        artifacts = document.get("artifacts")
+        require(isinstance(artifacts, list) and len(artifacts) == 606, "frozen artifact count changed")
+        ids, names, projection = set(), set(), []
+        for item in artifacts:
+            require(isinstance(item, dict), "invalid artifact metadata")
+            number, name, digest, source = item.get("id"), item.get("name"), item.get("digest"), item.get("workflow_run")
+            require(type(number) is int and number > 0 and number not in ids and isinstance(name, str)
+                    and 0 < len(name) <= 512 and name not in names, "invalid or duplicate artifact identity")
+            require(isinstance(digest, str) and re.fullmatch(r"sha256:[a-f0-9]{64}", digest)
+                    and item.get("expired") is False and isinstance(source, dict)
+                    and source.get("id") == RUN and source.get("head_sha") == HISTORICAL_HEAD, "foreign, expired, or unhashed artifact")
+            ids.add(number)
+            names.add(name)
+            projection.append({"id": number, "name": name, "digest": digest, "source_run_id": RUN})
+        rows = sorted((str(item["id"]), item["name"], item["digest"]) for item in artifacts)
+        fingerprint = hashlib.sha256(json.dumps(rows, separators=(",", ":"), ensure_ascii=True).encode()).hexdigest()
+        require(fingerprint == EXPECTED_ARTIFACTS, "frozen artifact identities changed")
+        require(sum("-results-" in name for name in names) == 198
+                and sum(name.startswith("ci-meta-") for name in names) == 201, "raw or producer namespace count changed")
+        attempts, jobs, aliases = document.get("job_attempts"), document.get("jobs"), document.get("job_aliases")
+        require(isinstance(attempts, list) and len(attempts) == 2
+                and all(item.get("run_attempt") == number and item.get("job_count") == 225
+                        for number, item in enumerate(attempts, 1)), "historical raw job counts changed")
+        require(isinstance(jobs, list) and len(jobs) == 228 and isinstance(aliases, list) and len(aliases) == 222,
+                "historical normalized audit counts changed")
+        require({item["job_id"] for item in jobs if item["producer_attempt"] == 2} == ACTUAL_SECOND,
+                "actual attempt-2 job set changed")
+        require(all(row.get("status") == "completed" for row in
+                    [item["observed"] for item in jobs] + [item["observed"] for item in aliases]), "historical jobs are not terminal")
+        return document, {"source_run_id": RUN, "source_attempt": 2, "source_head": HISTORICAL_HEAD,
+                          "artifact_record_count": 606, "artifact_identity_fingerprint": fingerprint,
+                          "inventory_sha256": checksum, "normalized_job_records": len(jobs), "alias_records": len(aliases),
+                          "raw_result_artifacts": 198, "producer_metadata_artifacts": 201}, projection
+
+    class DiscardOutput:
+        def write(self, text):
+            return len(text)
+        def flush(self):
+            return None
+
+    def safe_exception(error, labels):
+        category = type(error).__name__
+        if category not in {"ValueError", "TypeError", "KeyError", "AttributeError", "FileNotFoundError",
+                            "OSError", "PermissionError", "RecursionError", "JSONDecodeError", "ParseError"}:
+            category = "OTHER_EXCEPTION"
+        message = error.args[0] if error.args else None
+        label = message if isinstance(message, str) and len(message) <= 512 and message in labels else "NON_LITERAL_MESSAGE_WITHHELD"
+        frames, trace = [], error.__traceback__
+        while trace is not None and len(frames) < 32:
+            code = trace.tb_frame.f_code
+            filename = "INLINE_DIAGNOSTIC_HARNESS"
+            if code.co_filename != "<string>":
+                try:
+                    relative = str(Path(code.co_filename).resolve().relative_to(ROOT))
+                    filename = relative if re.fullmatch(r"[A-Za-z0-9_./-]{1,240}", relative) else "EXTERNAL_PYTHON_FRAME"
+                except (ValueError, OSError):
+                    filename = "EXTERNAL_PYTHON_FRAME"
+            function = code.co_name if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,99}", code.co_name) else "UNKNOWN_FUNCTION"
+            frames.append({"file": filename, "function": function, "line": trace.tb_lineno})
+            trace = trace.tb_next
+        return {"exception_category": category, "guard_label": label,
+                "guard_label_is_pinned_source_literal": label != "NON_LITERAL_MESSAGE_WITHHELD",
+                "stack": frames, "stack_truncated": trace is not None,
+                "exception_repr_or_nonliteral_message_saved": False, "source_lines_or_locals_saved": False}
+
+    EXPECTED_CASES = {
+        ("integration-results-heavy-batch-5-of-11",
+         "tests/integration_tests/test_empyrionserver.py::test_empyrionserver_lifecycle"): {
+            "name": "Empyrion", "original_job": "integration-test-heavy", "matrix": "batch-5-of-11",
+            "retry_job": "integration-flake-recheck", "attempts": [1, 1], "roles": ["initial", "recheck"],
+            "job_ids": [164875580936, 164909475453], "attempt_count": 1, "result_ids": [18443023524, 18447223177]},
+        ("smoke-results-heavy-batch-1-of-16", "tests/smoke_tests/run_arksurvivalascended.sh"): {
+            "name": "ASA", "original_job": "smoke-test-heavy", "matrix": "batch-1-of-16",
+            "retry_job": "smoke-flake-recheck", "attempts": [1, 2], "roles": ["initial", "manual"],
+            "job_ids": [164875509497, 164914550729], "attempt_count": 2, "result_ids": [18442384627, 18448020756]},
+    }
+
+    def file_hash(path):
+        require(stat.S_ISREG(path.lstat().st_mode), "non-regular hash input")
+        checksum, size = hashlib.sha256(), 0
+        with path.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(128 * 1024), b""):
+                checksum.update(chunk)
+                size += len(chunk)
+        return checksum.hexdigest(), size
+
+    def input_tree_hash():
+        rows = []
+        for name in ("raw-artifacts", "ci-metadata", "ci-producers"):
+            base = ROOT / name
+            require(stat.S_ISDIR(base.lstat().st_mode), "missing or linked input directory")
+            for directory, directories, filenames in os.walk(base, followlinks=False):
+                for entry in directories:
+                    require(stat.S_ISDIR((Path(directory) / entry).lstat().st_mode), "linked input directory")
+                for filename in filenames:
+                    path = Path(directory) / filename
+                    checksum, size = file_hash(path)
+                    rows.append([path.relative_to(ROOT).as_posix(), checksum, size])
+        rows.sort()
+        return {"file_count": len(rows), "total_bytes": sum(row[2] for row in rows),
+                "sha256": hashlib.sha256(json.dumps(rows, separators=(",", ":"), ensure_ascii=True).encode()).hexdigest()}
+
+    def project_recoveries(ledger, inventory, index, histories):
+        require(index["run_id"] == RUN and index["attempt"] == 2
+                and index["run_head_sha"] == HISTORICAL_HEAD, "wrong complete index provenance")
+        physical_rows = [row for doc in index["producers"] for row in doc["executions"]]
+        require(set(histories) == {(row["logical_source"], row["case"]) for row in physical_rows}
+                and sum(item["execution_count"] for item in histories.values()) == len(physical_rows),
+                "shared gate omitted complete-index executions")
+        recovered = {key for key, value in histories.items() if value["classification"] == "passed-after-retry"}
+        require(recovered == set(EXPECTED_CASES), "unexpected recovery classification set")
+        artifact_by_id = {item["id"]: item for item in inventory["artifacts"]}
+        projected = []
+        for key, expected in EXPECTED_CASES.items():
+            history = histories[key]
+            rows = history["executions"]
+            require(history["classification"] == "passed-after-retry" and history["verified"] is True
+                    and history["execution_count"] == 2 and len(rows) == 2
+                    and history["attempt_count"] == expected["attempt_count"], "wrong selected recovery counts")
+            require([row["role"] for row in rows] == expected["roles"]
+                    and [row["producer_attempt"] for row in rows] == expected["attempts"]
+                    and [row["job_id"] for row in rows] == expected["job_ids"]
+                    and [row["logical_job_key"] for row in rows] == [expected["original_job"], expected["retry_job"]]
+                    and [row["outcome"] for row in rows] == ["failed", "passed"], "wrong physical recovery executions")
+            first, second = rows
+            require(first["matrix_key"] == expected["matrix"] and second["matrix_key"] == ledger.retry_key(*key)
+                    and all(row["execution_id"] == ledger.execution_id(row) for row in rows)
+                    and first["original_execution_id"] is None
+                    and first["original_report_sha256"] == first["report_sha256"]
+                    and second["original_execution_id"] == first["execution_id"]
+                    and second["original_report_sha256"] == first["report_sha256"], "changed original execution references")
+            require(first["raw_exit"] > 0 and first["raw_exit"] != 77 and second["raw_exit"] == 0,
+                    "wrong selected raw exit evidence")
+            safe_rows = []
+            for position, row in enumerate(rows):
+                require((row["logical_source"], row["case"]) == key and row["run_id"] == RUN
+                        and row["run_head_sha"] == HISTORICAL_HEAD
+                        and row["tested_checkout_sha"] == HISTORICAL_TESTED_CHECKOUT
+                        and re.fullmatch(r"[a-f0-9]{40}", row["workflow_sha"]), "historical case source changed")
+                matches = [doc for doc in index["producers"]
+                           if any(item["execution_id"] == row["execution_id"] for item in doc["executions"])]
+                require(len(matches) == 1, "ambiguous selected physical producer")
+                producer, = matches
+                # The shared history view must exactly equal the immutable enriched
+                # producer row. No role, source, lineage or input is rewritten here.
+                original_rows = [item for item in producer["executions"] if item["execution_id"] == row["execution_id"]]
+                require(original_rows == [row] and producer["producer_attempt"] == row["producer_attempt"]
+                        and producer["job_id"] == row["job_id"] and producer["role"] == row["role"],
+                        "history changed immutable producer row")
+                for field in ("result_artifact", "metadata_artifact"):
+                    bound = producer[field]
+                    frozen = artifact_by_id.get(bound["id"])
+                    require(frozen is not None and all(bound[item] == frozen[item] for item in ("id", "name", "digest")),
+                            "selected producer artifact identity changed")
+                require(producer["result_artifact"]["id"] == expected["result_ids"][position],
+                        "selected frozen result artifact changed")
+                require(position != 0 or producer["canonical"] == key[0], "original source producer changed")
+                report = row["report_file"]
+                require(report in producer["files"] and Path(report).name == report, "invalid selected report filename")
+                checksum, size = file_hash(ROOT / "raw-artifacts" / producer["result_artifact"]["name"] / report)
+                require(checksum == producer["files"][report] == row["report_sha256"], "original report bytes changed")
+                safe_rows.append({field: row[field] for field in (
+                    "execution_id", "original_execution_id", "original_report_sha256", "report_sha256",
+                    "producer_attempt", "logical_job_key", "matrix_key", "job_id", "role", "outcome", "raw_exit",
+                    "run_head_sha", "tested_checkout_sha", "workflow_sha")})
+                safe_rows[-1].update(result_artifact={field: producer["result_artifact"][field] for field in ("id", "name", "digest")},
+                                     metadata_artifact={field: producer["metadata_artifact"][field] for field in ("id", "name", "digest")},
+                                     raw_report_bytes=size, producer_canonical=producer["canonical"])
+            projected.append({"name": expected["name"], "logical_source": key[0], "case": key[1],
+                              "classification": history["classification"], "verified": history["verified"],
+                              "execution_count": history["execution_count"], "attempt_count": history["attempt_count"],
+                              "executions": safe_rows})
+        counts = {}
+        for history in histories.values():
+            classification = history["classification"]
+            require(classification in {"first-pass", "skipped", "persistent-failure", "passed-after-retry"},
+                    "unknown history classification")
+            counts[classification] = counts.get(classification, 0) + 1
+        return {"history_count": len(histories), "physical_case_execution_count": sum(item["execution_count"] for item in histories.values()),
+                "classification_counts": counts, "classified_recoveries": len(recovered), "selected_histories": projected}
+
+    def main():
+        operation, = sys.argv[1:]
+        labels, phase, failure, result = set(), "source_identity", None, None
+        try:
+            with contextlib.redirect_stdout(DiscardOutput()), contextlib.redirect_stderr(DiscardOutput()):
+                identity, labels = source_identity()
+                if operation == "source":
+                    require(not (ROOT / "ci-inventory.json").exists() and not (ROOT / "artifacts").exists(), "stale proof workspace")
+                    write_json(OUTPUT / "source.json", {"schema_version": 1, "source_identity": identity,
+                                                        "scope": "fixed code checkpoint; historical evidence remains separate"})
+                    return 0
+                checkpoint, _ = read_json(OUTPUT / "source.json", 1024 * 1024)
+                require(checkpoint["source_identity"] == identity, "source changed since checkpoint")
+                phase = "frozen_inputs"
+                inventory, inputs, projection = frozen_inputs()
+                if operation == "freeze":
+                    write_json(OUTPUT / "acquisition.json", {"schema_version": 1, "source_identity": identity,
+                                                              "inputs": inputs, "scope": "API metadata only; no recovery verdict"})
+                    write_json(OUTPUT / "artifact-identities.json", {"schema_version": 1, "inputs": inputs,
+                                                                    "artifacts": sorted(projection, key=lambda item: item["id"])})
+                    return 0
+                require(operation == "replay", "unknown replay operation")
+                acquisition, _ = read_json(OUTPUT / "acquisition.json", 1024 * 1024)
+                require(acquisition["inputs"] == inputs, "inventory changed across artifact acquisition")
+                destination = ROOT / "artifacts"
+                require(not destination.exists() and not destination.is_symlink(), "stale materialize destination")
+                before = input_tree_hash()
+                phase = "import_ledger"
+                sys.path.insert(0, str(ROOT / "scripts"))
+                import ci_execution_ledger as ledger
+                phase = "read_documents"
+                documents = ledger.read_documents(ROOT / "ci-producers")
+                phase = "materialize"
+                # Production materialize requires a nonexistent destination for
+                # atomic promotion. Do not create or patch that directory.
+                index = ledger.materialize(inventory, documents, ROOT / "raw-artifacts", destination, ROOT / "ci-metadata")
+                checksum, index_bytes = file_hash(destination / "ci-index.json")
+                disk_index, _ = read_json(destination / "ci-index.json", 64 * 1024 * 1024)
+                require(disk_index == index, "complete promoted index changed")
+                phase = "histories"
+                routing_path = ROOT / "ci-metadata" / "ci-routing.json"
+                records = ledger.histories(destination, ledger.read_manifest(routing_path), routing_path,
+                                           ROOT / "ci-metadata" / "ci-rechecks.json",
+                                           ROOT / "ci-metadata" / "ci-smoke-rechecks.json")
+                phase = "selected_history_guards"
+                result = project_recoveries(ledger, inventory, index, records)
+                require(file_hash(destination / "ci-index.json") == (checksum, index_bytes), "history gate changed complete index")
+                require(input_tree_hash() == before, "replay changed original evidence inputs")
+                result.update(schema_version=1, outcome="HISTORICAL_REPLAY_VERIFIED", source_identity=identity, inputs=inputs,
+                              complete_index_sha256=checksum, complete_index_bytes=index_bytes,
+                              immutable_input_tree=before, new_game_executions=0,
+                              raw_bodies_uploaded=False, guard_patch_or_bypass_used=False,
+                              full_required_ci_pass_claimed=False,
+                              scope="new code replays unchanged historical evidence; no new game or required CI verdict")
+        except BaseException as error:
+            try:
+                failure = safe_exception(error, labels)
+            except BaseException:
+                failure = {"exception_category": "SAFE_CAPTURE_FAILED", "guard_label": "MESSAGE_WITHHELD",
+                           "guard_label_is_pinned_source_literal": False, "stack": [], "stack_truncated": True,
+                           "exception_repr_or_nonliteral_message_saved": False, "source_lines_or_locals_saved": False}
+        # Serialize outside the handler; never format original errors through
+        # Python implicit exception chaining, source snippets or arbitrary text.
+        if failure is not None:
+            write_json(OUTPUT / "replay.json", {"schema_version": 1, "outcome": "REPLAY_FAILED", "failure_phase": phase,
+                                               "new_game_executions": 0, "raw_bodies_uploaded": False, **failure})
+            print(json.dumps({"outcome": "REPLAY_FAILED", "failure_phase": phase,
+                              "exception_category": failure["exception_category"], "guard_label": failure["guard_label"]}))
+            return 1
+        write_json(OUTPUT / "replay.json", result)
+        print(json.dumps({"outcome": result["outcome"], "classified_recoveries": result["classified_recoveries"],
+                          "new_game_executions": 0}, sort_keys=True))
+        return 0
+
+    raise SystemExit(main())
+
+jobs:
+  replay-historical:
+    name: Validate unchanged historical evidence with fixed code
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout exact fixed code candidate
+        uses: actions/checkout@v7
+        with:
+          ref: c2478ea49ef1e5ef917f5d951ec33355d67004b1
+          persist-credentials: false
+      - name: Set up Python 3.10
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.10"
+      - name: Assert source and hash guard registry
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I -B -c "$HISTORICAL_REPLAY_VALIDATOR" source
+      - name: Inventory all historical producer attempts and immutable artifacts
+        id: inventory
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/ci_execution_ledger.py inventory
+      - name: Bind the exact terminal historical input set
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I -B -c "$HISTORICAL_REPLAY_VALIDATOR" freeze
+      - name: Download all test results through the real compatibility composite
+        uses: ./.github/actions/download-raw-artifacts
+        with:
+          run-id: ${{ env.SOURCE_RUN_ID }}
+          github-token: ${{ github.token }}
+          pattern: "*-results-*"
+          path: raw-artifacts
+          merge-multiple: false
+      - name: Download routing manifest
+        uses: actions/download-artifact@v8
+        with:
+          run-id: ${{ env.SOURCE_RUN_ID }}
+          github-token: ${{ github.token }}
+          name: ${{ steps.inventory.outputs.routing }}
+          path: ci-metadata
+      - name: Download recheck manifest
+        uses: actions/download-artifact@v8
+        with:
+          run-id: ${{ env.SOURCE_RUN_ID }}
+          github-token: ${{ github.token }}
+          name: ${{ steps.inventory.outputs.rechecks }}
+          path: ci-metadata
+      - name: Download smoke recheck manifest
+        uses: actions/download-artifact@v8
+        with:
+          run-id: ${{ env.SOURCE_RUN_ID }}
+          github-token: ${{ github.token }}
+          name: ${{ steps.inventory.outputs.smoke_rechecks }}
+          path: ci-metadata
+      - name: Download separate execution documents
+        uses: actions/download-artifact@v8
+        with:
+          run-id: ${{ env.SOURCE_RUN_ID }}
+          github-token: ${{ github.token }}
+          pattern: "ci-meta-*"
+          path: ci-producers
+          merge-multiple: false
+      - name: Call real materialize and shared histories on the complete index
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I -B -c "$HISTORICAL_REPLAY_VALIDATOR" replay
+      - name: Archive only safe metadata checkpoints and selected history projections
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: historical-recovery-replay-r${{ github.run_id }}-a${{ github.run_attempt }}
+          if-no-files-found: error
+          path: |
+            proof-output/source.json
+            proof-output/acquisition.json
+            proof-output/artifact-identities.json
+            proof-output/replay.json
