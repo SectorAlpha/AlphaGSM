@@ -9,6 +9,9 @@ permissions:
   contents: read
   packages: read
 
+env:
+  TASK6_PUBLICATION_SHA256: '440d50c4316e45640490459172e1f9e40cab43a1335c63355e8393eddc600931'
+
 jobs:
   prepare:
     runs-on: ubuntu-24.04
@@ -60,6 +63,8 @@ jobs:
     concurrency:
       group: task6-bounded-${{ needs.prepare.outputs.game }}
       cancel-in-progress: false
+    outputs:
+      publication_manifest: ${{ steps.publication_manifest.outputs.manifest }}
     container:
       image: ${{ needs.prepare.outputs.tool_image }}
       volumes:
@@ -79,6 +84,12 @@ jobs:
           path: source
           persist-credentials: false
           fetch-depth: 1
+      - id: artifact_paths
+        name: Capture container-native publication directory
+        shell: bash
+        run: |
+          artifact_dir="$RUNNER_TEMP/task6-output/artifact"
+          printf 'artifact_dir=%s\n' "$artifact_dir" >> "$GITHUB_OUTPUT"
       - name: Validate helper controls without a live testcase
         shell: bash
         run: |
@@ -104,7 +115,28 @@ jobs:
           mkdir -p "$RUNNER_TEMP/task6-work" "$RUNNER_TEMP/task6-output"
           chown gsmuser:gsmuser "$RUNNER_TEMP/task6-work" "$RUNNER_TEMP/task6-output"
           docker pull "$TASK6_GAME_IMAGE" >/dev/null 2>&1
-      - name: Prove metadata or execute one reserved case
+      - id: publication_guard
+        name: Check frozen publication code before a case
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import hashlib, os, re
+          from pathlib import Path
+          expected = os.environ['TASK6_PUBLICATION_SHA256']
+          path = Path(os.environ['GITHUB_WORKSPACE']) / 'controller/.github/task6/task6_publication.py'
+          try:
+              if path.is_symlink():
+                  raise SystemExit(2)
+              with path.open('rb') as source:
+                  data = source.read(65537)
+          except OSError:
+              raise SystemExit(2) from None
+          if (re.fullmatch('[a-f0-9]{64}', expected) is None or len(data) > 65536
+                  or hashlib.sha256(data).hexdigest() != expected):
+              raise SystemExit(2)
+          PY
+      - id: case
+        name: Prove metadata or execute one reserved case
         env:
           TASK6_JOB_CONTAINER_ID: ${{ job.container.id }}
         shell: bash
@@ -131,17 +163,91 @@ jobs:
               '${TASK6_MODE}' '$GITHUB_WORKSPACE/controller/.github/task6/trial.json' \
               '$GITHUB_WORKSPACE/source' '$RUNNER_TEMP/task6-output/artifact'
           "
-      - name: Upload only controller-fixed and source-validated metadata
+      - id: publication_recheck
+        name: Check frozen publication code before inventory and upload
         if: always()
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import hashlib, os, re
+          from pathlib import Path
+          expected = os.environ['TASK6_PUBLICATION_SHA256']
+          path = Path(os.environ['GITHUB_WORKSPACE']) / 'controller/.github/task6/task6_publication.py'
+          try:
+              if path.is_symlink():
+                  raise SystemExit(2)
+              with path.open('rb') as source:
+                  data = source.read(65537)
+          except OSError:
+              raise SystemExit(2) from None
+          if (re.fullmatch('[a-f0-9]{64}', expected) is None or len(data) > 65536
+                  or hashlib.sha256(data).hexdigest() != expected):
+              raise SystemExit(2)
+          PY
+      - id: publication_manifest
+        name: Inventory only allowlisted relative names and hashes
+        if: always() && steps.publication_recheck.outcome == 'success'
+        env:
+          TASK6_ARTIFACT_DIR: ${{ steps.artifact_paths.outputs.artifact_dir }}
+        shell: bash
+        run: |
+          python3 controller/.github/task6/task6_publication.py build "$TASK6_ARTIFACT_DIR" \
+            --mode "$TASK6_MODE" --helper-outcome '${{ steps.case.outcome }}' \
+            --github-output "$GITHUB_OUTPUT"
+      - name: Upload only controller-fixed and source-validated metadata
+        if: always() && steps.publication_recheck.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: task6-metadata-${{ github.run_id }}-attempt1-${{ needs.prepare.outputs.game }}
           overwrite: false
           if-no-files-found: error
           path: |
-            ${{ runner.temp }}/task6-output/artifact/source-proof.json
-            ${{ runner.temp }}/task6-output/artifact/invocation.json
-            ${{ runner.temp }}/task6-output/artifact/prestart.json
-            ${{ runner.temp }}/task6-output/artifact/pytest-phases.json
-            ${{ runner.temp }}/task6-output/artifact/outcome.json
-            ${{ runner.temp }}/task6-output/artifact/validated/*.jsonl
+            ${{ steps.artifact_paths.outputs.artifact_dir }}/source-proof.json
+            ${{ steps.artifact_paths.outputs.artifact_dir }}/invocation.json
+            ${{ steps.artifact_paths.outputs.artifact_dir }}/prestart.json
+            ${{ steps.artifact_paths.outputs.artifact_dir }}/pytest-phases.json
+            ${{ steps.artifact_paths.outputs.artifact_dir }}/outcome.json
+            ${{ steps.artifact_paths.outputs.artifact_dir }}/validated/*.jsonl
+
+  verify-publication:
+    needs: [prepare, campaign]
+    if: always() && needs.prepare.outputs.enabled == 'true' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          path: controller
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/download-artifact@v8
+        with:
+          name: task6-metadata-${{ github.run_id }}-attempt1-${{ needs.prepare.outputs.game }}
+          path: ${{ runner.temp }}/task6-publication-check
+      - id: publication_verify_guard
+        name: Check frozen publication code before downloaded-file verification
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import hashlib, os, re
+          from pathlib import Path
+          expected = os.environ['TASK6_PUBLICATION_SHA256']
+          path = Path(os.environ['GITHUB_WORKSPACE']) / 'controller/.github/task6/task6_publication.py'
+          try:
+              if path.is_symlink():
+                  raise SystemExit(2)
+              with path.open('rb') as source:
+                  data = source.read(65537)
+          except OSError:
+              raise SystemExit(2) from None
+          if (re.fullmatch('[a-f0-9]{64}', expected) is None or len(data) > 65536
+                  or hashlib.sha256(data).hexdigest() != expected):
+              raise SystemExit(2)
+          PY
+      - name: Verify exact independent publication inventory
+        env:
+          TASK6_PUBLICATION_MANIFEST: ${{ needs.campaign.outputs.publication_manifest }}
+        shell: bash
+        run: |
+          python3 controller/.github/task6/task6_publication.py verify "$RUNNER_TEMP/task6-publication-check" \
+            --manifest-env TASK6_PUBLICATION_MANIFEST
