@@ -1,0 +1,321 @@
+name: Materialize Guard Metadata Diagnostic
+
+on:
+  push:
+    branches:
+      - codex/merge-verifier-20261230
+    paths:
+      - .github/workflows/materialize-guard-diagnostic-proof.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  SOURCE_RUN_ID: "53240298750"
+  CI_EXPECTED_RUN_ID: "53240298750"
+  PROOF_WORKFLOW_SHA: ${{ github.workflow_sha }}
+  PYTHONDONTWRITEBYTECODE: "1"
+  MATERIALIZE_GUARD_VALIDATOR: |
+    import ast
+    import contextlib
+    import hashlib
+    import json
+    import os
+    from pathlib import Path
+    import re
+    import stat
+    import subprocess
+    import sys
+
+    ROOT = Path.cwd().resolve()
+    OUTPUT = ROOT / "proof-output"
+    RUN = 53240298750
+    CANDIDATE = "ae68e608523859d6b852256db2930382553567e8"
+    TREE = "f88e8735bad10c675bc60162c244358a72709530"
+    SCRIPT_SHA256 = "aeb22bc2e316b04a7b53a4f153f2c9bdc878e8dc0f9d7d5db8b955dd0e5daa86"
+    EXPECTED_ARTIFACTS = "e3184f149cffa99737bf85ababe9cab200870198ce8be9574c0cd27245c88fb2"
+    MODULES = ("ci_execution_ledger.py", "ci_recovery_evidence.py", "collect_integration_rechecks.py",
+               "collect_smoke_rechecks.py", "run_ci_workshop_tests.py")
+    ACTUAL_SECOND = {164914221555, 164914550729, 164916926177}
+
+    def require(value, message):
+        if not value:
+            raise ValueError(message)
+
+    def unique(pairs):
+        result = dict(pairs)
+        require(len(result) == len(pairs), "duplicate proof JSON field")
+        return result
+
+    def invalid_constant(_value):
+        raise ValueError("invalid JSON number")
+
+    def read_json(path, limit):
+        require(stat.S_ISREG(path.lstat().st_mode), "non-regular metadata input")
+        with path.open("rb") as handle:
+            data = handle.read(limit + 1)
+        require(len(data) <= limit, "metadata budget exceeded")
+        return json.loads(data, object_pairs_hook=unique, parse_constant=invalid_constant), hashlib.sha256(data).hexdigest()
+
+    def write_json(path, value, limit=1024 * 1024):
+        data = (json.dumps(value, sort_keys=True, indent=2, allow_nan=False) + "\n").encode()
+        require(len(data) <= limit, "safe output budget exceeded")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("xb") as handle:
+            handle.write(data)
+
+    def source_identity():
+        require(os.environ["SOURCE_RUN_ID"] == str(RUN) and os.environ["CI_EXPECTED_RUN_ID"] == str(RUN), "wrong historical run")
+        require(os.environ["GITHUB_REF"] == "refs/heads/codex/merge-verifier-20261230", "wrong helper branch")
+        require(os.environ["GITHUB_EVENT_NAME"] in ("push", "workflow_dispatch")
+                and os.environ["GITHUB_RUN_ATTEMPT"] == "1", "unintended proof invocation")
+        head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+        tree = subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], text=True).strip()
+        require(head == CANDIDATE and tree == TREE, "candidate checkout changed")
+        hashes, labels = {}, set()
+        for name in MODULES:
+            relative = "scripts/" + name
+            path = ROOT / relative
+            require(stat.S_ISREG(path.lstat().st_mode), "linked source module")
+            with path.open("rb") as handle:
+                code = handle.read(2 * 1024 * 1024 + 1)
+            require(len(code) <= 2 * 1024 * 1024, "source module budget exceeded")
+            blob = hashlib.sha1(b"blob " + str(len(code)).encode() + b"\0" + code).hexdigest()
+            expected = subprocess.check_output(["git", "rev-parse", "HEAD:" + relative], text=True).strip()
+            require(blob == expected, "tracked source module bytes changed")
+            hashes[relative] = hashlib.sha256(code).hexdigest()
+            for node in ast.walk(ast.parse(code)):
+                if not isinstance(node, ast.Call):
+                    continue
+                name = node.func.id if isinstance(node.func, ast.Name) else None
+                argument = node.args[1] if name == "require" and len(node.args) >= 2 else (
+                    node.args[0] if name in ("ValueError", "TypeError", "RuntimeError") and node.args else None)
+                if isinstance(argument, ast.Constant) and isinstance(argument.value, str) and 0 < len(argument.value) <= 512:
+                    labels.add(argument.value)
+        require(hashes["scripts/ci_execution_ledger.py"] == SCRIPT_SHA256, "inventory script hash changed")
+        workflow, helper = os.environ["PROOF_WORKFLOW_SHA"], os.environ["GITHUB_SHA"]
+        require(re.fullmatch(r"[a-f0-9]{40}", workflow) and re.fullmatch(r"[a-f0-9]{40}", helper), "invalid workflow provenance")
+        identity = {"candidate_sha": head, "candidate_tree": tree, "source_sha256": hashes,
+                    "workflow_sha": workflow, "helper_trigger_sha": helper,
+                    "proof_run_id": int(os.environ["GITHUB_RUN_ID"]), "proof_attempt": 1,
+                    "literal_guard_registry_sha256": hashlib.sha256(json.dumps(sorted(labels)).encode()).hexdigest()}
+        return identity, labels
+
+    def frozen_inputs():
+        document, checksum = read_json(ROOT / "ci-inventory.json", 64 * 1024 * 1024)
+        require(document.get("run_id") == RUN and document.get("run_head_sha") == CANDIDATE
+                and type(document.get("attempt")) is int and document["attempt"] == 2, "historical source changed")
+        artifacts = document.get("artifacts")
+        require(isinstance(artifacts, list) and len(artifacts) == 606, "frozen artifact count changed")
+        ids, names, projection = set(), set(), []
+        for item in artifacts:
+            require(isinstance(item, dict), "invalid artifact metadata")
+            number, name, digest, source = item.get("id"), item.get("name"), item.get("digest"), item.get("workflow_run")
+            require(type(number) is int and number > 0 and number not in ids and isinstance(name, str)
+                    and 0 < len(name) <= 512 and name not in names, "invalid or duplicate artifact identity")
+            require(isinstance(digest, str) and re.fullmatch(r"sha256:[a-f0-9]{64}", digest)
+                    and item.get("expired") is False and isinstance(source, dict)
+                    and source.get("id") == RUN and source.get("head_sha") == CANDIDATE, "foreign, expired, or unhashed artifact")
+            ids.add(number)
+            names.add(name)
+            projection.append({"id": number, "name": name, "digest": digest, "source_run_id": RUN})
+        rows = sorted((str(item["id"]), item["name"], item["digest"]) for item in artifacts)
+        fingerprint = hashlib.sha256(json.dumps(rows, separators=(",", ":"), ensure_ascii=True).encode()).hexdigest()
+        require(fingerprint == EXPECTED_ARTIFACTS, "frozen artifact identities changed")
+        require(sum("-results-" in name for name in names) == 198
+                and sum(name.startswith("ci-meta-") for name in names) == 201, "raw or producer namespace count changed")
+        attempts, jobs, aliases = document.get("job_attempts"), document.get("jobs"), document.get("job_aliases")
+        require(isinstance(attempts, list) and len(attempts) == 2
+                and all(item.get("run_attempt") == number and item.get("job_count") == 225
+                        for number, item in enumerate(attempts, 1)), "historical raw job counts changed")
+        require(isinstance(jobs, list) and len(jobs) == 228 and isinstance(aliases, list) and len(aliases) == 222,
+                "historical normalized audit counts changed")
+        require({item["job_id"] for item in jobs if item["producer_attempt"] == 2} == ACTUAL_SECOND,
+                "actual attempt-2 job set changed")
+        require(all(row.get("status") == "completed" for row in
+                    [item["observed"] for item in jobs] + [item["observed"] for item in aliases]), "historical jobs are not terminal")
+        return document, {"source_run_id": RUN, "source_attempt": 2, "source_head": CANDIDATE,
+                          "artifact_record_count": 606, "artifact_identity_fingerprint": fingerprint,
+                          "inventory_sha256": checksum, "normalized_job_records": len(jobs), "alias_records": len(aliases),
+                          "raw_result_artifacts": 198, "producer_metadata_artifacts": 201}, projection
+
+    class DiscardOutput:
+        def write(self, text):
+            return len(text)
+        def flush(self):
+            return None
+
+    def safe_exception(error, labels):
+        category = type(error).__name__
+        if category not in {"ValueError", "TypeError", "KeyError", "AttributeError", "FileNotFoundError",
+                            "OSError", "PermissionError", "RecursionError", "JSONDecodeError", "ParseError"}:
+            category = "OTHER_EXCEPTION"
+        message = error.args[0] if error.args else None
+        label = message if isinstance(message, str) and len(message) <= 512 and message in labels else "NON_LITERAL_MESSAGE_WITHHELD"
+        frames, trace = [], error.__traceback__
+        while trace is not None and len(frames) < 32:
+            code = trace.tb_frame.f_code
+            filename = "INLINE_DIAGNOSTIC_HARNESS"
+            if code.co_filename != "<string>":
+                try:
+                    relative = str(Path(code.co_filename).resolve().relative_to(ROOT))
+                    filename = relative if re.fullmatch(r"[A-Za-z0-9_./-]{1,240}", relative) else "EXTERNAL_PYTHON_FRAME"
+                except (ValueError, OSError):
+                    filename = "EXTERNAL_PYTHON_FRAME"
+            function = code.co_name if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,99}", code.co_name) else "UNKNOWN_FUNCTION"
+            frames.append({"file": filename, "function": function, "line": trace.tb_lineno})
+            trace = trace.tb_next
+        return {"exception_category": category, "guard_label": label,
+                "guard_label_is_pinned_source_literal": label != "NON_LITERAL_MESSAGE_WITHHELD",
+                "stack": frames, "stack_truncated": trace is not None,
+                "exception_repr_or_nonliteral_message_saved": False, "source_lines_or_locals_saved": False}
+
+    def main():
+        operation, = sys.argv[1:]
+        identity, labels = source_identity()
+        if operation == "source":
+            require(not (ROOT / "ci-inventory.json").exists() and not (ROOT / "artifacts").exists(), "stale proof workspace")
+            write_json(OUTPUT / "source.json", {"schema_version": 1, "source_identity": identity,
+                                                "scope": "source checkpoint only; reproduction not yet attempted"})
+            return 0
+        checkpoint, _ = read_json(OUTPUT / "source.json", 1024 * 1024)
+        require(checkpoint["source_identity"] == identity, "source changed since checkpoint")
+        inventory, inputs, projection = frozen_inputs()
+        if operation == "freeze":
+            write_json(OUTPUT / "acquisition.json", {"schema_version": 1, "source_identity": identity,
+                                                      "inputs": inputs, "scope": "API metadata only; no artifact materialization verdict"})
+            write_json(OUTPUT / "artifact-identities.json", {"schema_version": 1, "inputs": inputs,
+                                                            "artifacts": sorted(projection, key=lambda item: item["id"])})
+            return 0
+        require(operation == "materialize", "unknown diagnostic operation")
+        acquisition, _ = read_json(OUTPUT / "acquisition.json", 1024 * 1024)
+        require(acquisition["inputs"] == inputs, "inventory changed across artifact acquisition")
+        destination = ROOT / "artifacts"
+        require(not destination.exists() and not destination.is_symlink(), "stale materialize destination")
+        destination.mkdir()
+        diagnostic = {"schema_version": 1, "source_identity": identity, "inputs": inputs,
+                      "scope": "source-identical materialize reproduction only; no game, summary, or recovery verdict",
+                      "raw_bodies_uploaded": False, "game_actions_invoked": False, "recovery_credit_granted": False,
+                      "collector_or_summary_cli_invoked": False, "guard_patch_or_bypass_used": False}
+        failure = None
+        phase = "import_ledger"
+        try:
+            with contextlib.redirect_stdout(DiscardOutput()), contextlib.redirect_stderr(DiscardOutput()):
+                sys.path.insert(0, str(ROOT / "scripts"))
+                import ci_execution_ledger as ledger
+                phase = "read_documents"
+                documents = ledger.read_documents(ROOT / "ci-producers")
+                phase = "materialize"
+                ledger.materialize(inventory, documents, ROOT / "raw-artifacts", destination, ROOT / "ci-metadata")
+        except BaseException as error:
+            try:
+                failure = safe_exception(error, labels)
+            except BaseException:
+                failure = {"exception_category": "SAFE_CAPTURE_FAILED", "guard_label": "MESSAGE_WITHHELD",
+                           "guard_label_is_pinned_source_literal": False, "stack": [], "stack_truncated": True,
+                           "exception_repr_or_nonliteral_message_saved": False, "source_lines_or_locals_saved": False}
+        # Serialize outside the exception handler: an output error must not cause
+        # Python to format the original exception through implicit chaining.
+        if failure is not None:
+            diagnostic.update(outcome="MATERIALIZE_RAISED" if phase == "materialize" else "PRE_MATERIALIZE_RAISED",
+                              failure_phase=phase, reproduced_failure=phase == "materialize", **failure)
+            write_json(OUTPUT / "diagnostic.json", diagnostic)
+            print(json.dumps({"outcome": diagnostic["outcome"], "exception_category": diagnostic["exception_category"],
+                              "guard_label": diagnostic["guard_label"]}, sort_keys=True))
+            return 1
+        diagnostic.update(outcome="MATERIALIZE_RETURNED", reproduced_failure=False,
+                          failure_phase=None, exception_category=None, guard_label=None, stack=[])
+        write_json(OUTPUT / "diagnostic.json", diagnostic)
+        print(json.dumps({"outcome": diagnostic["outcome"], "reproduced_failure": False}, sort_keys=True))
+        return 0
+
+    raise SystemExit(main())
+
+jobs:
+  reproduce-materialize:
+    name: Read-only source-identical materialize guard reproduction
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout exact PR source
+        uses: actions/checkout@v7
+        with:
+          ref: ae68e608523859d6b852256db2930382553567e8
+          persist-credentials: false
+      - name: Set up Python 3.10
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.10"
+      - name: Assert source and hash guard registry
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I -c "$MATERIALIZE_GUARD_VALIDATOR" source
+      - name: Inventory all historical producer attempts and immutable artifacts
+        id: inventory
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/ci_execution_ledger.py inventory
+      - name: Bind the exact terminal historical input set
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I -c "$MATERIALIZE_GUARD_VALIDATOR" freeze
+      - name: Download all test results through the real compatibility composite
+        uses: ./.github/actions/download-raw-artifacts
+        with:
+          run-id: ${{ env.SOURCE_RUN_ID }}
+          github-token: ${{ github.token }}
+          pattern: "*-results-*"
+          path: raw-artifacts
+          merge-multiple: false
+      - name: Download routing manifest
+        uses: actions/download-artifact@v8
+        with:
+          run-id: ${{ env.SOURCE_RUN_ID }}
+          github-token: ${{ github.token }}
+          name: ${{ steps.inventory.outputs.routing }}
+          path: ci-metadata
+      - name: Download recheck manifest
+        uses: actions/download-artifact@v8
+        with:
+          run-id: ${{ env.SOURCE_RUN_ID }}
+          github-token: ${{ github.token }}
+          name: ${{ steps.inventory.outputs.rechecks }}
+          path: ci-metadata
+      - name: Download smoke recheck manifest
+        uses: actions/download-artifact@v8
+        with:
+          run-id: ${{ env.SOURCE_RUN_ID }}
+          github-token: ${{ github.token }}
+          name: ${{ steps.inventory.outputs.smoke_rechecks }}
+          path: ci-metadata
+      - name: Download separate execution documents
+        uses: actions/download-artifact@v8
+        with:
+          run-id: ${{ env.SOURCE_RUN_ID }}
+          github-token: ${{ github.token }}
+          pattern: "ci-meta-*"
+          path: ci-producers
+          merge-multiple: false
+      - name: Call real materialize and expose only a safe guard label and stack
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I -c "$MATERIALIZE_GUARD_VALIDATOR" materialize
+      - name: Archive only safe metadata checkpoints and diagnostic JSON
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: materialize-guard-proof-r${{ github.run_id }}-a${{ github.run_attempt }}
+          if-no-files-found: error
+          path: |
+            proof-output/source.json
+            proof-output/acquisition.json
+            proof-output/artifact-identities.json
+            proof-output/diagnostic.json
