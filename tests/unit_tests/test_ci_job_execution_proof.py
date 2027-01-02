@@ -51,7 +51,7 @@ def offset(timestamp, seconds):
 
 
 @pytest.mark.parametrize("damage", [
-    "shifted-inherited-job", "step-before-job", "step-after-job", "reversed-step",
+    "shifted-inherited-job", "step-before-attempt", "step-after-job", "reversed-step",
 ])
 def test_inventory_rejects_step_times_outside_the_observed_execution_interval(rest_evidence, damage):
     # This control first proves the same frozen fixture has a valid original view.
@@ -64,8 +64,9 @@ def test_inventory_rejects_step_times_outside_the_observed_execution_interval(re
         # become a new execution merely by moving the enclosing job timestamps.
     else:
         row = observed(rest_evidence, 2, "integration-test-standard (mumbleserver)")
-        if damage == "step-before-job":
-            row["steps"][0]["started_at"] = offset(row["started_at"], -1)
+        if damage == "step-before-attempt":
+            boundary = rest_evidence["attempts"]["2"]["run"]["run_started_at"]
+            row["steps"][0]["started_at"] = offset(boundary, -1)
         elif damage == "step-after-job":
             row["steps"][-1]["completed_at"] = offset(row["completed_at"], 1)
         else:
